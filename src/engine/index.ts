@@ -8,6 +8,8 @@ export * from './postProcessing';
 export * from './transform';
 export * from './component';
 export * from './meshRenderer';
+export * from './skin';
+export * from './animation';
 export * from './scene';
 export * from './camera';
 export * from './behaviours';

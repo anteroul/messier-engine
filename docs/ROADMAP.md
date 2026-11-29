@@ -30,7 +30,7 @@ item to its design doc in `docs/design/` when it has one.
 
 ## Phase 2: Animation
 
-- [ ] GPU skinning + glTF animation clips
+- [x] GPU skinning + glTF animation clips
 - [ ] Blending, layers, animation state machine
 - [ ] Morph targets, root motion, animation events
 

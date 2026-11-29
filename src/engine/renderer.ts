@@ -24,6 +24,7 @@ import { Renderer2D } from './shapes2d';
 import type { SkyMode } from './sky';
 import { FrameGraph, type RenderTarget, type TextureHandle } from './frameGraph';
 import { DrawList, OBJECT_FLOATS, type MeshBatch } from './batching';
+import { SkinPalettes } from './skin';
 import { GpuTimer } from './gpuTimer';
 import { profiler } from './profiler';
 import { MAX_LOCAL_SHADOW_LAYERS, MAX_SHADOW_CASCADES, assignLocalShadows, computeCascades, type LocalShadowLight } from './shadows';
@@ -43,7 +44,7 @@ const LOCAL_SHADOW_MAP_SIZE = 1024;
  */
 const SHADOW_SLOT_SIZE = 256;
 const SHADOW_SLOTS = MAX_SHADOW_CASCADES + MAX_LOCAL_SHADOW_LAYERS;
-/** One instance in the object storage buffer (model + normal matrix). */
+/** One instance in the object storage buffer (model, normal matrix, previous model, skin offsets). */
 const OBJECT_SIZE = OBJECT_FLOATS * 4;
 const FRAME_UNIFORM_SIZE = 672;
 const MATERIAL_UNIFORM_SIZE = 64;
@@ -211,6 +212,10 @@ export class Renderer {
   private objectBuffer: GPUBuffer | null = null;
   private objectBindGroup: GPUBindGroup | null = null;
   private objectCapacity = 0;
+  /** Skinned renderers' joint matrices (the object group's binding 1), in matrices. */
+  private jointBuffer: GPUBuffer | null = null;
+  private jointCapacity = 0;
+  private readonly skins = new SkinPalettes();
   private readonly drawList = new DrawList();
 
   private overlayBuffer: GPUBuffer | null = null;
@@ -295,7 +300,10 @@ export class Renderer {
     });
     this.objectLayout = device.createBindGroupLayout({
       label: 'object',
-      entries: [{ binding: 0, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: OBJECT_SIZE } }],
+      entries: [
+        { binding: 0, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: OBJECT_SIZE } },
+        { binding: 1, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: 64 } },
+      ],
     });
     this.shadowFrameLayout = device.createBindGroupLayout({
       label: 'shadow-frame',
@@ -595,7 +603,17 @@ export class Renderer {
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
     });
     this.device.queue.writeBuffer(indexBuffer, 0, mesh.indices);
-    mesh.gpu = { vertexBuffer, indexBuffer };
+    let skinBuffer: GPUBuffer | null = null;
+    if (mesh.skin) {
+      const data = mesh.skin.vertexData();
+      skinBuffer = this.device.createBuffer({
+        label: `${mesh.name}-skin`,
+        size: Math.max(16, data.byteLength),
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      });
+      this.device.queue.writeBuffer(skinBuffer, 0, data);
+    }
+    mesh.gpu = { vertexBuffer, indexBuffer, skinBuffer };
   }
 
   /** Uploads `tex` as sRGB colors, or with `linear` as raw data (each copy filters its mips in its own space). */
@@ -688,17 +706,29 @@ export class Renderer {
     return m.gpu.bindGroup;
   }
 
-  private ensureObjectCapacity(count: number): void {
-    if (count <= this.objectCapacity && this.objectBindGroup) return;
-    const capacity = Math.max(64, 2 ** Math.ceil(Math.log2(Math.max(1, count))));
-    this.objectBuffer?.destroy();
-    this.objectBuffer = this.device.createBuffer({ label: 'objects', size: capacity * OBJECT_SIZE, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  /** The object and joint storage buffers, grown to hold `objects` instances and `joints` matrices. */
+  private ensureObjectCapacity(objects: number, joints: number): void {
+    if (objects <= this.objectCapacity && joints <= this.jointCapacity && this.objectBindGroup) return;
+    const grow = (n: number, min: number) => Math.max(min, 2 ** Math.ceil(Math.log2(Math.max(1, n))));
+    const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+    if (objects > this.objectCapacity || !this.objectBuffer) {
+      this.objectCapacity = grow(objects, 64);
+      this.objectBuffer?.destroy();
+      this.objectBuffer = this.device.createBuffer({ label: 'objects', size: this.objectCapacity * OBJECT_SIZE, usage });
+    }
+    if (joints > this.jointCapacity || !this.jointBuffer) {
+      this.jointCapacity = grow(joints, 64);
+      this.jointBuffer?.destroy();
+      this.jointBuffer = this.device.createBuffer({ label: 'joints', size: this.jointCapacity * 64, usage });
+    }
     this.objectBindGroup = this.device.createBindGroup({
       label: 'objects',
       layout: this.objectLayout,
-      entries: [{ binding: 0, resource: { buffer: this.objectBuffer } }],
+      entries: [
+        { binding: 0, resource: { buffer: this.objectBuffer } },
+        { binding: 1, resource: { buffer: this.jointBuffer } },
+      ],
     });
-    this.objectCapacity = capacity;
   }
 
   private uploadOverlay(overlay: OverlayBuilder): void {
@@ -920,6 +950,9 @@ export class Renderer {
     const list = this.drawList;
     // Shadow views: the cascades, then the local layers (list.shadows follows that order).
     list.previousWorld = taa && this.historyValid ? this.previousWorldOf : null;
+    // Skinned renderers' joint matrices (and last frame's, for motion vectors), and their posed bounds for culling.
+    this.skins.prepare(draws, taa && this.historyValid);
+    list.skins = this.skins.count > 0 ? this.skins : null;
     list.build(draws, viewProj, camera.position, [...cascades.map((c) => c.viewProj), ...localViews], this.frustumCulling);
     if (taa) {
       // Where each renderer was this frame, for the next frame's motion vectors.
@@ -932,8 +965,9 @@ export class Renderer {
     }
     profiler.end();
     stats.culled = list.culled;
-    this.ensureObjectCapacity(list.objectCount);
+    this.ensureObjectCapacity(list.objectCount, this.skins.count);
     if (list.objectCount > 0) device.queue.writeBuffer(this.objectBuffer!, 0, list.objects, 0, list.objectCount * OBJECT_FLOATS);
+    if (this.skins.count > 0) device.queue.writeBuffer(this.jointBuffer!, 0, this.skins.data, 0, this.skins.count * 16);
     for (const b of list.main) this.ensureMesh(b.mesh);
     for (const b of list.transparent) this.ensureMesh(b.mesh);
     for (const casters of list.shadows) for (const b of casters) this.ensureMesh(b.mesh);
@@ -1259,6 +1293,7 @@ export class Renderer {
       const gpu = b.mesh.gpu!;
       if (key.alphaTest) pass.setBindGroup(2, materialGroups.get(b.material)!);
       pass.setVertexBuffer(0, gpu.vertexBuffer);
+      if (key.skinned) pass.setVertexBuffer(1, gpu.skinBuffer);
       pass.setIndexBuffer(gpu.indexBuffer, 'uint32');
       // The first instance is where the batch starts in the object buffer (the shader's instance index includes it).
       pass.drawIndexed(b.mesh.indices.length, b.count, 0, 0, b.first);
@@ -1280,7 +1315,8 @@ export class Renderer {
     if (list.mainInstances > 0) pass.setBindGroup(2, this.objectBindGroup!);
     let currentPipeline: GPURenderPipeline | null = null;
     const draw = (b: MeshBatch) => {
-      const pipeline = this.meshPipelines.get(meshVariantKey('main', b.material, b.mesh, target));
+      const key = meshVariantKey('main', b.material, b.mesh, target);
+      const pipeline = this.meshPipelines.get(key);
       if (pipeline !== currentPipeline) {
         pass.setPipeline(pipeline);
         currentPipeline = pipeline;
@@ -1288,6 +1324,7 @@ export class Renderer {
       const gpu = b.mesh.gpu!;
       pass.setBindGroup(1, materialGroups.get(b.material)!);
       pass.setVertexBuffer(0, gpu.vertexBuffer);
+      if (key.skinned) pass.setVertexBuffer(1, gpu.skinBuffer);
       pass.setIndexBuffer(gpu.indexBuffer, 'uint32');
       pass.drawIndexed(b.mesh.indices.length, b.count, 0, 0, b.first);
       stats.drawCalls++;

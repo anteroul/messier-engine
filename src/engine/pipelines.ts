@@ -8,11 +8,12 @@
 // A branch inside a stage that every variant of a pass has should be a WGSL `override` constant, set from the key
 // through the pipeline's `constants`. Different vertex inputs, bindings or stages can't be overridden away (an entry
 // point's interface is fixed), so those use another entry point or another combination of WGSL pieces: the shadow
-// pass's alpha test is one (UVs in, a fragment stage the opaque variant doesn't have). Shader modules and pipeline layouts are cached apart from
+// pass's alpha test is one (UVs in, a fragment stage the opaque variant doesn't have), skinning another (a second
+// vertex buffer of joints and weights, vs_skinned). Shader modules and pipeline layouts are cached apart from
 // pipelines, since many variants share them.
 
 import { BLEND_MODES, type BlendMode, type Material } from './material';
-import type { Mesh } from './mesh';
+import { SKIN_STRIDE_BYTES } from './skin';
 import type { RenderTarget } from './frameGraph';
 
 export type MeshPass = 'main' | 'shadow';
@@ -23,6 +24,8 @@ export interface MeshVariantKey {
   cull: GPUCullMode;
   /** Discard below the material's alpha cutoff. Only the shadow pass uses it; the main pass branches at runtime. */
   alphaTest: boolean;
+  /** The mesh has a skin: joint indices and weights from a second vertex buffer, joint matrices from the object group. */
+  skinned: boolean;
   /** Main pass: how the color is blended in. Blended variants test depth without writing it. */
   blend: BlendMode;
   /** Null for depth-only passes. */
@@ -39,7 +42,7 @@ export interface MeshVariantKey {
 }
 
 /** The key's fields in a fixed order, for its string form. Add new fields here too. */
-const KEY_FIELDS = ['pass', 'cull', 'alphaTest', 'blend', 'colorFormat', 'velocityFormat', 'sampleCount', 'depthFormat', 'depthCompare'] as const satisfies readonly (keyof MeshVariantKey)[];
+const KEY_FIELDS = ['pass', 'cull', 'alphaTest', 'skinned', 'blend', 'colorFormat', 'velocityFormat', 'sampleCount', 'depthFormat', 'depthCompare'] as const satisfies readonly (keyof MeshVariantKey)[];
 
 export function variantKeyString(key: MeshVariantKey): string {
   return KEY_FIELDS.map((f) => `${f}=${String(key[f])}`).join(';');
@@ -52,7 +55,7 @@ export function variantKeyString(key: MeshVariantKey): string {
 export function meshVariantKey(
   pass: MeshPass,
   material: Pick<Material, 'doubleSided' | 'alphaCutoff' | 'blend'>,
-  _mesh: Mesh | null,
+  mesh: { readonly skin: unknown } | null,
   target: RenderTarget,
 ): MeshVariantKey {
   if (!target.depthFormat) throw new Error(`Mesh pipelines need a depth attachment (${pass} pass)`);
@@ -62,6 +65,7 @@ export function meshVariantKey(
     // Shadow maps draw both faces, so thin and open meshes cast shadows from either side.
     cull: shadow || material.doubleSided ? 'none' : 'back',
     alphaTest: shadow && material.alphaCutoff > 0,
+    skinned: !!mesh?.skin,
     blend: shadow ? 'opaque' : material.blend,
     colorFormat: target.colorFormats[0] ?? null,
     velocityFormat: shadow ? null : (target.colorFormats[1] ?? null),
@@ -77,12 +81,15 @@ export function meshVariantKey(
  */
 export function allMeshVariantKeys(targets: Record<MeshPass, RenderTarget | readonly RenderTarget[]>): MeshVariantKey[] {
   const out: MeshVariantKey[] = [];
-  for (const pass of ['main', 'shadow'] as const) {
-    const list = targets[pass];
-    for (const target of 'depthFormat' in list ? [list] : list) {
-      for (const doubleSided of [false, true]) {
-        for (const alphaCutoff of [0, 0.5]) {
-          for (const blend of BLEND_MODES) out.push(meshVariantKey(pass, { doubleSided, alphaCutoff, blend }, null, target));
+  // Rigid variants first, then the skinned ones.
+  for (const skin of [null, true]) {
+    for (const pass of ['main', 'shadow'] as const) {
+      const list = targets[pass];
+      for (const target of 'depthFormat' in list ? [list] : list) {
+        for (const doubleSided of [false, true]) {
+          for (const alphaCutoff of [0, 0.5]) {
+            for (const blend of BLEND_MODES) out.push(meshVariantKey(pass, { doubleSided, alphaCutoff, blend }, { skin }, target));
+          }
         }
       }
     }
@@ -110,11 +117,22 @@ const BLEND_STATES: Record<BlendMode, GPUBlendState | null> = {
   },
 };
 
+/** The skinned variants' second vertex buffer: joint indices at `location`, weights at the next one (skin.ts). */
+function skinBuffer(location: number): GPUVertexBufferLayout {
+  return {
+    arrayStride: SKIN_STRIDE_BYTES,
+    attributes: [
+      { shaderLocation: location, offset: 0, format: 'uint16x4' },
+      { shaderLocation: location + 1, offset: 8, format: 'float32x4' },
+    ],
+  };
+}
+
 /** What the variants are made of: the WGSL pieces and the bind group layouts the renderer owns. */
 export interface MeshPipelineSources {
   /** Prepended to the main pass shader (frame bindings, skyRadiance). */
   common: string;
-  /** Prepended to both mesh shaders: the Material and Object structs, mirrored by the renderer's packing. */
+  /** Prepended to both mesh shaders: the Material, Object and SkinIn structs, mirrored by the renderer's packing. */
   meshData: string;
   mesh: string;
   shadow: string;
@@ -223,21 +241,19 @@ export class MeshPipelines {
       const targets: GPUColorTargetState[] = key.colorFormat ? [{ format: key.colorFormat, ...(blend ? { blend } : {}) }] : [];
       // Blended surfaces leave the motion of what's behind them (writeMask 0): history is reprojected by that.
       if (key.velocityFormat) targets.push({ format: key.velocityFormat, writeMask: blend ? 0 : 0xf });
+      const buffers: GPUVertexBufferLayout[] = [{
+        arrayStride: stride,
+        attributes: [
+          { shaderLocation: 0, offset: 0, format: 'float32x3' },
+          { shaderLocation: 1, offset: 12, format: 'float32x3' },
+          { shaderLocation: 2, offset: 24, format: 'float32x2' },
+        ],
+      }];
+      if (key.skinned) buffers.push(skinBuffer(3));
       return {
         label,
         layout,
-        vertex: {
-          module,
-          entryPoint: 'vs_main',
-          buffers: [{
-            arrayStride: stride,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'float32x3' },
-              { shaderLocation: 1, offset: 12, format: 'float32x3' },
-              { shaderLocation: 2, offset: 24, format: 'float32x2' },
-            ],
-          }],
-        },
+        vertex: { module, entryPoint: key.skinned ? 'vs_skinned' : 'vs_main', buffers },
         fragment: { module, entryPoint: key.velocityFormat ? 'fs_velocity' : 'fs_main', targets },
         primitive,
         // Blended surfaces don't hide what's behind them: they're drawn sorted, after everything that writes depth.
@@ -250,10 +266,13 @@ export class MeshPipelines {
     const module = this.module('shadow');
     const attributes: GPUVertexAttribute[] = [{ shaderLocation: 0, offset: 0, format: 'float32x3' }];
     if (key.alphaTest) attributes.push({ shaderLocation: 1, offset: 24, format: 'float32x2' });
+    const buffers: GPUVertexBufferLayout[] = [{ arrayStride: stride, attributes }];
+    if (key.skinned) buffers.push(skinBuffer(2));
+    const entryPoint = key.alphaTest ? (key.skinned ? 'vs_alpha_skinned' : 'vs_alpha') : key.skinned ? 'vs_skinned' : 'vs_main';
     return {
       label,
       layout,
-      vertex: { module, entryPoint: key.alphaTest ? 'vs_alpha' : 'vs_main', buffers: [{ arrayStride: stride, attributes }] },
+      vertex: { module, entryPoint, buffers },
       ...(key.alphaTest ? { fragment: { module, entryPoint: 'fs_alpha', targets: [] } } : {}),
       primitive,
       depthStencil: { format: key.depthFormat, depthWriteEnabled: true, depthCompare: key.depthCompare, depthBias: 2, depthBiasSlopeScale: 2.5 },

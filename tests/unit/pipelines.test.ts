@@ -13,19 +13,19 @@ const shadow: RenderTarget = { colorFormats: [], depthFormat: 'depth32float', sa
   const opaque = new Material('opaque');
   const leaf = Object.assign(new Material('leaf'), { alphaCutoff: 0.5, doubleSided: true });
   eq('main pass: culling from the material, formats from the target', meshVariantKey('main', opaque, null, main),
-    { pass: 'main', cull: 'back', alphaTest: false, blend: 'opaque', colorFormat: 'rgba16float', velocityFormat: null, sampleCount: 4, depthFormat: 'depth32float', depthCompare: 'greater' });
+    { pass: 'main', cull: 'back', alphaTest: false, skinned: false, blend: 'opaque', colorFormat: 'rgba16float', velocityFormat: null, sampleCount: 4, depthFormat: 'depth32float', depthCompare: 'greater' });
   eq('double-sided materials draw both faces', meshVariantKey('main', leaf, null, main).cull, 'none');
   eq('the main pass alpha-tests at runtime, not by variant', meshVariantKey('main', leaf, null, main).alphaTest, false);
   eq('shadow pass: no culling, no color, normal Z', meshVariantKey('shadow', opaque, null, shadow),
-    { pass: 'shadow', cull: 'none', alphaTest: false, blend: 'opaque', colorFormat: null, velocityFormat: null, sampleCount: 1, depthFormat: 'depth32float', depthCompare: 'less' });
+    { pass: 'shadow', cull: 'none', alphaTest: false, skinned: false, blend: 'opaque', colorFormat: null, velocityFormat: null, sampleCount: 1, depthFormat: 'depth32float', depthCompare: 'less' });
   eq('an alpha cutoff gets the alpha-tested shadow', meshVariantKey('shadow', leaf, null, shadow).alphaTest, true);
   const glass = Object.assign(new Material('glass'), { blend: 'alpha' as const });
   eq('blended materials get a blending main variant, and no shadow variant of their own',
     [meshVariantKey('main', glass, null, main).blend, meshVariantKey('shadow', glass, null, shadow).blend], ['alpha', 'opaque']);
   eq('the string form has a fixed field order', variantKeyString(meshVariantKey('shadow', leaf, null, shadow)),
-    'pass=shadow;cull=none;alphaTest=true;blend=opaque;colorFormat=null;velocityFormat=null;sampleCount=1;depthFormat=depth32float;depthCompare=less');
+    'pass=shadow;cull=none;alphaTest=true;skinned=false;blend=opaque;colorFormat=null;velocityFormat=null;sampleCount=1;depthFormat=depth32float;depthCompare=less');
   const k = meshVariantKey('main', opaque, null, main);
-  const shuffled = { depthCompare: k.depthCompare, sampleCount: k.sampleCount, cull: k.cull, pass: k.pass, colorFormat: k.colorFormat, velocityFormat: k.velocityFormat, alphaTest: k.alphaTest, depthFormat: k.depthFormat, blend: k.blend };
+  const shuffled = { depthCompare: k.depthCompare, sampleCount: k.sampleCount, cull: k.cull, pass: k.pass, colorFormat: k.colorFormat, velocityFormat: k.velocityFormat, alphaTest: k.alphaTest, skinned: k.skinned, depthFormat: k.depthFormat, blend: k.blend };
   check('whatever order its fields were set in', variantKeyString(shuffled) === variantKeyString(k));
   const taa: RenderTarget = { colorFormats: ['rgba16float', 'rg16float'], depthFormat: 'depth32float', sampleCount: 1 };
   eq('a second color target is the velocity target (temporal antialiasing)',
@@ -42,21 +42,29 @@ const shadow: RenderTarget = { colorFormats: [], depthFormat: 'depth32float', sa
 
 // ---- enumeration
 const all = allMeshVariantKeys({ main, shadow });
-eq('every valid key, once', all.map(variantKeyString), [
-  'pass=main;cull=back;alphaTest=false;blend=opaque;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
-  'pass=main;cull=back;alphaTest=false;blend=alpha;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
-  'pass=main;cull=back;alphaTest=false;blend=additive;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
-  'pass=main;cull=none;alphaTest=false;blend=opaque;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
-  'pass=main;cull=none;alphaTest=false;blend=alpha;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
-  'pass=main;cull=none;alphaTest=false;blend=additive;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
-  'pass=shadow;cull=none;alphaTest=false;blend=opaque;colorFormat=null;velocityFormat=null;sampleCount=1;depthFormat=depth32float;depthCompare=less',
-  'pass=shadow;cull=none;alphaTest=true;blend=opaque;colorFormat=null;velocityFormat=null;sampleCount=1;depthFormat=depth32float;depthCompare=less',
+eq('every valid key, once: rigid, then skinned', all.map(variantKeyString), [
+  'pass=main;cull=back;alphaTest=false;skinned=false;blend=opaque;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=back;alphaTest=false;skinned=false;blend=alpha;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=back;alphaTest=false;skinned=false;blend=additive;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=none;alphaTest=false;skinned=false;blend=opaque;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=none;alphaTest=false;skinned=false;blend=alpha;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=none;alphaTest=false;skinned=false;blend=additive;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=shadow;cull=none;alphaTest=false;skinned=false;blend=opaque;colorFormat=null;velocityFormat=null;sampleCount=1;depthFormat=depth32float;depthCompare=less',
+  'pass=shadow;cull=none;alphaTest=true;skinned=false;blend=opaque;colorFormat=null;velocityFormat=null;sampleCount=1;depthFormat=depth32float;depthCompare=less',
+  'pass=main;cull=back;alphaTest=false;skinned=true;blend=opaque;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=back;alphaTest=false;skinned=true;blend=alpha;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=back;alphaTest=false;skinned=true;blend=additive;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=none;alphaTest=false;skinned=true;blend=opaque;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=none;alphaTest=false;skinned=true;blend=alpha;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=main;cull=none;alphaTest=false;skinned=true;blend=additive;colorFormat=rgba16float;velocityFormat=null;sampleCount=4;depthFormat=depth32float;depthCompare=greater',
+  'pass=shadow;cull=none;alphaTest=false;skinned=true;blend=opaque;colorFormat=null;velocityFormat=null;sampleCount=1;depthFormat=depth32float;depthCompare=less',
+  'pass=shadow;cull=none;alphaTest=true;skinned=true;blend=opaque;colorFormat=null;velocityFormat=null;sampleCount=1;depthFormat=depth32float;depthCompare=less',
 ]);
 
 eq('several targets of a pass: the variants of each', allMeshVariantKeys({
   main: [main, { colorFormats: ['rgba16float', 'rg16float'], depthFormat: 'depth32float', sampleCount: 1 }],
   shadow,
-}).length, all.length + 6);
+}).length, all.length + 12);
 
 // ---- cache
 const calls = { pipelines: [] as any[], async: [] as any[], modules: [] as string[], layouts: [] as any[] };
@@ -104,6 +112,16 @@ const cache = new MeshPipelines(device, { common: '/*common*/', meshData: '/*dat
     [['fs_velocity', 2, 'rg16float', 0xf], ['fs_velocity', 2, 'rg16float', 0]]);
   eq('blended variants blend and leave depth alone', [state(mainBack), state(mainAlpha), state(mainAdditive)],
     [[null, true], ['one-minus-src-alpha', false], ['one', false]]);
+  // Skinned variants: joints and weights from a second vertex buffer, into their own entry points.
+  const skinned = all.slice(8);
+  const desc = (key: MeshVariantKey) => (cache.get(key) as any).desc.vertex;
+  const skinBuffer = (d: any) => [d.entryPoint, d.buffers.length, d.buffers[1].arrayStride, ...d.buffers[1].attributes.map((a: any) => `${a.shaderLocation}:${a.format}@${a.offset}`)];
+  eq('skinned variants read joints and weights from a second buffer', [skinBuffer(desc(skinned[0])), skinBuffer(desc(skinned[6])), skinBuffer(desc(skinned[7]))], [
+    ['vs_skinned', 2, 24, '3:uint16x4@0', '4:float32x4@8'],
+    ['vs_skinned', 2, 24, '2:uint16x4@0', '3:float32x4@8'],
+    ['vs_alpha_skinned', 2, 24, '2:uint16x4@0', '3:float32x4@8'],
+  ]);
+  eq('and share the modules and layouts of their pass', [calls.modules.length, calls.layouts.length], [2, 3]);
 }
 
 // ---- prewarm
@@ -112,9 +130,9 @@ const cache = new MeshPipelines(device, { common: '/*common*/', meshData: '/*dat
   const keys = allMeshVariantKeys({ main: other, shadow });
   const builds = cache.builds;
   await cache.prewarm(keys);
-  eq('prewarm builds only what is missing, in the background', [calls.async.length, cache.builds], [6, builds]);
+  eq('prewarm builds only what is missing, in the background', [calls.async.length, cache.builds], [12, builds]);
   cache.get(keys[0]);
   check('after prewarming, get() is a hit', cache.builds === builds && cache.has(keys[1]));
   await Promise.all([cache.prewarm(keys), cache.prewarm(keys)]);
-  check('prewarming again builds nothing', calls.async.length === 6);
+  check('prewarming again builds nothing', calls.async.length === 12);
 }

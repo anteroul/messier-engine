@@ -14,6 +14,7 @@ import { Signal } from './signal';
 import { Sky } from './sky';
 import { PostProcessing } from './postProcessing';
 import { profiler } from './profiler';
+import { updateAnimators } from './animation';
 import type { Json } from './data';
 import type { PrefabLibrary } from './prefab';
 
@@ -704,7 +705,7 @@ export class Scene {
   }
 
   /**
-   * Runs one whole frame with the scene's own fixed-step clock: when playing, fixed steps, update and lateUpdate;
+   * Runs one whole frame with the scene's own fixed-step clock: when playing, fixed steps, update, animators and lateUpdate;
    * then world matrices and pending destroys. Handy for tools and tests; the engine drives the phases itself.
    */
   update(dt: number, time: number, playing: boolean): void {
@@ -716,6 +717,7 @@ export class Scene {
         this._clock.fixedStepDone();
       }
       this.updateBehaviours(dt, time);
+      updateAnimators(this, dt);
       this.lateUpdate(dt);
     }
     this.updateMatrices();

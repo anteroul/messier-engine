@@ -111,6 +111,20 @@ export const quat = {
     const d = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] || 1;
     return [-q[0] / d, -q[1] / d, -q[2] / d, q[3] / d];
   },
+  /** Spherical interpolation from a (t = 0) to b (t = 1), the shorter way around. Both should be unit length. */
+  slerp(a: Readonly<Quat>, b: Readonly<Quat>, t: number): Quat {
+    let cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    const sign = cos < 0 ? -1 : 1;
+    cos *= sign;
+    let wa = 1 - t, wb = t * sign;
+    // Nearly the same rotation: sin(θ) → 0, so blend linearly (and normalize) instead.
+    if (cos < 0.9995) {
+      const theta = Math.acos(cos), sin = Math.sin(theta);
+      wa = Math.sin((1 - t) * theta) / sin;
+      wb = (Math.sin(t * theta) / sin) * sign;
+    }
+    return quat.normalize([a[0] * wa + b[0] * wb, a[1] * wa + b[1] * wb, a[2] * wa + b[2] * wb, a[3] * wa + b[3] * wb]);
+  },
   fromAxisAngle(axis: Readonly<Vec3>, rad: number): Quat {
     const n = vec3.normalize(axis);
     const s = Math.sin(rad / 2);

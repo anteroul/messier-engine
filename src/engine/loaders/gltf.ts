@@ -4,14 +4,19 @@ import { Material, Texture } from '../material';
 import { Light } from '../light';
 import { CameraComponent } from '../camera';
 import { mat4 } from '../math';
+import { Skin, MAX_INFLUENCES, relativePath } from '../skin';
+import { AnimationClip, Animator, type AnimatedProperty, type AnimationChannel } from '../animation';
+import { VERTEX_STRIDE_FLOATS } from '../mesh';
 import { mimeFromName, type ResourceResolver } from './resources';
 
 // glTF 2.0 loader (.gltf + .bin + images, or binary .glb).
 // Supported: node hierarchy, TRS/matrix transforms, triangle primitives,
 // metallic-roughness materials with base color, normal, metallic-roughness,
 // occlusion and emissive textures (TEXCOORD_0 only), alpha mask,
-// double-sided, cameras, KHR_lights_punctual, KHR_materials_emissive_strength.
-// Not supported: skins, morph targets, animations, Draco/meshopt compression.
+// double-sided, cameras, KHR_lights_punctual, KHR_materials_emissive_strength,
+// skins (JOINTS_0 / WEIGHTS_0: four joints per vertex) and animations of
+// node translation, rotation and scale (into an Animator on the root).
+// Not supported: morph targets, Draco/meshopt compression.
 
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
@@ -27,7 +32,12 @@ type Json = any;
 interface Primitive {
   mesh: Mesh;
   material: Material;
+  /** Skinned primitives: MAX_INFLUENCES joint indices and weights per vertex, until the skin is made. */
+  joints?: Uint16Array<ArrayBuffer>;
+  weights?: Float32Array<ArrayBuffer>;
 }
+
+const ANIMATED: Record<string, AnimatedProperty> = { translation: 'position', rotation: 'rotation', scale: 'scale' };
 
 export async function loadGLTF(data: ArrayBuffer, name: string, resolve: ResourceResolver): Promise<GameObject> {
   let json: Json;
@@ -188,9 +198,10 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
   const getDefaultMaterial = () => (defaultMaterial ??= new Material(`${name}_default`, { metallic: 0, roughness: 0.6 }));
 
   // --- Meshes ---------------------------------------------------------------
+  // Skinned meshes aren't shared: each skin's joint paths start at the object that draws it.
   const meshCache = new Map<number, Primitive[]>();
-  const getMesh = (index: number): Primitive[] => {
-    let prims = meshCache.get(index);
+  const getMesh = (index: number, skinned: boolean): Primitive[] => {
+    let prims = skinned ? undefined : meshCache.get(index);
     if (prims) return prims;
     const m = json.meshes[index];
     prims = [];
@@ -207,12 +218,21 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
       const normals = p.attributes.NORMAL !== undefined ? (readAccessor(p.attributes.NORMAL) as Float32Array) : computeNormals(positions, idx);
       const uvs = p.attributes.TEXCOORD_0 !== undefined ? (readAccessor(p.attributes.TEXCOORD_0) as Float32Array) : null;
       const meshName = `${m.name ?? `${name}_mesh${index}`}${m.primitives.length > 1 ? `_${pi}` : ''}`;
-      prims!.push({
+      const prim: Primitive = {
         mesh: Mesh.fromArrays(meshName, positions, normals, uvs, idx),
         material: p.material !== undefined ? materials[p.material] : getDefaultMaterial(),
-      });
+      };
+      if (skinned && p.attributes.JOINTS_0 !== undefined && p.attributes.WEIGHTS_0 !== undefined) {
+        const joints = readAccessor(p.attributes.JOINTS_0);
+        const weights = readAccessor(p.attributes.WEIGHTS_0) as Float32Array;
+        if (joints.length === (positions.length / 3) * MAX_INFLUENCES && weights.length === joints.length) {
+          prim.joints = Uint16Array.from(joints);
+          prim.weights = Float32Array.from(weights);
+        }
+      }
+      prims!.push(prim);
     });
-    meshCache.set(index, prims);
+    if (!skinned) meshCache.set(index, prims);
     return prims;
   };
 
@@ -246,10 +266,14 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
   };
 
   // --- Nodes ----------------------------------------------------------------
+  const nodeObjects = new Map<number, GameObject>();
+  // Objects drawing a skinned primitive, with its skin, made once the whole hierarchy exists.
+  const skinned: { obj: GameObject; prim: Primitive; skin: number }[] = [];
   const buildNode = (index: number, depth: number): GameObject => {
     if (depth > 256) throw new Error('glTF node hierarchy too deep (cycle?)');
     const n = json.nodes[index];
     const obj = new GameObject(n.name ?? `Node ${index}`);
+    nodeObjects.set(index, obj);
     if (n.matrix) {
       const { t, r, s } = mat4.decompose(new Float32Array(n.matrix));
       obj.transform.position = t;
@@ -261,15 +285,19 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
       if (n.scale) obj.transform.scale = [...n.scale] as GameObject['transform']['scale'];
     }
     if (n.mesh !== undefined) {
-      const prims = getMesh(n.mesh);
+      const skin = n.skin !== undefined && json.skins?.[n.skin] ? (n.skin as number) : -1;
+      const prims = getMesh(n.mesh, skin >= 0);
+      const place = (o: GameObject, p: Primitive) => {
+        o.mesh = p.mesh;
+        o.material = p.material;
+        if (p.joints) skinned.push({ obj: o, prim: p, skin });
+      };
       if (prims.length === 1) {
-        obj.mesh = prims[0].mesh;
-        obj.material = prims[0].material;
+        place(obj, prims[0]);
       } else {
         prims.forEach((p, i) => {
           const child = new GameObject(`${obj.name} [${i}]`);
-          child.mesh = p.mesh;
-          child.material = p.material;
+          place(child, p);
           obj.add(child);
         });
       }
@@ -288,9 +316,66 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
     (json.nodes ?? [])
       .map((_: Json, i: number) => i)
       .filter((i: number) => !(json.nodes as Json[]).some((n) => (n.children ?? []).includes(i)));
-  // A single root node is returned directly instead of wrapping it.
-  if (roots.length === 1) return buildNode(roots[0], 0);
-  const root = new GameObject(name);
-  for (const i of roots) root.add(buildNode(i, 0));
+  const animationDefs: Json[] = json.animations ?? [];
+  // A single root node is returned directly instead of wrapping it, unless an animation moves it: then the wrapper
+  // keeps where the model is placed apart from where the animation puts it.
+  const animatesRoot = animationDefs.some((a) => (a.channels ?? []).some((c: Json) => roots.length === 1 && c.target?.node === roots[0]));
+  let root: GameObject;
+  if (roots.length === 1 && !animatesRoot) {
+    root = buildNode(roots[0], 0);
+  } else {
+    root = new GameObject(name);
+    for (const i of roots) root.add(buildNode(i, 0));
+  }
+  // Joints and animated objects are found by name paths, so names must tell siblings apart.
+  if (skinned.length || animationDefs.length) uniqueSiblingNames(root);
+
+  // --- Skins ----------------------------------------------------------------
+  for (const { obj, prim, skin } of skinned) {
+    const def = json.skins[skin];
+    const jointNodes: number[] = def.joints ?? [];
+    const joints = jointNodes.map((j) => {
+      const target = nodeObjects.get(j);
+      return (target && relativePath(obj, target)) ?? `\0missing joint ${j}`;
+    });
+    const ibm = def.inverseBindMatrices !== undefined ? (readAccessor(def.inverseBindMatrices) as Float32Array<ArrayBuffer>) : null;
+    prim.mesh.skin = new Skin(joints, ibm, prim.joints!, prim.weights!, prim.mesh.vertices, VERTEX_STRIDE_FLOATS);
+  }
+
+  // --- Animations -----------------------------------------------------------
+  const clips: AnimationClip[] = [];
+  let skippedMorphs = false;
+  animationDefs.forEach((a, ai) => {
+    const channels: AnimationChannel[] = [];
+    for (const ch of a.channels ?? []) {
+      const property = ANIMATED[ch.target?.path];
+      const target = nodeObjects.get(ch.target?.node);
+      const sampler = a.samplers?.[ch.sampler];
+      if (ch.target?.path === 'weights') skippedMorphs = true;
+      if (!property || !target || !sampler) continue;
+      const path = relativePath(root, target);
+      if (path === null) continue;
+      const interpolation = sampler.interpolation === 'STEP' ? 'step' : sampler.interpolation === 'CUBICSPLINE' ? 'cubic' : 'linear';
+      channels.push({ path, property, interpolation, times: readAccessor(sampler.input) as Float32Array, values: readAccessor(sampler.output) as Float32Array });
+    }
+    let clipName = a.name || `Animation ${ai}`;
+    for (let k = 2; clips.some((c) => c.name === clipName); k++) clipName = `${a.name || `Animation ${ai}`} ${k}`;
+    clips.push(new AnimationClip(clipName, channels));
+  });
+  if (skippedMorphs) console.warn(`glTF: ${name}: morph target animations aren't supported yet`);
+  if (clips.length) root.attachComponent(new Animator({ clips, clip: clips[0].name }));
   return root;
+}
+
+/** Renames objects that share a name with an earlier sibling ("Bone", "Bone 2"…), so name paths find each one. */
+function uniqueSiblingNames(root: GameObject): void {
+  root.traverse((o) => {
+    const seen = new Set<string>();
+    for (const c of o.children) {
+      let n = c.name;
+      for (let k = 2; seen.has(n); k++) n = `${c.name} ${k}`;
+      c.name = n;
+      seen.add(n);
+    }
+  });
 }

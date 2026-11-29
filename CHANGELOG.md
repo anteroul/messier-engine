@@ -10,6 +10,14 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- **Skeletal animation:** skinned glTF models now load with their skeletons and bend on the GPU, cast shadows as they
+  are posed, and are culled by where their bones carry them. Their animation clips (linear, step and cubic spline
+  keys of translation, rotation and scale) load too: such a model gets an **Animator** on its root, which plays its
+  first clip in Play mode. The inspector sets the clip, speed, looping and whether it plays on start; scripts call
+  `animator.play('Walk')`. Clips are saved with scenes as references into the model, like its meshes.
+
 ## [0.9.0] - 2026-11-28
 
 ### Added

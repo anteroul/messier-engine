@@ -25,6 +25,9 @@ const scratchQuat: Quat = [0, 0, 0, 1];
  * 10 local values with the baked copy, so they work as well as assignments.
  */
 export class Transform {
+  /** Bumped whenever any transform changes parent, so caches of resolved paths (skin joints) know to look again. */
+  static _hierarchyVersion = 0;
+
   readonly gameObject: GameObject;
 
   private _position: Vec3 = [0, 0, 0];
@@ -135,6 +138,7 @@ export class Transform {
       childList(old.gameObject).splice(i, 1);
     }
     this._parent = parent;
+    Transform._hierarchyVersion++;
     if (parent) {
       const at = index === undefined ? parent._children.length : Math.max(0, Math.min(index, parent._children.length));
       parent._children.splice(at, 0, this);
