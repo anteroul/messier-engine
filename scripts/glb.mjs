@@ -1,5 +1,6 @@
-// Helpers for the scripts that generate sample glTF binaries (generate-sample-glb.mjs, generate-material-glb.mjs):
-// an RGBA PNG encoder and a GLB writer that packs accessors and images into one binary chunk.
+// Helpers for the scripts that generate sample glTF binaries (generate-sample-glb.mjs, generate-material-glb.mjs,
+// generate-skinned-glb.mjs): an RGBA PNG encoder and a GLB writer that packs accessors and images into one binary
+// chunk.
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -69,12 +70,15 @@ export class GlbBuilder {
     return this.bufferViews.length - 1;
   }
 
-  /** Float (5126) or unsigned short/int index (5123/5125) data. */
-  addAccessor(data, type, componentType, withBounds = false) {
-    const comps = { SCALAR: 1, VEC2: 2, VEC3: 3 }[type];
+  /**
+   * Float (5126) or unsigned short/int (5123/5125) data. `target` defaults to a vertex buffer for floats and an index
+   * buffer otherwise; pass null for data no buffer binds (animation keys, inverse bind matrices).
+   */
+  addAccessor(data, type, componentType, withBounds = false, target = componentType === 5126 ? 34962 : 34963) {
+    const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[type];
     const typed = componentType === 5126 ? new Float32Array(data) : componentType === 5125 ? new Uint32Array(data) : new Uint16Array(data);
     const buf = Buffer.from(typed.buffer);
-    const acc = { bufferView: this.addView(buf, componentType === 5126 ? 34962 : 34963), componentType, count: data.length / comps, type };
+    const acc = { bufferView: this.addView(buf, target ?? undefined), componentType, count: data.length / comps, type };
     if (withBounds) {
       acc.min = Array.from({ length: comps }, (_, k) => Math.min(...data.filter((_, i) => i % comps === k)));
       acc.max = Array.from({ length: comps }, (_, k) => Math.max(...data.filter((_, i) => i % comps === k)));

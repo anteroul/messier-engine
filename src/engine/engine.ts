@@ -5,6 +5,7 @@ import { OverlayBuilder } from './overlay';
 import { input } from './input';
 import { audio } from './audio';
 import { updateAudioSources } from './audioSource';
+import { updateAnimators } from './animation';
 import { draw2d } from './draw2d';
 import { Signal } from './signal';
 import { Time } from './time';
@@ -23,7 +24,7 @@ export interface FrameInfo {
 type FrameCallback = (frame: FrameInfo) => void;
 
 /**
- * Owns the main loop. Each frame, while playing: fixed steps (fixedUpdate, physics) → update → lateUpdate; then
+ * Owns the main loop. Each frame, while playing: fixed steps (fixedUpdate, physics) → update → animators → lateUpdate; then
  * input edges reset, world matrices sync, hooks, render, and deferred destroys. Input itself arrives as DOM events
  * between frames, so it's current before the frame starts.
  */
@@ -147,6 +148,9 @@ export class Engine {
       p.end();
       p.begin('update');
       scene.updateBehaviours(Time.deltaTime, Time.time);
+      p.end();
+      p.begin('animation');
+      updateAnimators(scene, Time.deltaTime);
       p.end();
       p.begin('late update');
       scene.lateUpdate(Time.deltaTime);

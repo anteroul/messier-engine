@@ -45,7 +45,7 @@ relevant ones.
 ```
 Engine.step(dt)                         src/engine/engine.ts
   (playing) Time.beginFrame → N × scene.fixedUpdate (behaviours, then physics)
-            scene.updateBehaviours → scene.lateUpdate
+            scene.updateBehaviours → updateAnimators → scene.lateUpdate
   input.endFrame(); scene.updateMatrices()
   overlay.begin(); beforeRender hooks   editor builds gizmo/icons into OverlayBuilder
   renderer.render(scene, camera, …)     uploads, then a frame graph: shadow cascades, light shadows → main (meshes, sky; HDR MSAA) → tonemap →
@@ -139,6 +139,23 @@ Engine.step(dt)                         src/engine/engine.ts
   signed distance field built from glyphs that an `OffscreenCanvas` rasterizes (none under Node:
   `fontAtlas.setRasterizer()` lets tests supply glyphs). Outlines are the same quads drawn first with a lower
   distance threshold. `raycastScene`/`worldBounds` include world-space 2D bounds; `pickScreen2D` picks the HUD.
+- **Skinning and animation** (`skin.ts`, `animation.ts`, `shaders/mesh.wgsl`'s `vs_skinned`): a skinned mesh carries
+  a `Skin` (`Mesh.skin`: 4 joint indices and weights per vertex, inverse bind matrices, and each joint's *path* from the
+  object drawing it, `..` for the parent), so a mesh ref brings it back and a cloned hierarchy drives its own bones.
+  `MeshRenderer.joints` resolves the paths (cached until any reparenting, `Transform._hierarchyVersion`). Each frame
+  `SkinPalettes.prepare()` writes every skinned renderer's palette (joint world × inverse bind, in the renderer's
+  local space, so the model and normal matrices still apply after skinning) into the object group's joint buffer, then
+  last frame's palettes for TAA's motion vectors; `Object.skin` holds both offsets. It also gives the posed bounds
+  (each joint's bind-pose box under its palette matrix), which `DrawList` culls by instead of the mesh's. The vertex
+  stage blends four joint matrices; joints and weights come from a second vertex buffer (`SKIN_STRIDE_BYTES`), so
+  skinning is the `skinned` variant (`vs_skinned`, and in `shadow.wgsl` `vs_skinned` / `vs_alpha_skinned`). As in
+  glTF, the skinned object's own transform doesn't move the mesh. An `AnimationClip` is channels of keyframes
+  (linear with slerp, step, cubic Hermite) on the position, rotation or scale of the object at a path from the
+  `Animator`'s object; `updateAnimators()` runs while the scene runs, between `update` and `lateUpdate`
+  (`Engine.step` and `Scene.update`). The glTF loader puts an `Animator` with every clip on the model's root
+  (wrapping a root node an animation moves, so placing the model doesn't fight it) and makes sibling names unique
+  in models with skins or animations. Clips are saved as `{ asset, index }` refs (`tagAssetResources()`,
+  `SceneResources.animation`, `ProjectResources.animation()`); `animator` is a prefab component key.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
   context (master gain → compressor). Browsers only start audio after a user gesture and the engine never listens
   to the page, so the editor and `src/player.ts` call `audio.resume()` from their pointer/key handlers; before that
@@ -327,9 +344,11 @@ Engine.step(dt)                         src/engine/engine.ts
     (`Texture.gpuLinear`), the others as sRGB (`Texture.gpu`).
   - 2D vertex (40 B: position 3, uv 2, color 4, threshold 1; threshold < 0 = solid): `shape2d.wgsl` ↔
     `VERTEX2D_FLOATS` / `Batch2D.vertex()` and the 2D pipeline's attributes.
-  - `Object` (model, normal matrix and previous model, 192 B, `OBJECT_FLOATS`): one per drawn instance in a storage buffer
-    (`array<Object>`, indexed by the instance index), shared by the mesh and shadow pipelines (declared in
-    `meshData.wgsl`) ↔ `DrawList.emit()`.
+  - `Object` (model, normal matrix, previous model and the skin's joint offsets as `vec4u`, 208 B, `OBJECT_FLOATS`):
+    one per drawn instance in a storage buffer (`array<Object>`, indexed by the instance index), shared by the mesh and
+    shadow pipelines (declared in `meshData.wgsl`) ↔ `DrawList.emit()` (the offsets through a `Uint32Array` view).
+  - Skin vertex (24 B: joint indices `uint16x4`, weights `float32x4`): `SkinIn` in `meshData.wgsl` and the skinned
+    variants' second vertex buffer in `pipelines.ts` ↔ `Skin.vertexData()`.
 - **Post-processing** (`postProcessing.ts`, `shaders/taa.wgsl`, `shaders/bloom.wgsl`): `scene.post` holds the
   antialiasing mode and the bloom settings (saved in `settings.post`). TAA jitters the main pass by a Halton (2, 3)
   subpixel offset per frame, added to mesh clip positions from `frame.jitter` (`frame.viewProj` itself stays unjittered,
@@ -342,7 +361,7 @@ Engine.step(dt)                         src/engine/engine.ts
   fireflies, and the tonemap pass adds it before the curve (over the background, in display space).
 - **Shaders:** `common.wgsl` is *prepended* to `mesh`, `grid`, `overlay`, `sky` and `envCapture` (after it, `cube`).
   It declares `@group(0) @binding(0) frame`, the sky texture and sampler, `PI` and `skyRadiance()`,
-  so don't redeclare them. `meshData.wgsl` (the `Material` and `Object` structs) is prepended to `mesh` (after
+  so don't redeclare them. `meshData.wgsl` (the `Material`, `Object` and `SkinIn` structs) is prepended to `mesh` (after
   `common`) and `shadow`. `mesh` and `sky` output linear radiance with alpha 1; only `tonemap.wgsl` tone maps.
   `mipmap.wgsl`, `shape2d.wgsl`, `tonemap.wgsl`, `taa.wgsl` and `bloom.wgsl` are standalone (fullscreen passes with
   `layout: 'auto'`, a binding number per entry point's own inputs); `environment.wgsl` gets only `cube.wgsl`. The
@@ -350,11 +369,11 @@ Engine.step(dt)                         src/engine/engine.ts
   `?raw` imports, and `tests/render/run.mjs` emulates that with an esbuild plugin.
 - **Bind groups:** group 0 = frame (uniform, lights storage, shadow map,
   comparison sampler, sky texture, sky sampler, point/spot shadow map, its matrices storage, irradiance cube,
-  specular cube, BRDF table, their sampler), group 1 = material, group 2 = objects (the instance array, read-only storage). The frame
+  specular cube, BRDF table, their sampler), group 1 = material, group 2 = objects (the instance array and the joint matrices, read-only storage). The frame
   group is rebuilt when the sky image changes (a 1×1 white placeholder otherwise).
   The shadow passes never bind the frame group (the shadow map would be in a usage conflict): their group 0 is their
   own (the view's matrix: one bind group per shadow view, cascades then point/spot layers, over 256-byte slots of
-  one buffer), group 1 the object, and the alpha-tested shadow variant binds the material (the
+  one buffer), group 1 the objects (the same bind group), and the alpha-tested shadow variant binds the material (the
   same bind group as the main pass's group 1) as group 2. The 2D pipelines have their own group 0 too (view matrix,
   font atlas, sampler), so rebind the frame group before drawing anything that uses it after them.
 - **Color spaces:** material and light colors are **linear**. Textures are
@@ -367,7 +386,8 @@ Engine.step(dt)                         src/engine/engine.ts
   32 B stride, `uint32` indices, CCW front faces. Procedural meshes call
   `fixWinding()`. CPU copies are kept for raycasting. GPU buffers are created
   lazily, so after mutating `vertices`/`indices`, call `mesh.destroy()` to
-  force a re-upload, and `computeBounds()`.
+  force a re-upload, and `computeBounds()`. Skinned meshes add a second buffer of joints and weights (above); their
+  bounds and raycasts use the bind pose, culling uses the pose (`SkinPalettes`).
 - **TypeScript typed arrays:** WebGPU's `writeBuffer` needs
   `ArrayBuffer`-backed views. Declare long-lived arrays as
   `Float32Array<ArrayBuffer>`, not bare `Float32Array`.
@@ -520,7 +540,9 @@ commands. Call `hierarchy.markDirty()` after structural changes.
 
 **Change the sample glTF.** Edit `scripts/generate-sample-glb.mjs` and run
 `npm run generate:sample`. `tests/render` asserts the lantern's mesh and light
-counts, so update it too. Then run `npm run generate:demo`, because the demo project embeds the file.
+counts, so update it too. Then run `npm run generate:demo`, because the demo project embeds the file. The skinned
+sample, `public/models/tentacle.glb` (a jointed tube with three clips), comes from `scripts/generate-skinned-glb.mjs`
+(`npm run generate:skinned`); `tests/unit/animation.test.ts` and `tests/render` load it.
 
 **Record a change, cut a release.** Every user-visible change adds a line under `## [Unreleased]` in
 `CHANGELOG.md` (Added / Changed / Fixed / Removed), in the same commit. Never edit the version by hand: it lives in

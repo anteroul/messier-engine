@@ -1,5 +1,6 @@
 import type { Mesh, ResourceRef } from './mesh';
 import type { Texture } from './material';
+import type { AnimationClip } from './animation';
 import { Scene, type GameObject, type PrefabSource } from './scene';
 import type { ScriptLibrary } from './scripting';
 import { buildPrimitive } from './primitives';
@@ -312,6 +313,7 @@ export const isPrefabAsset = (a: Asset) => isPrefabFile(a.files[0]?.name ?? '');
 interface LoadedResources {
   meshes: Mesh[];
   textures: Texture[];
+  animations: AnimationClip[];
   /** A model asset's loaded hierarchy (null for images). */
   model: GameObject | null;
 }
@@ -365,7 +367,7 @@ export class ProjectResources implements SceneResources, PrefabSource {
       } else if (isImageFile(main.name)) {
         const texture = await loadImageTexture(main.name, main.bytes.slice().buffer);
         texture.ref = { asset: assetId, index: 0 };
-        this.assets.set(assetId, { meshes: [], textures: [texture], model: null });
+        this.assets.set(assetId, { meshes: [], textures: [texture], animations: [], model: null });
       } else {
         const model = await loadModelFromBytes(main.name, main.bytes.slice().buffer, bytesResolver(companions));
         this.assets.set(assetId, { ...tagAssetResources(model, assetId), model });
@@ -413,9 +415,9 @@ export class ProjectResources implements SceneResources, PrefabSource {
     return obj;
   }
 
-  /** Makes meshes and textures of an asset imported in this session resolvable without reloading it. */
-  register(assetId: string, resources: { meshes: Mesh[]; textures: Texture[] }, model: GameObject | null = null): void {
-    this.assets.set(assetId, { ...resources, model });
+  /** Makes meshes, textures and animations of an asset imported in this session resolvable without reloading it. */
+  register(assetId: string, resources: { meshes: Mesh[]; textures: Texture[]; animations?: AnimationClip[] }, model: GameObject | null = null): void {
+    this.assets.set(assetId, { animations: [], ...resources, model });
   }
 
   /** Makes a sound imported in this session resolvable without decoding it again. */
@@ -442,5 +444,9 @@ export class ProjectResources implements SceneResources, PrefabSource {
 
   texture(ref: ResourceRef): Texture | null {
     return 'asset' in ref ? (this.assets.get(ref.asset)?.textures[ref.index] ?? null) : null;
+  }
+
+  animation(ref: ResourceRef): AnimationClip | null {
+    return 'asset' in ref ? (this.assets.get(ref.asset)?.animations[ref.index] ?? null) : null;
   }
 }

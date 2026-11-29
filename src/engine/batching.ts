@@ -10,9 +10,10 @@
 // from the eye to the center of their bounds), so only neighbours in that order that share a mesh and a look merge
 // into a batch. They cast no shadows.
 //
-// Every instance's Object (model, normal matrix, and the model matrix of the previous frame for motion vectors) is
-// written into `objects`, a batch's instances next to each other; the shaders index that array with the instance
-// index, which starts at the batch's `first`.
+// Every instance's Object (model, normal matrix, the model matrix of the previous frame for motion vectors, and where
+// a skinned instance's joint matrices are) is written into `objects`, a batch's instances next to each other; the
+// shaders index that array with the instance index, which starts at the batch's `first`. Skinned instances of a mesh
+// batch like any others (each reads its own palette), and are culled by the bounds of their pose (`skins`).
 //
 // No GPU here: tests/unit/batching.test.ts runs it under Node.
 
@@ -21,9 +22,10 @@ import type { Mesh } from './mesh';
 import { materialHash, materialsEqual, type Material } from './material';
 import type { MeshRenderer } from './meshRenderer';
 import { boxOutsideFrustum, frustumPlanes } from './culling';
+import type { SkinPalettes } from './skin';
 
-/** Floats per instance: the Object struct of meshData.wgsl (model, normal matrix, previous model). */
-export const OBJECT_FLOATS = 48;
+/** Floats per instance: the Object struct of meshData.wgsl (model, normal matrix, previous model, skin offsets). */
+export const OBJECT_FLOATS = 52;
 
 /** One instanced draw. */
 export interface MeshBatch {
@@ -50,6 +52,8 @@ export class DrawList {
   /** Instance data for every view, OBJECT_FLOATS each. Grows as needed; `objectCount` instances are valid. */
   objects = new Float32Array<ArrayBuffer>(new ArrayBuffer(64 * OBJECT_FLOATS * 4));
   objectCount = 0;
+  /** The skinned renderers' palettes this frame (prepared before build()), or null when none are skinned. */
+  skins: SkinPalettes | null = null;
   /** Instances the camera draws (opaque and blended), and the ones of all the shadow views. */
   mainInstances = 0;
   shadowInstances = 0;
@@ -63,6 +67,8 @@ export class DrawList {
    */
   previousWorld: ((r: MeshRenderer) => Readonly<Mat4> | null) | null = null;
 
+  // The objects' skin offsets are integers: written through this view of the same memory.
+  private objectWords = new Uint32Array(this.objects.buffer);
   private readonly viewPlanes = new Float32Array(24);
   private readonly lightPlanes = new Float32Array(24);
   private readonly sorted: { index: number; distance: number }[] = [];
@@ -108,7 +114,9 @@ export class DrawList {
     for (let i = 0; i < renderers.length; i++) {
       const r = renderers[i], mesh = r.mesh!;
       const w = r.transform.worldMatrix;
-      if (cull && boxOutsideFrustum(view, w, mesh.boundsMin, mesh.boundsMax)) {
+      const bounds = this.skins?.get(r) ?? null;
+      const a = bounds?.min ?? mesh.boundsMin, b = bounds?.max ?? mesh.boundsMax;
+      if (cull && boxOutsideFrustum(view, w, a, b)) {
         this.culled++;
         continue;
       }
@@ -116,7 +124,6 @@ export class DrawList {
         this.add(builds, mainBuilds, mesh, canonical[i], i);
         continue;
       }
-      const a = mesh.boundsMin, b = mesh.boundsMax;
       const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, cz = (a[2] + b[2]) / 2;
       const dx = w[0] * cx + w[4] * cy + w[8] * cz + w[12] - eye[0];
       const dy = w[1] * cx + w[5] * cy + w[9] * cz + w[13] - eye[1];
@@ -146,7 +153,8 @@ export class DrawList {
         const r = renderers[i], mesh = r.mesh!;
         const m = canonical[i];
         if (!r.castShadows || m.blend !== 'opaque') continue;
-        if (cull && boxOutsideFrustum(light, r.transform.worldMatrix, mesh.boundsMin, mesh.boundsMax)) continue;
+        const bounds = this.skins?.get(r) ?? null;
+        if (cull && boxOutsideFrustum(light, r.transform.worldMatrix, bounds?.min ?? mesh.boundsMin, bounds?.max ?? mesh.boundsMax)) continue;
         // Only alpha-tested casters read their material; the others can share a batch whatever they look like.
         this.add(builds, shadowBuilds, mesh, m.alphaCutoff > 0 ? m : (anyMaterial ??= m), i);
       }
@@ -179,7 +187,7 @@ export class DrawList {
     let total = 0;
     for (const b of builds) total += b.items.length;
     this.reserve(this.objectCount + total);
-    const data = this.objects;
+    const data = this.objects, words = this.objectWords;
     for (const b of builds) {
       b.first = this.objectCount;
       b.count = b.items.length;
@@ -189,6 +197,10 @@ export class DrawList {
         data.set(t.worldMatrix, o);
         data.set(t.normalMatrix, o + 16);
         data.set(this.previousWorld?.(renderers[i]) ?? t.worldMatrix, o + 32);
+        const skin = this.skins?.get(renderers[i]);
+        words[o + 48] = skin?.first ?? 0;
+        words[o + 49] = skin?.previous ?? 0;
+        words[o + 50] = words[o + 51] = 0;
         this.objectCount++;
       }
       this.materials.add(b.material);
@@ -201,5 +213,6 @@ export class DrawList {
     const grown = new Float32Array(new ArrayBuffer(2 ** Math.ceil(Math.log2(count)) * OBJECT_FLOATS * 4));
     grown.set(this.objects.subarray(0, this.objectCount * OBJECT_FLOATS));
     this.objects = grown;
+    this.objectWords = new Uint32Array(grown.buffer);
   }
 }

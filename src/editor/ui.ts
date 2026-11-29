@@ -198,8 +198,15 @@ export function checkboxRow(label: string, get: () => boolean, set: (v: boolean)
   return { row: row(label, input), binding };
 }
 
-export function selectRow(label: string, options: string[], get: () => string, set: (v: string) => void): { row: HTMLElement; binding: Binding } {
-  const select = el('select', {}, options.map((o) => el('option', { value: o, text: o })));
+/** A dropdown of `options`; `text` names an option when its value isn't its label. */
+export function selectRow(
+  label: string,
+  options: string[],
+  get: () => string,
+  set: (v: string) => void,
+  text: (option: string) => string = (o) => o,
+): { row: HTMLElement; binding: Binding } {
+  const select = el('select', {}, options.map((o) => el('option', { value: o, text: text(o) })));
   const binding: Binding = {
     sync() {
       if (!isFocused(select) && select.value !== get()) select.value = get();

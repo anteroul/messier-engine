@@ -841,6 +841,99 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   writeFileSync(`${OUT}/alpha-shadow.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
+// ---- skinning: a tentacle bent by its skeleton is drawn where its bones carry it (in the main pass, with TAA's motion
+// vectors, and into the shadow map). Saved as skinned.png.
+{
+  const { Material, Light, Animator, createPlane } = engine;
+  const device = renderer.device;
+  const s = new Scene();
+  s.background = [0, 0, 0];
+  s.shadowCascades = 1;
+  const ground = new GameObject('Ground');
+  ground.mesh = createPlane(20);
+  ground.material = new Material('ground', { baseColor: [0.3, 0.3, 0.3, 1], roughness: 1 });
+  s.add(ground);
+  const sun = new GameObject('Sun');
+  sun.light = new Light('directional', [1, 1, 1], 2);
+  sun.light.castShadows = true;
+  sun.transform.rotation = quat.lookRotation([0.3, -1, -0.4]);
+  s.add(sun);
+  const bytes = readFileSync(ROOT + '/public/models/tentacle.glb');
+  const tentacle = await loadGLTF(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 'tentacle', resolver(ROOT + '/public/models'));
+  s.add(tentacle);
+  const body = tentacle.find('Body')!;
+  body.material = new Material('glow', { baseColor: [1, 1, 1, 1], unlit: true });
+  const bones = [0, 1, 2, 3].map((j) => tentacle.find(`Armature/${['Bone0', 'Bone1', 'Bone2', 'Bone3'].slice(0, j + 1).join('/')}`)!);
+  check('the tentacle loads with its skin and clips', !!body.mesh?.skin && body.mesh.skin.jointCount === 4 && tentacle.getComponent(Animator)?.clips.length === 3);
+  const cam = new Camera();
+  cam.position = [0, 1.2, 6];
+  cam.target = [0, 1.2, 0];
+  cam.aspect = W / H;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const readFrame = async () => {
+    const out = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const e = device.createCommandEncoder();
+    e.copyTextureToBuffer({ texture: current! }, { buffer: out, bytesPerRow: bpr }, [W, H]);
+    device.queue.submit([e.finish()]);
+    await out.mapAsync(GPUMapMode.READ);
+    const px = new Uint8Array(out.getMappedRange()).slice();
+    out.destroy();
+    return px;
+  };
+  const brightAt = (px: Uint8Array, p: number[]) => {
+    const [x, y] = cam.worldToScreen(p as [number, number, number], W, H)!;
+    const o = Math.round(y) * bpr + Math.round(x) * 4;
+    return px[o] + px[o + 1] + px[o + 2] > 600;
+  };
+  // Where the tip's axis is, 0.4 above the last joint (the tip itself is 0.03 wide).
+  const tip = () => vec3.transformPoint(bones[3].worldMatrix, [0, 0.35, 0]);
+  const draw = async () => {
+    s.updateMatrices();
+    device.pushErrorScope('validation');
+    const stats = renderer.render(s, cam, { time: 0 });
+    const err = await device.popErrorScope();
+    return { stats, err, px: await readFrame() };
+  };
+  const rest = tip();
+  const straight = await draw();
+  check('a skinned mesh renders', !straight.err && straight.stats.instances === 2 && straight.stats.shadowCasters >= 1, straight.err?.message ?? JSON.stringify(straight.stats));
+  check('in the bind pose it stands straight up', brightAt(straight.px, rest) && brightAt(straight.px, [0, 0.8, 0]));
+  // Bend each joint 25° toward +x: the tip swings out to the right.
+  for (const b of bones.slice(1)) b.transform.rotation = quat.fromAxisAngle([0, 0, 1], (-25 * Math.PI) / 180);
+  const bentTip = tip();
+  const bent = await draw();
+  check('bent by its joints, the tip is where the last joint carries it', !bent.err && brightAt(bent.px, bentTip) && !brightAt(bent.px, rest),
+    `tip ${bentTip.map((v: number) => v.toFixed(2))}`);
+  // Moving the object that draws the mesh doesn't move it (glTF: the joints alone place a skinned mesh).
+  body.transform.position = [-3, 0, 0];
+  const moved = await draw();
+  check('a skinned mesh follows its joints, not its own transform', !moved.err && brightAt(moved.px, bentTip));
+  body.transform.position = [0, 0, 0];
+  // Temporal antialiasing: the previous frame's palette goes in too (motion vectors). A few frames to settle.
+  s.post.antialiasing = 'taa';
+  let taaErr: any = null;
+  for (let i = 0; i < 6; i++) {
+    bones[0].transform.position = [0.02 * i, 0, 0];
+    const f = await draw();
+    taaErr ??= f.err;
+    if (i === 5) check('skinned meshes render with TAA', !taaErr && brightAt(f.px, tip()), taaErr?.message ?? '');
+  }
+  s.post.antialiasing = 'msaa';
+  const png = await draw();
+  const bgra = (fakeContext as any).format === 'bgra8unorm';
+  const raw = Buffer.alloc((W * 4 + 1) * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = y * bpr + x * 4, d = y * (W * 4 + 1) + 1 + x * 4;
+      raw[d] = png.px[o + (bgra ? 2 : 0)];
+      raw[d + 1] = png.px[o + 1];
+      raw[d + 2] = png.px[o + (bgra ? 0 : 2)];
+      raw[d + 3] = 255;
+    }
+  }
+  writeFileSync(`${OUT}/skinned.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+
 // ---- culling and instancing: cubes that look alike draw as one batch, each at its own place; the ones outside
 // the view (or the shadow map) are left out, and that changes nothing on screen.
 {

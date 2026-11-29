@@ -10,6 +10,7 @@ import { TEXT_ALIGNS, TEXT_BASELINES } from './font';
 import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
 import { Sky, SKY_FIELDS, SKY_MODES } from './sky';
 import { ANTIALIASING_MODES, POST_FIELDS, PostProcessing } from './postProcessing';
+import { ANIMATOR_FIELDS, Animator, type AnimationClip } from './animation';
 import type { AudioClip, ClipRef } from './audioClip';
 import type { Mesh, ResourceRef } from './mesh';
 import { quat, type Quat, type Vec3 } from './math';
@@ -56,6 +57,8 @@ export interface ObjectData {
   text2d?: Json;
   /** AudioSource fields plus `clip` (a ClipRef). */
   audioSource?: Json;
+  /** Animator fields plus `clips` (refs to imported models' animations). */
+  animator?: Json;
   behaviours?: BehaviourData[];
   children?: NodeData[];
 }
@@ -76,6 +79,8 @@ export interface SceneResources {
   texture(ref: ResourceRef): Texture | null;
   /** Sound clips; without it, sources load without their clip (with a warning). */
   clip?(ref: ClipRef): AudioClip | null;
+  /** Animation clips; without it, animators load without their clips (with a warning). */
+  animation?(ref: ResourceRef): AnimationClip | null;
 }
 
 export function isClipRef(v: unknown): v is ClipRef {
@@ -93,11 +98,11 @@ export function isResourceRef(v: unknown): v is ResourceRef {
 const copyRef = (r: ResourceRef): ResourceRef => ('primitive' in r ? { primitive: r.primitive, args: [...r.args] } : { asset: r.asset, index: r.index });
 
 /**
- * Stamps `{ asset, index }` refs on the meshes and textures of a freshly loaded
+ * Stamps `{ asset, index }` refs on the meshes, textures and animations of a freshly loaded
  * model, numbered in hierarchy order. Loaders are deterministic, so loading the
  * same files again and tagging them gives the same numbering.
  */
-export function tagAssetResources(root: GameObject, asset: string): { meshes: Mesh[]; textures: Texture[] } {
+export function tagAssetResources(root: GameObject, asset: string): { meshes: Mesh[]; textures: Texture[]; animations: AnimationClip[] } {
   const meshes = new Set<Mesh>();
   const textures = new Set<Texture>();
   root.traverse((o) => {
@@ -117,7 +122,17 @@ export function tagAssetResources(root: GameObject, asset: string): { meshes: Me
   root.traverse((o) => {
     for (const slot of TEXTURE_SLOTS) if (slot !== 'baseColorTexture') tag(o.material?.[slot] ?? null);
   });
-  return { meshes: [...meshes], textures: [...textures] };
+  const animations = new Set<AnimationClip>();
+  root.traverse((o) => {
+    for (const a of o.getComponents(Animator)) {
+      for (const c of a.clips) {
+        if (animations.has(c)) continue;
+        c.ref = { asset, index: animations.size };
+        animations.add(c);
+      }
+    }
+  });
+  return { meshes: [...meshes], textures: [...textures], animations: [...animations] };
 }
 
 // --- Save ---------------------------------------------------------------------
@@ -377,6 +392,15 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
     if (ref) d.audioSource.clip = 'sfx' in ref ? { sfx: [...ref.sfx] } : { asset: ref.asset, index: ref.index };
     else if (source.clip) warnings.push(`${o.name}: sound "${source.clip.name}" was created at runtime and can't be saved`);
   }
+  const animator = o.getComponent(Animator);
+  if (animator) {
+    const clips: ResourceRef[] = [];
+    for (const c of animator.clips) {
+      if (c.ref) clips.push(copyRef(c.ref));
+      else warnings.push(`${o.name}: animation "${c.name}" was created at runtime and can't be saved`);
+    }
+    d.animator = { ...pickData(animator, ANIMATOR_FIELDS), clips };
+  }
   if (o.behaviours.length) d.behaviours = o.behaviours.map(behaviourToData);
   return d;
 }
@@ -517,6 +541,17 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     }
     o.attachComponent(src);
   }
+  if (isObject(d.animator)) {
+    const a = assignKnown(new Animator(), d.animator, ANIMATOR_FIELDS);
+    if (Array.isArray(d.animator.clips)) {
+      for (const ref of d.animator.clips) {
+        const c = isResourceRef(ref) ? (res.animation?.(ref) ?? null) : null;
+        if (c) a.clips.push(c);
+        else warnings.push(`${o.name}: animation not found`);
+      }
+    }
+    o.attachComponent(a);
+  }
   if (Array.isArray(d.behaviours)) {
     for (const bd of d.behaviours) {
       const b = isObject(bd) ? dataToBehaviour(bd, scene, o.name, warnings) : null;
@@ -567,7 +602,7 @@ export function sceneAssetIds(data: SceneData, out = new Set<string>()): Set<str
   return out;
 }
 
-/** Asset ids anywhere in saved data: refs of meshes, textures and sounds, and prefabs that instances link to. */
+/** Asset ids anywhere in saved data: refs of meshes, textures, animations and sounds, and prefabs that instances link to. */
 export function collectAssetIds(data: unknown, out = new Set<string>()): Set<string> {
   if (Array.isArray(data)) {
     for (const x of data) collectAssetIds(x, out);

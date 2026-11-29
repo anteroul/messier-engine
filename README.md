@@ -26,6 +26,9 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
 - **Model loading**: glTF 2.0 (`.gltf` + `.bin` + images, or binary `.glb`)
   and Wavefront OBJ + MTL, either from a URL or by dragging files onto the
   viewport.
+- **Skeletal animation**: skinned glTF meshes, deformed on the GPU, and their
+  animation clips, played by an `Animator` component that imported models get
+  on their root (linear, step and cubic spline keys).
 - **Rigid body physics**: a `RigidBody` component with box and sphere
   colliders, dynamic / static / kinematic bodies, friction, restitution,
   damping and sleeping, solved with fixed-step sequential impulses.
@@ -242,7 +245,9 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   multi-file assets, select or drop the `.gltf`/`.obj` *together with* its
   `.bin`, `.mtl` and texture files. Very large or very small models are rescaled
   to about 3 m and placed on the ground. Sound files (`.wav`, `.mp3`, `.ogg`,
-  `.flac`, `.m4a`) become an object with an *Audio Source* playing them. An
+  `.flac`, `.m4a`) become an object with an *Audio Source* playing them. A model
+  with animations gets an *Animator* on its root that plays its first clip in
+  Play mode; pick another *Clip* or change *Speed* and *Loop* there. An
   image dropped without a model becomes the sky. Images and sounds are saved in
   the project like models, and so are textures loaded into a material.
 - **Play mode:** behaviours (Rotator, Bobber, Orbiter, LightPulse, ColorCycle)
@@ -476,7 +481,7 @@ src/demo.ts             Demo scene content
 src/demos/              Showcase games (Arcade, Neon Run, Topple, Starfall)
 docs/scripting.md       Scripting API: components, lifecycle, transform, signals, Time
 src/engine/             The engine (no DOM dependencies except the canvas)
-  engine.ts             Main loop: fixed steps → update → lateUpdate → matrices → render → destroys; active scene
+  engine.ts             Main loop: fixed steps → update → animators → lateUpdate → matrices → render → destroys; active scene
   input.ts              Keyboard state for scripts (isDown / pressed / axis); the host forwards key events
   audio.ts              Web Audio output (voices, listener, mute); the host calls audio.resume() on a gesture
   audioSource.ts        AudioSource component and its per-frame lifecycle; audioClip.ts: AudioClip (+ ClipRef)
@@ -497,6 +502,8 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   scene.ts              GameObject (components, groups, destroy/instantiate), Scene (registry, lifecycle)
   transform.ts          Transform: hierarchy, cached local/world matrices, world-space helpers
   component.ts          Component base class; meshRenderer.ts: MeshRenderer
+  skin.ts               Skins (joints, weights, inverse bind matrices), joint palettes and posed bounds, name paths
+  animation.ts          AnimationClip (keyframe channels, sampling) and the Animator component
   behaviours.ts         Behaviour (lifecycle hooks) and the built-in behaviours
   signal.ts time.ts     Typed signals; Time (frame timing, fixed-step accumulator)
   camera.ts             Camera (the view the renderer draws from) and CameraComponent (scene cameras)
@@ -583,8 +590,9 @@ The tests need a working Vulkan driver. On NixOS that means
   metallic-roughness factors, base color, normal, metallic-roughness, occlusion and
   emissive textures (first UV set), emissive (plus
   `KHR_materials_emissive_strength`), alpha mask, double-sided,
-  `KHR_materials_unlit`, `KHR_lights_punctual` and cameras. **Not supported:** skins,
-  morph targets, animations, stored tangents (normal maps derive them per pixel),
+  `KHR_materials_unlit`, `KHR_lights_punctual`, cameras, skins (four joints per
+  vertex) and animations of translation, rotation and scale. **Not supported:**
+  morph targets, stored tangents (normal maps derive them per pixel),
   a second UV set, texture transforms, Draco/meshopt/Basis compression (the loader reports a
   clear error).
 - **OBJ/MTL:** `v/vt/vn/f` (polygons are fan-triangulated, negative indices
