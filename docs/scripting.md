@@ -199,6 +199,47 @@ export default class Blaster extends Script {
   makes variations.
 - The listener is the camera the picture is rendered from. `audio.muted` and `audio.masterVolume` mix everything.
 
+## Animation
+
+Imported models with animations get an `Animator` on their root holding every clip of the file. It plays its `clip`
+(the first one by default) when Play starts; scripts pick clips by name. Animators advance after every script's
+`update()` and before `lateUpdate()`, so a script can start a clip in `update()` and adjust the posed bones in
+`lateUpdate()`.
+
+```ts
+import { Animator, Script, input } from 'messier';
+
+export default class Creature extends Script {
+  private animator: Animator | null = null;
+
+  start(): void {
+    this.animator = this.object.getComponent(Animator);
+  }
+
+  update(): void {
+    const a = this.animator;
+    if (!a) return;
+    if (input.pressed('Space')) {
+      a.loop = false; // curl once, then stop on its last pose…
+      a.play('Curl');
+    } else if (!a.isPlaying) {
+      a.loop = true; // …and go back to swaying
+      a.play('Sway');
+    }
+  }
+}
+```
+
+- `animator.play(name?, time = 0)` starts a clip (false when there's no clip of that name), `stop()` keeps the pose,
+  `isPlaying`, `current` (the clip), `time` (seconds; set it to seek), `getClip(name)`, `clips`.
+- `speed` (negative plays backwards, 0 holds the pose), `loop` (otherwise the clip stops on its last pose),
+  `playOnStart`.
+- A clip (`AnimationClip`) has a `name`, a `duration` and `channels`; each moves the `position`, `rotation` or `scale`
+  of the object at its `path` from the animator (child names separated by `/`). Renaming or moving those objects
+  breaks the path. `clip.sample(time, clip.bind(root))` poses objects directly.
+- Skinned meshes follow their joints, which are ordinary objects: a script can turn a bone like any other object, and
+  the mesh bends with it. The object that draws a skinned mesh doesn't move it; its joints do.
+
 ## Switching scenes
 
 A game's scenes are the ones ticked in **☰ → Build…**, in that order. `sceneManager` loads them by name or build

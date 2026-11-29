@@ -42,6 +42,7 @@ import {
   writeProjectFolder,
   writeTypeFiles,
   AudioSource,
+  Animator,
   type Asset,
   type AudioClip,
   type ClipRef,
@@ -454,7 +455,7 @@ export class ProjectManager {
     this.onAssetsChange?.();
   }
 
-  /** How many objects in the open scene use the asset (meshes, textures, sounds, the sky). */
+  /** How many objects in the open scene use the asset (meshes, textures, animations, sounds, the sky). */
   usesOf(assetId: string): number {
     let n = 0;
     this.editor.scene.traverse((o) => {
@@ -465,6 +466,7 @@ export class ProjectManager {
           return ref && 'asset' in ref && ref.asset === assetId;
         }) ||
         o.getComponents(AudioSource).some((s) => s.clip?.ref && 'asset' in s.clip.ref && s.clip.ref.asset === assetId) ||
+        o.getComponents(Animator).some((a) => a.clips.some((c) => c.ref && 'asset' in c.ref && c.ref.asset === assetId)) ||
         o.prefab === assetId;
       if (uses) n++;
     });
@@ -1017,7 +1019,7 @@ export class ProjectManager {
     return loaded;
   }
 
-  /** Points objects in the open scene at the newly loaded meshes, textures and sounds of `assetIds`. */
+  /** Points objects in the open scene at the newly loaded meshes, textures, animations and sounds of `assetIds`. */
   private swapResources(assetIds: Set<string>): void {
     const scene = this.editor.scene;
     const res = this.resources;
@@ -1029,6 +1031,7 @@ export class ProjectManager {
         if (o.material && tex && ours(tex.ref)) o.material[slot] = res.texture(tex.ref) ?? tex;
       }
       for (const s of o.getComponents(AudioSource)) if (s.clip && ours(s.clip.ref)) s.clip = res.clip(s.clip.ref) ?? s.clip;
+      for (const a of o.getComponents(Animator)) a.clips = a.clips.map((c) => (ours(c.ref) ? (res.animation(c.ref) ?? c) : c));
     });
     const sky = scene.sky.texture;
     if (sky && ours(sky.ref)) scene.sky.texture = res.texture(sky.ref) ?? sky;

@@ -1,4 +1,5 @@
 import { vec3, type Vec3 } from './math';
+import type { Skin } from './skin';
 
 /** Floats per vertex: position(3) + normal(3) + uv(2). */
 export const VERTEX_STRIDE_FLOATS = 8;
@@ -14,6 +15,8 @@ export type ResourceRef = { primitive: string; args: number[] } | { asset: strin
 export interface MeshGPU {
   vertexBuffer: GPUBuffer;
   indexBuffer: GPUBuffer;
+  /** Skinned meshes: joint indices and weights (skin.ts's SKIN_STRIDE_BYTES per vertex). */
+  skinBuffer: GPUBuffer | null;
 }
 
 /**
@@ -30,6 +33,8 @@ export class Mesh {
   gpu: MeshGPU | null = null;
   /** Source of this mesh, or null when it can't be saved (built by code at runtime). */
   ref: ResourceRef | null = null;
+  /** Joint influences when the mesh follows a skeleton (skin.ts); null for rigid meshes. */
+  skin: Skin | null = null;
 
   constructor(name: string, vertices: Float32Array<ArrayBuffer>, indices: Uint32Array<ArrayBuffer>) {
     this.name = name;
@@ -114,6 +119,7 @@ export class Mesh {
   destroy(): void {
     this.gpu?.vertexBuffer.destroy();
     this.gpu?.indexBuffer.destroy();
+    this.gpu?.skinBuffer?.destroy();
     this.gpu = null;
   }
 }

@@ -27,6 +27,8 @@ const SPECULAR_LEVELS = 6.0;
 
 // One entry per instance; a batch's instances are consecutive, starting at the draw's first instance.
 @group(2) @binding(0) var<storage, read> objects: array<Object>;
+// Every skinned instance's joint matrices (its palette), at the offsets in its Object's skin.
+@group(2) @binding(1) var<storage, read> jointMatrices: array<mat4x4f>;
 
 struct VSIn {
   @location(0) position: vec3f,
@@ -46,14 +48,36 @@ struct VSOut {
 
 @vertex
 fn vs_main(in: VSIn, @builtin(instance_index) instance: u32) -> VSOut {
-  var out: VSOut;
+  let p = vec4f(in.position, 1.0);
+  return vertexOut(objects[instance], p, p, in.normal, in.uv);
+}
+
+// Skinned meshes (the `skinned` variant): the joints move the vertex in the object's space, then it's drawn as usual.
+@vertex
+fn vs_skinned(in: VSIn, @location(3) joints: vec4u, @location(4) weights: vec4f, @builtin(instance_index) instance: u32) -> VSOut {
   let object = objects[instance];
-  let world = object.model * vec4f(in.position, 1.0);
+  let skin = SkinIn(joints, weights);
+  let p = vec4f(in.position, 1.0);
+  let now = skinMatrix(object.skin.x, skin);
+  let before = skinMatrix(object.skin.y, skin);
+  return vertexOut(object, now * p, before * p, (now * vec4f(in.normal, 0.0)).xyz, in.uv);
+}
+
+fn skinMatrix(first: u32, skin: SkinIn) -> mat4x4f {
+  let j = skin.joints + vec4u(first);
+  let w = skin.weights;
+  return jointMatrices[j.x] * w.x + jointMatrices[j.y] * w.y + jointMatrices[j.z] * w.z + jointMatrices[j.w] * w.w;
+}
+
+// `position` and `previous` in the object's space, now and in the previous frame (they differ when skinned).
+fn vertexOut(object: Object, position: vec4f, previous: vec4f, normal: vec3f, uv: vec2f) -> VSOut {
+  var out: VSOut;
+  let world = object.model * position;
   out.worldPos = world.xyz;
-  out.normal = (object.normal * vec4f(in.normal, 0.0)).xyz;
-  out.uv = in.uv;
+  out.normal = (object.normal * vec4f(normal, 0.0)).xyz;
+  out.uv = uv;
   out.current = frame.viewProj * world;
-  out.previous = frame.prevViewProj * (object.prevModel * vec4f(in.position, 1.0));
+  out.previous = frame.prevViewProj * (object.prevModel * previous);
   out.clip = out.current;
   out.clip = vec4f(out.clip.xy + frame.jitter.xy * out.clip.w, out.clip.zw);
   return out;

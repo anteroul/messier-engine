@@ -143,11 +143,12 @@ const at = (x: number, y: number, z: number, scale = 1, rotation = quat.identity
   eq('an instance holds its model and normal matrix',
     [[...list.objects.subarray(OBJECT_FLOATS, OBJECT_FLOATS + 16)], [...list.objects.subarray(OBJECT_FLOATS + 16, OBJECT_FLOATS + 32)]],
     [[...cube1.transform.worldMatrix], [...cube1.transform.normalMatrix]]);
-  eq('without a previous pose, it didn\'t move', [...list.objects.subarray(OBJECT_FLOATS + 32, OBJECT_FLOATS * 2)], [...cube1.transform.worldMatrix]);
+  eq('without a previous pose, it didn\'t move', [...list.objects.subarray(OBJECT_FLOATS + 32, OBJECT_FLOATS + 48)], [...cube1.transform.worldMatrix]);
+  eq('a rigid instance has no joint matrices', [...new Uint32Array(list.objects.buffer, (OBJECT_FLOATS + 48) * 4, 4)], [0, 0, 0, 0]);
   const before = at(0, 3, 0);
   list.previousWorld = (r) => (r === cube1 ? before : null);
   list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
-  eq('…and with one, the previous model matrix follows', [...list.objects.subarray(OBJECT_FLOATS + 32, OBJECT_FLOATS * 2)], [...before]);
+  eq('…and with one, the previous model matrix follows', [...list.objects.subarray(OBJECT_FLOATS + 32, OBJECT_FLOATS + 48)], [...before]);
   list.previousWorld = null;
 
   list.build(renderers, camera().viewProjection(), eye, [lightViewProj], false);

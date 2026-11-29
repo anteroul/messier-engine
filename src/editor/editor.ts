@@ -1,4 +1,5 @@
 import {
+  Animator,
   AudioClip,
   AudioSource,
   SFX_PRESETS,
@@ -439,6 +440,24 @@ export class Editor {
     };
     apply(on);
     const label = `${on ? 'Add audio source to' : 'Remove audio source from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /** Attaches `animator` to `obj`, or with null removes the one it has. Undoable. */
+  setAnimator(obj: GameObject, animator: Animator | null): void {
+    const existing = obj.getComponent(Animator);
+    const target = animator ?? existing;
+    if (!target || (animator && existing)) return;
+    const on = !!animator;
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !target.attached) obj.attachComponent(target, index);
+      else if (!attach && target.attached) obj.detachComponent(target);
+      if (this.selected === obj) this.inspector.refresh();
+      this.hierarchy.markDirty();
+    };
+    apply(on);
+    const label = `${on ? 'Add animator to' : 'Remove animator from'} ${obj.name}`;
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
   }
 

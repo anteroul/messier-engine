@@ -1,4 +1,5 @@
 import {
+  Animator,
   AudioClip,
   AudioSource,
   SFX_PRESETS,
@@ -251,7 +252,8 @@ export class InspectorPanel {
     this.add(name.binding, visible.binding);
     if (obj.mesh) {
       const shadows = checkboxRow('Cast shadows', () => obj.castShadows, (v) => (obj.castShadows = v));
-      general.body.append(shadows.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris` }));
+      const skin = obj.mesh.skin ? `, skinned to ${obj.mesh.skin.jointCount} joints` : '';
+      general.body.append(shadows.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris${skin}` }));
       this.add(shadows.binding);
     }
     out.push(general.root);
@@ -388,6 +390,8 @@ export class InspectorPanel {
     if (text) out.push(this.buildText2D(text));
     const source = obj.getComponent(AudioSource);
     if (source) out.push(this.buildAudioSource(obj, source));
+    const animator = obj.getComponent(Animator);
+    if (animator) out.push(this.buildAnimator(obj, animator));
 
     out.push(this.buildRigidBody(obj));
 
@@ -697,6 +701,25 @@ export class InspectorPanel {
       class: 'hint',
       text: `${length}Sounds play in Play mode; scripts call play() or playOneShot(). ` +
         (src.spatial ? 'Spatial: heard from the object, fading out at the max distance.' : 'Not spatial: the same volume everywhere.'),
+    }));
+    return s.root;
+  }
+
+  private buildAnimator(obj: GameObject, a: Animator): HTMLElement {
+    const s = section('Animator', button('✕', () => this.editor.setAnimator(obj, null), 'btn btn-small'));
+    // '' plays the first clip; a name that's missing (its model changed) is kept until another clip is picked.
+    const names = a.clips.map((c) => c.name);
+    const options = ['', ...names, ...(a.clip && !names.includes(a.clip) ? [a.clip] : [])];
+    const clip = selectRow('Clip', options, () => a.clip, (v) => (a.clip = v), (v) => (v === '' ? 'First' : names.includes(v) ? v : `${v} (missing)`));
+    const speed = numberRow('Speed', () => a.speed, (v) => (a.speed = v), { step: 0.1, min: -10, max: 10 });
+    const loop = checkboxRow('Loop', () => a.loop, (v) => (a.loop = v));
+    const onStart = checkboxRow('Play on start', () => a.playOnStart, (v) => (a.playOnStart = v));
+    s.body.append(clip.row, speed.row, loop.row, onStart.row);
+    this.add(clip.binding, speed.binding, loop.binding, onStart.binding);
+    const list = a.clips.map((c) => `${c.name} (${c.duration.toFixed(2)} s)`).join(', ');
+    s.body.append(el('p', {
+      class: 'hint',
+      text: `${a.clips.length ? `Clips: ${list}. ` : 'No clips. '}Animations play in Play mode; scripts call play('name').`,
     }));
     return s.root;
   }
