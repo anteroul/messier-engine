@@ -32,6 +32,8 @@ item to its design doc in `docs/design/` when it has one.
 
 - [x] GPU skinning + glTF animation clips
 - [ ] Blending, layers, animation state machine
+- [ ] Timeline editor: edit-mode preview, `.anim` clip assets, any component field as a channel, dope sheet with
+  record mode (curve editor and cutscene sequencer later)
 - [ ] Morph targets, root motion, animation events
 
 ## Phase 3: Physics
