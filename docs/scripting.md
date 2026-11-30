@@ -230,15 +230,66 @@ export default class Creature extends Script {
 }
 ```
 
-- `animator.play(name?, time = 0)` starts a clip (false when there's no clip of that name), `stop()` keeps the pose,
-  `isPlaying`, `current` (the clip), `time` (seconds; set it to seek), `getClip(name)`, `clips`.
-- `speed` (negative plays backwards, 0 holds the pose), `loop` (otherwise the clip stops on its last pose),
-  `playOnStart`.
+- `animator.play(name?, time = 0, layer = 0)` cuts to a state or clip (false when there's none of that name),
+  `crossFade(name, seconds = 0.25, layer = 0)` blends into it, `stop()` keeps the pose, `isPlaying`, `current` (the
+  clip), `time` (seconds; set it to seek), `stateInfo(layer)` (`name`, `time`, `normalizedTime`, `duration`),
+  `getClip(name)`, `clips`.
+- `speed` (negative plays backwards, 0 holds the pose), `loop` (clips played by name; otherwise the clip stops on its
+  last pose), `playOnStart`.
 - A clip (`AnimationClip`) has a `name`, a `duration` and `channels`; each moves the `position`, `rotation` or `scale`
   of the object at its `path` from the animator (child names separated by `/`). Renaming or moving those objects
   breaks the path. `clip.sample(time, clip.bind(root))` poses objects directly.
 - Skinned meshes follow their joints, which are ordinary objects: a script can turn a bone like any other object, and
   the mesh bends with it. The object that draws a skinned mesh doesn't move it; its joints do.
+
+### Layers and state machines
+
+An animator can also run a state machine per layer: `parameters` (`float`, `int`, `bool`, `trigger`) and `layers`,
+each with `states` and `transitions`. Edit them as JSON in the inspector's **States** field, or set them from a
+script. Scripts drive them through the parameters:
+
+```ts
+update(): void {
+  const a = this.animator!;
+  a.setFloat('speed', this.speed); // a blend tree from idle to run
+  if (input.pressed('Space')) a.setTrigger('jump');
+}
+```
+
+```json
+{
+  "parameters": [{ "name": "speed", "type": "float" }, { "name": "jump", "type": "trigger" }],
+  "layers": [{
+    "name": "Base",
+    "states": [
+      { "name": "Move", "blend": { "parameter": "speed", "motions": [{ "clip": "Idle", "threshold": 0 }, { "clip": "Run", "threshold": 5 }] } },
+      { "name": "Jump", "clip": "Jump", "loop": false }
+    ],
+    "transitions": [
+      { "from": "*", "to": "Jump", "duration": 0.1, "conditions": [{ "parameter": "jump", "mode": "if" }] },
+      { "from": "Jump", "to": "Move", "exitTime": 1 }
+    ]
+  }, {
+    "name": "Wave", "weight": 1, "mask": ["Armature/Hips/Spine/Shoulder.R"],
+    "states": [{ "name": "Wave", "clip": "Wave" }]
+  }]
+}
+```
+
+- A state plays a `clip` or a 1D `blend` tree (the two clips around the parameter's value, weighted by distance, kept
+  in step). Optional: `speed`, `speedParameter` (a float that multiplies it), `loop` (default true).
+- A layer starts in its `defaultState` (or its first state) when Play starts. Transitions are checked in order every
+  frame: `from` a state name or `'*'` (any state, except into the one playing), crossfading over `duration` seconds
+  (default 0.25). `exitTime` is the normalized time of `from` it waits for (1 = its end; looping states pass it each
+  loop). Every condition must hold: `if` / `ifNot` (a bool or trigger), or `greater`, `less`, `equals`, `notEquals`
+  against `value`. Firing a transition resets the triggers it tested. A transition needs conditions or an exit time.
+- `setFloat` / `setInt` / `setBool` / `setTrigger` / `resetTrigger`, and `getFloat` / `getInt` / `getBool`. Parameters
+  start at their `default`; names that aren't declared work too.
+- The first layer is the base. Each layer above covers it by its `weight` (0…1, change it any time), only on the
+  objects under its `mask` paths (all when empty). `"blending": "additive"` adds each clip's change from its first
+  frame instead (a nod on top of any walk). `layerIndex(name)`; `play` / `crossFade` take a layer.
+- Blending is per property: what no playing clip animates is left alone; while a clip fades in or out, the rest pose
+  (each object's transform when Play started) fills in what the others don't animate.
 
 ## Switching scenes
 

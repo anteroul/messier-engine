@@ -28,7 +28,8 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   viewport.
 - **Skeletal animation**: skinned glTF meshes, deformed on the GPU, and their
   animation clips, played by an `Animator` component that imported models get
-  on their root (linear, step and cubic spline keys).
+  on their root (linear, step and cubic spline keys), with crossfades, layers
+  (masked or additive) and state machines with 1D blend trees.
 - **Rigid body physics**: a `RigidBody` component with box and sphere
   colliders, dynamic / static / kinematic bodies, friction, restitution,
   damping and sleeping, solved with fixed-step sequential impulses.
@@ -503,7 +504,8 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   transform.ts          Transform: hierarchy, cached local/world matrices, world-space helpers
   component.ts          Component base class; meshRenderer.ts: MeshRenderer
   skin.ts               Skins (joints, weights, inverse bind matrices), joint palettes and posed bounds, name paths
-  animation.ts          AnimationClip (keyframe channels, sampling) and the Animator component
+  animation.ts          AnimationClip (keyframe channels, sampling)
+  animator.ts           Animator: crossfades, layers (masks, additive), state machines, blend trees
   behaviours.ts         Behaviour (lifecycle hooks) and the built-in behaviours
   signal.ts time.ts     Typed signals; Time (frame timing, fixed-step accumulator)
   camera.ts             Camera (the view the renderer draws from) and CameraComponent (scene cameras)

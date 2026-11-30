@@ -17,6 +17,12 @@ Add a line under **Unreleased** with every user-visible change.
   keys of translation, rotation and scale) load too: such a model gets an **Animator** on its root, which plays its
   first clip in Play mode. The inspector sets the clip, speed, looping and whether it plays on start; scripts call
   `animator.play('Walk')`. Clips are saved with scenes as references into the model, like its meshes.
+- **Animation blending, layers and state machines:** `animator.crossFade('Run', 0.3)` blends from one clip into
+  another. An animator can run a state machine per layer: parameters (float, int, bool, trigger) that scripts set
+  (`setFloat`, `setTrigger`…), states that play a clip or a 1D blend tree, and transitions with conditions, exit
+  times and crossfades. Layers above the base cover it by their weight, only on the objects under their mask, or
+  add their clips' motion on top (additive). The inspector edits the state machine as JSON (a graph editor comes
+  later), the parameters' defaults, and shows each layer's state during Play.
 
 ## [0.9.0] - 2026-11-28
 

@@ -151,8 +151,14 @@ Engine.step(dt)                         src/engine/engine.ts
   skinning is the `skinned` variant (`vs_skinned`, and in `shadow.wgsl` `vs_skinned` / `vs_alpha_skinned`). As in
   glTF, the skinned object's own transform doesn't move the mesh. An `AnimationClip` is channels of keyframes
   (linear with slerp, step, cubic Hermite) on the position, rotation or scale of the object at a path from the
-  `Animator`'s object; `updateAnimators()` runs while the scene runs, between `update` and `lateUpdate`
-  (`Engine.step` and `Scene.update`). The glTF loader puts an `Animator` with every clip on the model's root
+  `Animator`'s object (`animator.ts`); `updateAnimators()` runs while the scene runs, between `update` and `lateUpdate`
+  (`Engine.step` and `Scene.update`). Each layer holds *playbacks* (a state and its normalized clock; a crossfade
+  adds one and shifts weight onto it), and the pose is built per property in flat buffers: the base layer over the
+  rest pose (each object's transform when first bound), each higher layer over what's below by weight and mask
+  (override) or as each clip's change from its first frame (additive). Properties no playback animates aren't
+  written, so scripts can move them. The state machine (`parameters`, `layers`) is plain JSON-shaped data, saved
+  as is and read back through `readAnimatorParameters()` / `readAnimatorLayers()`, which the inspector's JSON field
+  uses too; `clone()` deep-copies it. The glTF loader puts an `Animator` with every clip on the model's root
   (wrapping a root node an animation moves, so placing the model doesn't fight it) and makes sibling names unique
   in models with skins or animations. Clips are saved as `{ asset, index }` refs (`tagAssetResources()`,
   `SceneResources.animation`, `ProjectResources.animation()`); `animator` is a prefab component key.

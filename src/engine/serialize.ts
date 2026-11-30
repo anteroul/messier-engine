@@ -10,7 +10,8 @@ import { TEXT_ALIGNS, TEXT_BASELINES } from './font';
 import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
 import { Sky, SKY_FIELDS, SKY_MODES } from './sky';
 import { ANTIALIASING_MODES, POST_FIELDS, PostProcessing } from './postProcessing';
-import { ANIMATOR_FIELDS, Animator, type AnimationClip } from './animation';
+import type { AnimationClip } from './animation';
+import { ANIMATOR_FIELDS, Animator, readAnimatorLayers, readAnimatorParameters } from './animator';
 import type { AudioClip, ClipRef } from './audioClip';
 import type { Mesh, ResourceRef } from './mesh';
 import { quat, type Quat, type Vec3 } from './math';
@@ -57,7 +58,7 @@ export interface ObjectData {
   text2d?: Json;
   /** AudioSource fields plus `clip` (a ClipRef). */
   audioSource?: Json;
-  /** Animator fields plus `clips` (refs to imported models' animations). */
+  /** Animator fields plus `clips` (refs to imported models' animations) and, with a state machine, `parameters` and `layers`. */
   animator?: Json;
   behaviours?: BehaviourData[];
   children?: NodeData[];
@@ -400,6 +401,9 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
       else warnings.push(`${o.name}: animation "${c.name}" was created at runtime and can't be saved`);
     }
     d.animator = { ...pickData(animator, ANIMATOR_FIELDS), clips };
+    // Only when there is a state machine, so files of animators without one stay as they were.
+    if (animator.parameters.length) d.animator.parameters = JSON.parse(JSON.stringify(animator.parameters));
+    if (animator.layers.length) d.animator.layers = JSON.parse(JSON.stringify(animator.layers));
   }
   if (o.behaviours.length) d.behaviours = o.behaviours.map(behaviourToData);
   return d;
@@ -550,6 +554,9 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
         else warnings.push(`${o.name}: animation not found`);
       }
     }
+    const warn = (m: string) => warnings.push(`${o.name}: ${m}`);
+    a.parameters = readAnimatorParameters(d.animator.parameters, warn);
+    a.layers = readAnimatorLayers(d.animator.layers, warn);
     o.attachComponent(a);
   }
   if (Array.isArray(d.behaviours)) {
