@@ -5,7 +5,7 @@ import { OverlayBuilder } from './overlay';
 import { input } from './input';
 import { audio } from './audio';
 import { updateAudioSources } from './audioSource';
-import { updateAnimators } from './animation';
+import { updateAnimators } from './animator';
 import { draw2d } from './draw2d';
 import { Signal } from './signal';
 import { Time } from './time';

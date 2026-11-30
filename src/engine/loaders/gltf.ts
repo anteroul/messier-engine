@@ -5,7 +5,8 @@ import { Light } from '../light';
 import { CameraComponent } from '../camera';
 import { mat4 } from '../math';
 import { Skin, MAX_INFLUENCES, relativePath } from '../skin';
-import { AnimationClip, Animator, type AnimatedProperty, type AnimationChannel } from '../animation';
+import { AnimationClip, type AnimatedProperty, type AnimationChannel } from '../animation';
+import { Animator } from '../animator';
 import { VERTEX_STRIDE_FLOATS } from '../mesh';
 import { mimeFromName, type ResourceResolver } from './resources';
 

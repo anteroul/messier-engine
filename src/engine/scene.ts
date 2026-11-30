@@ -14,7 +14,7 @@ import { Signal } from './signal';
 import { Sky } from './sky';
 import { PostProcessing } from './postProcessing';
 import { profiler } from './profiler';
-import { updateAnimators } from './animation';
+import { updateAnimators } from './animator';
 import type { Json } from './data';
 import type { PrefabLibrary } from './prefab';
 

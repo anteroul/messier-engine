@@ -1,5 +1,7 @@
 import {
   Animator,
+  readAnimatorLayers,
+  readAnimatorParameters,
   AudioClip,
   AudioSource,
   SFX_PRESETS,
@@ -706,21 +708,89 @@ export class InspectorPanel {
   }
 
   private buildAnimator(obj: GameObject, a: Animator): HTMLElement {
-    const s = section('Animator', button('✕', () => this.editor.setAnimator(obj, null), 'btn btn-small'));
+    const ed = this.editor;
+    const s = section('Animator', button('✕', () => ed.setAnimator(obj, null), 'btn btn-small'));
+    const machine = a.layers.some((l) => l.states.length);
     // '' plays the first clip; a name that's missing (its model changed) is kept until another clip is picked.
     const names = a.clips.map((c) => c.name);
-    const options = ['', ...names, ...(a.clip && !names.includes(a.clip) ? [a.clip] : [])];
-    const clip = selectRow('Clip', options, () => a.clip, (v) => (a.clip = v), (v) => (v === '' ? 'First' : names.includes(v) ? v : `${v} (missing)`));
     const speed = numberRow('Speed', () => a.speed, (v) => (a.speed = v), { step: 0.1, min: -10, max: 10 });
-    const loop = checkboxRow('Loop', () => a.loop, (v) => (a.loop = v));
     const onStart = checkboxRow('Play on start', () => a.playOnStart, (v) => (a.playOnStart = v));
-    s.body.append(clip.row, speed.row, loop.row, onStart.row);
-    this.add(clip.binding, speed.binding, loop.binding, onStart.binding);
+    if (!a.layers[0]?.states.length) {
+      const options = ['', ...names, ...(a.clip && !names.includes(a.clip) ? [a.clip] : [])];
+      const clip = selectRow('Clip', options, () => a.clip, (v) => (a.clip = v), (v) => (v === '' ? 'First' : names.includes(v) ? v : `${v} (missing)`));
+      const loop = checkboxRow('Loop', () => a.loop, (v) => (a.loop = v));
+      s.body.append(clip.row, loop.row);
+      this.add(clip.binding, loop.binding);
+    }
+    s.body.append(speed.row, onStart.row);
+    this.add(speed.binding, onStart.binding);
+
+    // The state machine as JSON until there's a graph editor: applied while it parses, the panel rebuilt on leaving it.
+    let text = JSON.stringify({ parameters: a.parameters, layers: a.layers }, null, 2);
+    const status = el('p', { class: 'hint animator-status' });
+    const json = textAreaRow('States', () => text, (v) => {
+      text = v;
+      let raw: unknown;
+      try {
+        raw = JSON.parse(v);
+      } catch {
+        status.textContent = 'Not valid JSON yet: nothing applied.';
+        return;
+      }
+      const problems: string[] = [];
+      const doc = raw && typeof raw === 'object' ? (raw as { parameters?: unknown; layers?: unknown }) : {};
+      a.parameters = readAnimatorParameters(doc.parameters, (m) => problems.push(m));
+      a.layers = readAnimatorLayers(doc.layers, (m) => problems.push(m));
+      status.textContent = problems.length ? `Applied, skipping: ${problems.join('; ')}.` : 'Applied.';
+    });
+    const area = json.row.querySelector('textarea')!;
+    area.classList.add('json', 'animator-json');
+    area.rows = Math.min(16, Math.max(3, text.split('\n').length));
+    area.addEventListener('change', () => this.refresh());
+    s.body.append(json.row, status);
+    this.add(json.binding);
+
+    // Parameters: their defaults while editing, the live values during Play.
+    const playing = () => ed.engine.playing;
+    for (const p of a.parameters) {
+      if (p.type === 'trigger') {
+        s.body.append(row(p.name, button('Set', () => playing() && a.setTrigger(p.name), 'btn btn-small')));
+      } else if (p.type === 'bool') {
+        const r = checkboxRow(p.name, () => (playing() ? a.getBool(p.name) : p.default === true), (v) => (playing() ? a.setBool(p.name, v) : (p.default = v)));
+        s.body.append(r.row);
+        this.add(r.binding);
+      } else {
+        const int = p.type === 'int';
+        const r = numberRow(p.name, () => (playing() ? a.getFloat(p.name) : Number(p.default ?? 0)), (v) => {
+          const x = int ? Math.trunc(v) : v;
+          if (playing()) a.setFloat(p.name, x);
+          else p.default = x;
+        }, { step: int ? 1 : 0.1, precision: int ? 0 : 3 });
+        s.body.append(r.row);
+        this.add(r.binding);
+      }
+    }
+
+    const state = el('p', { class: 'hint animator-state' });
     const list = a.clips.map((c) => `${c.name} (${c.duration.toFixed(2)} s)`).join(', ');
-    s.body.append(el('p', {
-      class: 'hint',
-      text: `${a.clips.length ? `Clips: ${list}. ` : 'No clips. '}Animations play in Play mode; scripts call play('name').`,
-    }));
+    const idle = `${a.clips.length ? `Clips: ${list}. ` : 'No clips. '}` +
+      (machine ? 'Each layer runs its state machine in Play mode; scripts set parameters (setFloat, setTrigger…).' : 'Animations play in Play mode; scripts call play(\'name\') or crossFade(\'name\', seconds).');
+    this.add({
+      sync: () => {
+        let t = idle;
+        if (playing()) {
+          const layers = Math.max(1, a.layers.length);
+          const parts: string[] = [];
+          for (let i = 0; i < layers; i++) {
+            const info = a.stateInfo(i);
+            if (info) parts.push(`${a.layers[i]?.name ?? 'Base'}: ${info.name} ${Math.round((info.normalizedTime % 1) * 100)}%`);
+          }
+          t = parts.length ? `Playing ${parts.join(' · ')}.` : 'Stopped.';
+        }
+        if (state.textContent !== t) state.textContent = t;
+      },
+    });
+    s.body.append(state);
     return s.root;
   }
 
