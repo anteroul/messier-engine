@@ -10,6 +10,8 @@ export * from './component';
 export * from './meshRenderer';
 export * from './skin';
 export * from './animation';
+export * from './animatedFields';
+export * from './animFile';
 export * from './animator';
 export * from './scene';
 export * from './camera';

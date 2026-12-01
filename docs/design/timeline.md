@@ -1,6 +1,7 @@
 # Timeline editor
 
-**Status:** proposed. Roadmap: Phase 2, "Timeline editor".
+**Status:** in progress. The engine part (field channels, labels, events, goto / pause, `.anim` assets, preview) is
+done; the editor part (preview wiring, dope sheet, record mode) is next. Roadmap: Phase 2, "Timeline editor".
 
 Flash-style timelines in Messier: keyframe any field of any component on an object or its children, hold or tween
 between keys, put labels and events on the timeline, and drive it from scripts with `gotoAndPlay` / `stop`. Each
@@ -77,13 +78,17 @@ No new component. A Flash-style timeline is an `Animator` without layers playing
 `play(name)`, `speed`, `loop`, `playOnStart`. Added on `Animator`:
 
 ```ts
-gotoAndPlay(labelOrSeconds: string | number, clip?: string): void;
-gotoAndStop(labelOrSeconds: string | number, clip?: string): void;
-stop(): void;            // speed stays as it was; the playhead stops
-readonly time: number;   // seconds into the base layer's current clip
+gotoAndPlay(labelOrSeconds: string | number, name?: string): boolean;
+gotoAndStop(labelOrSeconds: string | number, name?: string): boolean;
+pause(): void;            // holds the playheads; `paused`
+resume(): void;
+time: number;             // seconds into the base layer's state (existing; setting it seeks)
+readonly finished: Signal<[state: string, layer: number]>;
 ```
 
-A label resolves in the current clip unless a clip is named.
+A label resolves in the current clip unless a state or clip is named. `stop()` keeps its old meaning (clears every
+layer, keeps the pose); pausing is a separate flag, so a script that stops the playhead doesn't change the saved
+`speed`.
 
 ### Labels and events
 
@@ -92,15 +97,18 @@ interface AnimationLabel { name: string; time: number }
 interface AnimationEvent { time: number; name: string; arg?: number | string }
 ```
 
-Both live on the `AnimationClip`. Events fire through `Animator.onEvent: Signal<[name, arg, clip]>`, and the animator
-also calls a method of that name on the behaviours of its object if one exists (as Unity does). The rules:
+Both live on the `AnimationClip`. Events fire through `Animator.animationEvent: Signal<[name, arg, clip]>`, and the
+animator also calls a method of that name on the live behaviours of its object if one exists (as Unity does), never a
+method `Behaviour` itself has. The rules:
 
 - An event fires when the playhead crosses or lands on its time during playback. A frame that covers a loop wrap
   fires the events before the end of the clip, then those from the start up to the new time. With a large `dt`, every
   event crossed fires, in order.
 - Playing backwards fires them in reverse order.
-- `gotoAnd*`, scrubbing in the editor and a crossfade's outgoing playback (once its weight is below one half) don't
-  fire events.
+- Jumps (`play` at a time, `gotoAnd*`, setting `time`, previews and scrubbing in the editor) fire none of the events
+  they skip. Playing from a time does fire an event exactly at that time, so a clip's event at 0 fires when it starts.
+- A crossfade's outgoing playback stops firing once its weight is below one half. A blend tree fires its heaviest
+  clip's events.
 - Events fire after `updateAnimators()` has written the pose, so a handler sees the pose at that time.
 - Events on non-base layers fire too, and the handler receives the clip.
 
@@ -110,7 +118,7 @@ A clip made in the editor is a JSON asset (`assets/**/*.anim`, kind `'animation'
 arrays plus labels, events and the editor frame rate:
 
 ```json
-{ "version": 1, "name": "Door", "frameRate": 30, "channels": [ … ], "labels": [ … ], "events": [ … ] }
+{ "format": "messier-animation", "version": 1, "name": "Door", "frameRate": 30, "channels": [ … ], "labels": [ … ], "events": [ … ] }
 ```
 
 It's saved as a `{ asset, index: 0 }` ref, as images and sounds are, so `ProjectResources.animation()` and
@@ -241,10 +249,8 @@ the scene or spawned with `Scene.instantiate()`, that holds the timeline, its ow
 
 ## Open questions
 
-- Should `stop()` set `speed = 0` (visible in the inspector and saved) or keep a separate paused flag? A paused flag
-  is proposed, so stopping from a script doesn't change a saved field.
-- Should events call behaviour methods by name, or only emit `onEvent`? Calling by name is friendlier for designers,
-  but a typo fails silently. The dope sheet could warn when no behaviour has the method.
+- Events call behaviour methods by name and emit `animationEvent` (decided). A typo still fails silently, so the dope
+  sheet should warn when no behaviour has the method.
 - How are sequencer bindings saved? Today `serialize.ts` saves an `id` only inside prefabs (`ObjectData.id`,
   `pickId()`), and nothing saves a reference to another object. Scene objects could get ids the same way (a new key
   old readers ignore, so no `SCENE_VERSION` bump), or bindings could be paths from the scene root (which break on a

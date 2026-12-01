@@ -13,14 +13,25 @@
 // layer like the base one (with what's below in place of the rest pose), an additive layer by adding each clip's
 // change from its first frame. Properties no playing clip animates are left alone, so scripts can move them.
 //
+// Fields (a light's intensity, a material's color, `active`…) are slots too, of their channel's width, blended the same
+// way (booleans by weight, then rounded) over their value when first bound.
+//
 // Animators advance only while the scene runs, after the behaviours' update and before their lateUpdate (a script
 // can set parameters or start a clip in update and adjust the pose in lateUpdate). Outside Play the objects keep their
-// own transforms: the pose the model was saved or imported in.
+// own transforms: the pose the model was saved or imported in, unless the editor previews a clip (preview()).
+//
+// As a playhead passes a clip's events, the animator emits `animationEvent` and calls the method of that name on its
+// object's behaviours, after the pose is written. Jumps (play(name, time), goto…, seeking, previews) fire none of the
+// events they skip; playing from a time does fire an event exactly at that time.
 
-import { sampleChannel, type AnimatedProperty, type AnimationClip } from './animation';
+import { bindField, isTransformProperty, type FieldBinding } from './animatedFields';
+import { channelWidth, sampleChannel, type AnimatedProperty, type AnimationClip } from './animation';
+import { Behaviour } from './behaviours';
 import { Component } from './component';
 import { isObject, type Json } from './data';
-import type { Scene } from './scene';
+import type { GameObject, Scene } from './scene';
+import { resolvePath } from './skin';
+import { Signal } from './signal';
 import { Transform } from './transform';
 
 export const ANIMATOR_PARAMETER_TYPES = ['float', 'int', 'bool', 'trigger'] as const;
@@ -126,6 +137,8 @@ interface Playback {
   /** Its weight when the current crossfade began. */
   from: number;
   finished: boolean;
+  /** Just entered or seeked: an event exactly at the playhead fires on the next step. */
+  fresh: boolean;
 }
 
 interface LayerRuntime {
@@ -139,6 +152,19 @@ interface Motion {
   weight: number;
 }
 
+interface Fired {
+  name: string;
+  arg: number | string | undefined;
+  clip: AnimationClip;
+}
+
+/** An animated field: its binding, where it starts in the field pose buffers, and its object's path (for masks). */
+interface FieldSlot {
+  binding: FieldBinding;
+  offset: number;
+  path: string;
+}
+
 // Floats per slot in the pose buffers: position, rotation, scale.
 const SLOT = 10;
 const OFFSET: Record<AnimatedProperty, number> = { position: 0, rotation: 3, scale: 7 };
@@ -146,6 +172,8 @@ const PROP: Record<AnimatedProperty, number> = { position: 0, rotation: 1, scale
 const WIDTH = [3, 4, 3];
 const START = [0, 3, 7];
 const MAX_PLAYBACKS = 8;
+// Loops one step may pass and still fire events in each (a tiny clip at a huge dt would otherwise loop for long).
+const MAX_EVENT_LOOPS = 64;
 
 /**
  * Plays animation clips on its object and the objects under it. Clips only play while the scene runs (Play in the
@@ -171,7 +199,21 @@ export class Animator extends Component {
   /** The first is the base layer. */
   layers: AnimatorLayer[] = [];
 
+  /**
+   * Emitted when a playhead passes one of its clip's events (after the pose is written), with the event's name and
+   * argument. The animator also calls the method of that name, if any, on its object's live behaviours and scripts.
+   */
+  readonly animationEvent = new Signal<[name: string, arg: number | string | undefined, clip: AnimationClip]>();
+  /** Emitted when a layer's state that doesn't loop reaches its end (its start, playing backwards). */
+  readonly finished = new Signal<[state: string, layer: number]>();
+
   _autoplayed = false;
+  private _paused = false;
+  // A jump while paused: the next update poses once.
+  private _dirty = false;
+  private _previewing = false;
+  // The clip preview() plays, which may not be one of `clips` (one being edited).
+  private _previewClip: AnimationClip | null = null;
   private _layers: LayerRuntime[] = [];
   private readonly _values = new Map<string, number | boolean>();
   // Names set with setTrigger() (declared or not): transitions reset them when they fire.
@@ -184,7 +226,16 @@ export class Animator extends Component {
   private _slotPaths: string[] = [];
   private readonly _slotIndex = new Map<Transform, number>();
   // The rest pose, per object: its transform when first bound.
-  private readonly _rest = new WeakMap<Transform, Float32Array>();
+  private _rest = new WeakMap<Transform, Float32Array>();
+  // Field slots, found by holder and key, with their values when first bound.
+  private _fields: FieldSlot[] = [];
+  private readonly _fieldIndex = new Map<object, Map<string, number>>();
+  private _fieldRest = new WeakMap<object, Map<string, Float32Array>>();
+  private _fpose = new Float32Array(0);
+  private _facc = new Float32Array(0);
+  private _fwsum = new Float32Array(0);
+  private _ftouched = new Uint8Array(0);
+  private _fcovered = new Uint8Array(0);
   private _pose = new Float32Array(0);
   private _acc = new Float32Array(0);
   private _wsum = new Float32Array(0);
@@ -205,10 +256,15 @@ export class Animator extends Component {
     return best?.clip ?? null;
   }
 
-  /** The base layer is playing something that hasn't reached its end. */
+  /** The base layer is playing something that hasn't reached its end, and the animator isn't paused. */
   get isPlaying(): boolean {
     const p = this._top(0);
-    return !!p && !p.finished;
+    return !!p && !p.finished && !this._paused;
+  }
+
+  /** Paused by pause() or gotoAndStop(): the playheads hold until resume(), play() or gotoAndPlay(). */
+  get paused(): boolean {
+    return this._paused;
   }
 
   /** Seconds into the base layer's state. Setting it seeks: the pose follows at the next update. */
@@ -218,7 +274,10 @@ export class Animator extends Component {
   }
   set time(t: number) {
     const p = this._top(0);
-    if (p) this._seek(p, t);
+    if (p) {
+      this._seek(p, t);
+      this._dirty = true;
+    }
   }
 
   /** A clip of this animator by name, or null. */
@@ -232,17 +291,50 @@ export class Animator extends Component {
    * nothing, when there's nothing of that name.
    */
   play(name?: string, time = 0, layer = 0): boolean {
-    return this._enter(name, layer, 0, time);
+    if (!this._enter(name, layer, 0, time)) return false;
+    this._paused = false;
+    return true;
   }
 
   /** Like play(), but blends from what the layer is playing into it over `duration` seconds. */
   crossFade(name: string, duration = 0.25, layer = 0): boolean {
-    return this._enter(name, layer, duration, 0);
+    if (!this._enter(name, layer, duration, 0)) return false;
+    this._paused = false;
+    return true;
+  }
+
+  /**
+   * Jumps the base layer to a label of its clip, or to a time in seconds, and plays on from there. With `name`, plays
+   * that state or clip first (and looks the label up in it). Returns false, changing nothing, when there's no such
+   * label, state or clip.
+   */
+  gotoAndPlay(at: string | number, name?: string): boolean {
+    if (!this._goto(at, name)) return false;
+    this._paused = false;
+    return true;
+  }
+
+  /** Like gotoAndPlay(), but holds there: the pose is the one at that time, and the animator is paused. */
+  gotoAndStop(at: string | number, name?: string): boolean {
+    if (!this._goto(at, name)) return false;
+    this._paused = true;
+    return true;
+  }
+
+  /** Holds every layer's playheads and crossfades where they are. */
+  pause(): void {
+    this._paused = true;
+  }
+
+  /** Plays on from where pause() or gotoAndStop() held. */
+  resume(): void {
+    this._paused = false;
   }
 
   /** Stops every layer; the objects keep the pose they're in. */
   stop(): void {
     this._layers = [];
+    this._paused = false;
   }
 
   /** What a layer plays now (the state it's fading into, during a crossfade), or null. */
@@ -292,6 +384,61 @@ export class Animator extends Component {
     this._evaluate();
   }
 
+  /**
+   * Poses the objects as `clip` (by name, or a clip of its own) has them at `time` seconds, over their pose when the
+   * preview began, without running the scene and without events. For the editor: endPreview() puts everything back.
+   * What a preview wrote is what the objects show, so call endPreview() before saving the scene.
+   */
+  preview(clip: string | AnimationClip, time: number): boolean {
+    const c = typeof clip === 'string' ? this.getClip(clip) : clip;
+    if (!c || !this.attached) return false;
+    if (!this._previewing) {
+      this._previewing = true;
+      this._layers = [];
+    }
+    const p: Playback = { state: { name: c.name, clip: c.name, loop: false }, adhoc: false, n: 0, cycles: 0, weight: 1, from: 0, finished: false, fresh: false };
+    this._previewClip = c;
+    this._layers = [{ playbacks: [p], fade: 0, fadeDuration: 0 }];
+    this._seek(p, time);
+    this.sample();
+    return true;
+  }
+
+  /** Whether preview() is posing the objects. */
+  get previewing(): boolean {
+    return this._previewing;
+  }
+
+  /** Ends a preview: every object and field it animated gets back the value it had before the preview began. */
+  endPreview(): void {
+    if (!this._previewing) return;
+    this._previewing = false;
+    this._previewClip = null;
+    this._layers = [];
+    this._restoreRest();
+  }
+
+  /**
+   * Writes back what every animated transform and field had when first bound, and forgets it, so the next binding
+   * captures the objects as they are then.
+   */
+  private _restoreRest(): void {
+    for (const t of this._slots) {
+      const r = this._rest.get(t);
+      if (!r) continue;
+      t.position = [r[0], r[1], r[2]];
+      t.rotation = [r[3], r[4], r[5], r[6]];
+      t.scale = [r[7], r[8], r[9]];
+    }
+    for (const f of this._fields) {
+      const r = this._fieldRest.get(f.binding.holder)?.get(f.binding.key);
+      if (r) f.binding.write(r, 0);
+    }
+    this._rest = new WeakMap();
+    this._fieldRest = new WeakMap();
+    this._version = -1;
+  }
+
   /** Copies the parameters and layers too, so a copy's state machine can change on its own. */
   clone(): Animator {
     const a = super.clone() as Animator;
@@ -308,6 +455,7 @@ export class Animator extends Component {
   /** playOnStart: every layer with states enters its default state; a base layer without them plays `clip`. */
   _start(): boolean {
     this._layers = [];
+    this._paused = false;
     let any = false;
     const count = Math.max(1, this.layers.length);
     for (let i = 0; i < count; i++) {
@@ -320,7 +468,15 @@ export class Animator extends Component {
   /** Moves every layer's playheads and crossfades on by `dt` seconds (times speed), takes transitions and applies the pose. */
   _advance(dt: number): void {
     if (!this._layers.some((l) => l?.playbacks.length)) return;
-    let active = false;
+    if (this._paused) {
+      if (this._dirty) this.sample();
+      this._dirty = false;
+      return;
+    }
+    let active = this._dirty;
+    this._dirty = false;
+    const fired: Fired[] = [];
+    const finished: [string, number][] = [];
     for (let i = 0; i < this._layers.length; i++) {
       const rt = this._layers[i];
       if (!rt?.playbacks.length) continue;
@@ -328,9 +484,12 @@ export class Animator extends Component {
       // A finished crossfade's sources stayed one frame at weight 0, posing what only they animate back to the rest pose.
       if (!rt.fadeDuration && rt.playbacks.length > 1) rt.playbacks = [top];
       const before = top.cycles + top.n;
+      const starts = rt.playbacks.map((p) => p.cycles + p.n);
       for (const p of rt.playbacks) {
         if (!p.finished) active = true;
+        const was = p.finished;
         this._step(p, dt);
+        if (p === top && p.finished && !was) finished.push([p.state.name, i]);
       }
       if (rt.fadeDuration > 0) {
         active = true;
@@ -339,9 +498,71 @@ export class Animator extends Component {
         for (const p of rt.playbacks) p.weight = p === top ? f : p.from * (1 - f);
         if (f >= 1) rt.fadeDuration = 0;
       }
+      // Events of the state it's moving into, and of those fading out while they still weigh at least half.
+      rt.playbacks.forEach((p, k) => {
+        if (p === top || p.weight >= 0.5) this._passEvents(p, starts[k], fired);
+        p.fresh = false;
+      });
       if (this._transition(i, top, before)) active = true;
     }
     if (active) this.sample();
+    for (const f of fired) this._dispatch(f);
+    for (const [state, layer] of finished) this.finished.emit(state, layer);
+  }
+
+  /** Collects the events of `p`'s heaviest clip that its playhead passed since `start` (normalized, loops included). */
+  private _passEvents(p: Playback, start: number, out: Fired[]): void {
+    let clip: AnimationClip | null = null, best = -1;
+    for (const m of this._motions(p)) if (m.weight > best) (clip = m.clip), (best = m.weight);
+    if (!clip?.events.length || !(clip.duration > 0)) return;
+    const end = p.cycles + p.n;
+    if (end === start && !p.fresh) return;
+    const events = clip.events, d = clip.duration;
+    const loops = this._loops(p);
+    const passed = (x: number) => (end >= start ? (x > start || (p.fresh && x === start)) && x <= end : (x < start || (p.fresh && x === start)) && x >= end);
+    if (end >= start) {
+      const last = loops ? Math.min(Math.floor(end), Math.floor(start) + MAX_EVENT_LOOPS) : 0;
+      for (let k = loops ? Math.floor(start) : 0; k <= last; k++) {
+        for (const e of events) if (passed(k + e.time / d)) out.push({ name: e.name, arg: e.arg, clip });
+      }
+    } else {
+      const last = loops ? Math.max(Math.floor(end), Math.floor(start) - MAX_EVENT_LOOPS) : 0;
+      for (let k = loops ? Math.floor(start) : 0; k >= last; k--) {
+        for (let j = events.length - 1; j >= 0; j--) {
+          const e = events[j];
+          if (passed(k + e.time / d)) out.push({ name: e.name, arg: e.arg, clip });
+        }
+      }
+    }
+  }
+
+  /** Emits an event and calls the method of its name on the object's live behaviours (not one Behaviour itself has). */
+  private _dispatch(f: Fired): void {
+    this.animationEvent.emit(f.name, f.arg, f.clip);
+    if (!this.attached || f.name.startsWith('_') || f.name in Behaviour.prototype) return;
+    for (const b of this.gameObject.getComponents(Behaviour)) {
+      const fn = (b as unknown as Record<string, unknown>)[f.name];
+      if (typeof fn !== 'function' || !b.isActiveAndEnabled || b._failed) continue;
+      try {
+        (fn as (arg?: number | string) => void).call(b, f.arg);
+      } catch (err) {
+        b._fail(err, f.name);
+      }
+    }
+  }
+
+  private _goto(at: string | number, name: string | undefined): boolean {
+    const saved = this._layers[0] ? { ...this._layers[0], playbacks: [...this._layers[0].playbacks] } : undefined;
+    if ((name !== undefined || !this._top(0)) && !this._enter(name, 0, 0, 0)) return false;
+    const time = typeof at === 'number' ? at : (this.current?.labelTime(at) ?? null);
+    if (time === null || !Number.isFinite(time)) {
+      this._layers[0] = saved ?? { playbacks: [], fade: 0, fadeDuration: 0 };
+      return false;
+    }
+    const p = this._top(0)!;
+    this._seek(p, time);
+    this._dirty = true;
+    return true;
   }
 
   // ---- states and playbacks
@@ -367,7 +588,7 @@ export class Animator extends Component {
       state = { name: c.name, clip: c.name };
       adhoc = true;
     }
-    const p: Playback = { state, adhoc, n: 0, cycles: 0, weight: 1, from: 0, finished: false };
+    const p: Playback = { state, adhoc, n: 0, cycles: 0, weight: 1, from: 0, finished: false, fresh: true };
     this._seek(p, time);
     const rt = (this._layers[layer] ??= { playbacks: [], fade: 0, fadeDuration: 0 });
     if (duration > 0 && rt.playbacks.length) {
@@ -400,6 +621,7 @@ export class Animator extends Component {
       p.n = Math.min(1, Math.max(0, u));
     }
     p.finished = false;
+    p.fresh = true;
   }
 
   private _step(p: Playback, dt: number): void {
@@ -444,7 +666,7 @@ export class Animator extends Component {
       }
       return out;
     }
-    const c = s.clip !== undefined ? this.getClip(s.clip) : null;
+    const c = s.clip === undefined ? null : this._previewClip?.name === s.clip ? this._previewClip : this.getClip(s.clip);
     if (c) out.push({ clip: c, weight: 1 });
     return out;
   }
@@ -510,6 +732,8 @@ export class Animator extends Component {
       this._slots = [];
       this._slotPaths = [];
       this._slotIndex.clear();
+      this._fields = [];
+      this._fieldIndex.clear();
     }
     for (const rt of this._layers) {
       if (!rt) continue;
@@ -523,14 +747,29 @@ export class Animator extends Component {
       this._touched = new Uint8Array(n * 3);
       this._covered = new Uint8Array(n * 3);
     }
+    const fs = this._fields, nf = fs.length;
+    const width = nf ? fs[nf - 1].offset + fs[nf - 1].binding.width : 0;
+    if (this._fwsum.length !== nf || this._fpose.length !== width) {
+      this._fpose = new Float32Array(width);
+      this._facc = new Float32Array(width);
+      this._fwsum = new Float32Array(nf);
+      this._ftouched = new Uint8Array(nf);
+      this._fcovered = new Uint8Array(nf);
+    }
   }
 
+  /** Each channel's slot: a transform slot (≥ 0), a field slot f as −2 − f, or −1 where it doesn't resolve. */
   private _bind(clip: AnimationClip): Int32Array {
     let b = this._bindings.get(clip);
     if (b) return b;
     const targets = clip.bind(this.gameObject);
     b = new Int32Array(targets.length);
     for (let i = 0; i < targets.length; i++) {
+      const c = clip.channels[i];
+      if (!isTransformProperty(c.property)) {
+        b[i] = this._bindFieldSlot(c.path, c.property, channelWidth(c));
+        continue;
+      }
       const t = targets[i];
       if (!t) {
         b[i] = -1;
@@ -550,11 +789,39 @@ export class Animator extends Component {
     return b;
   }
 
+  private _bindFieldSlot(path: string, property: string, width: number): number {
+    const obj: GameObject | null = resolvePath(this.gameObject, path);
+    const binding = obj ? bindField(obj, property) : null;
+    // A channel whose values don't fit the field (a color keyed as 3 values for a 4-value field) is left out.
+    if (!binding || binding.width !== width) return -1;
+    let byKey = this._fieldIndex.get(binding.holder);
+    if (!byKey) this._fieldIndex.set(binding.holder, (byKey = new Map()));
+    let f = byKey.get(binding.key);
+    if (f === undefined) {
+      f = this._fields.length;
+      const last = this._fields[f - 1];
+      this._fields.push({ binding, offset: last ? last.offset + last.binding.width : 0, path });
+      byKey.set(binding.key, f);
+      let rest = this._fieldRest.get(binding.holder);
+      if (!rest) this._fieldRest.set(binding.holder, (rest = new Map()));
+      if (!rest.has(binding.key)) {
+        const r = new Float32Array(binding.width);
+        binding.read(r, 0);
+        rest.set(binding.key, r);
+      }
+    }
+    return -2 - f;
+  }
+
   private _evaluate(): void {
     const slots = this._slots, n = slots.length;
     const pose = this._pose, acc = this._acc, wsum = this._wsum, touched = this._touched, covered = this._covered;
     for (let s = 0; s < n; s++) pose.set(this._rest.get(slots[s])!, s * SLOT);
     touched.fill(0);
+    const fields = this._fields, nf = fields.length;
+    const fpose = this._fpose, facc = this._facc, fwsum = this._fwsum, ftouched = this._ftouched, fcovered = this._fcovered;
+    for (const f of fields) fpose.set(this._fieldRest.get(f.binding.holder)!.get(f.binding.key)!, f.offset);
+    ftouched.fill(0);
     for (let i = 0; i < this._layers.length; i++) {
       const rt = this._layers[i];
       if (!rt?.playbacks.length) continue;
@@ -565,6 +832,9 @@ export class Animator extends Component {
       acc.fill(0);
       wsum.fill(0);
       covered.fill(0);
+      facc.fill(0);
+      fwsum.fill(0);
+      fcovered.fill(0);
       for (const p of rt.playbacks) {
         const loops = this._loops(p);
         for (const m of this._motions(p)) {
@@ -575,9 +845,23 @@ export class Animator extends Component {
           const binding = this._bind(clip);
           for (let j = 0; j < clip.channels.length; j++) {
             const s = binding[j];
-            if (s < 0) continue;
+            if (s === -1) continue;
             const c = clip.channels[j];
-            const k = PROP[c.property], off = s * SLOT + OFFSET[c.property];
+            if (s < -1) {
+              const fi = -2 - s, f = fields[fi];
+              fcovered[fi] = 1;
+              if (!(w > 0)) continue;
+              const v = sampleChannel(c, time, value), width = f.binding.width;
+              if (additive && !f.binding.stepped) {
+                const v0 = sampleChannel(c, 0, first);
+                for (let e = 0; e < width; e++) v[e] -= v0[e];
+              }
+              for (let e = 0; e < width; e++) facc[f.offset + e] += w * v[e];
+              fwsum[fi] += w;
+              continue;
+            }
+            const prop = c.property as AnimatedProperty;
+            const k = PROP[prop], off = s * SLOT + OFFSET[prop];
             covered[s * 3 + k] = 1;
             if (!(w > 0)) continue;
             const v = sampleChannel(c, time, value);
@@ -626,6 +910,22 @@ export class Animator extends Component {
           else for (let e = 0; e < width; e++) pose[off + e] += (value[e] - pose[off + e]) * weight;
         }
       }
+      for (let fi = 0; fi < nf; fi++) {
+        const f = fields[fi];
+        if (!fcovered[fi] || (mask && !inMask(f.path, mask))) continue;
+        ftouched[fi] = 1;
+        const a = fwsum[fi], off = f.offset, width = f.binding.width;
+        if (additive && !f.binding.stepped) {
+          for (let e = 0; e < width; e++) fpose[off + e] += weight * facc[off + e];
+          continue;
+        }
+        const rest = Math.max(0, 1 - a);
+        for (let e = 0; e < width; e++) {
+          const v = facc[off + e] + rest * fpose[off + e];
+          // A boolean is whichever side outweighs the other (the layer's weight counts as one more such blend).
+          fpose[off + e] = f.binding.stepped ? Math.round(fpose[off + e] + (v - fpose[off + e]) * weight) : fpose[off + e] + (v - fpose[off + e]) * weight;
+        }
+      }
     }
     for (let s = 0; s < n; s++) {
       const t = slots[s], o = s * SLOT;
@@ -633,6 +933,7 @@ export class Animator extends Component {
       if (touched[s * 3 + 1]) t.rotation = [pose[o + 3], pose[o + 4], pose[o + 5], pose[o + 6]];
       if (touched[s * 3 + 2]) t.scale = [pose[o + 7], pose[o + 8], pose[o + 9]];
     }
+    for (let fi = 0; fi < nf; fi++) if (ftouched[fi]) fields[fi].binding.write(fpose, fields[fi].offset);
   }
 }
 

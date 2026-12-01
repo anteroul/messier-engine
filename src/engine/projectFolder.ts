@@ -1,5 +1,6 @@
 import { Project, ProjectResources, type Asset, type ProjectScene } from './project';
 import { tagAssetResources, upgradeSceneData, type SceneData } from './serialize';
+import { isAnimFile } from './animFile';
 import { isPrefabFile } from './prefab';
 import { isObject } from './data';
 import { MODEL_EXTENSIONS, isAudioFile, isImageFile, loadModelFromBytes, newAssetId, recordingResolver, type MemoryFile, type ResourceResolver } from './loaders';
@@ -37,7 +38,7 @@ export interface FolderIO {
   stat(path: string): Promise<{ size: number; modified: number } | null>;
 }
 
-export type AssetKind = 'model' | 'image' | 'sound' | 'prefab' | 'other';
+export type AssetKind = 'model' | 'image' | 'sound' | 'prefab' | 'animation' | 'other';
 
 export function assetKind(path: string): AssetKind {
   const ext = extension(path);
@@ -45,6 +46,7 @@ export function assetKind(path: string): AssetKind {
   if (isImageFile(path)) return 'image';
   if (isAudioFile(path)) return 'sound';
   if (isPrefabFile(path)) return 'prefab';
+  if (isAnimFile(path)) return 'animation';
   return 'other';
 }
 
@@ -221,7 +223,7 @@ export async function importAssetFile(io: FolderIO, path: string, project: Proje
       warnings.push(`Could not load ${path}: ${(err as Error).message}`);
     }
     asset.files.push(...companions);
-  } else if (kind === 'image' || kind === 'sound') {
+  } else if (kind === 'image' || kind === 'sound' || kind === 'animation') {
     await resources.load(id, warnings);
   }
   return asset;

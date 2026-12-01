@@ -148,7 +148,8 @@ export abstract class Behaviour extends Component {
     }
   }
 
-  _fail(err: unknown, hook: Hook): void {
+  /** Pauses the behaviour after `hook` (a lifecycle hook, or an animation event handler) threw, and reports it. */
+  _fail(err: unknown, hook: string): void {
     this._failed = true;
     const scene = this._lifeScene ?? (this.attached ? this.gameObject.scene : null);
     if (scene && scene.behaviourError.connectionCount > 0) scene.behaviourError.emit(this, err, hook);

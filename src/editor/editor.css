@@ -364,6 +364,9 @@ body.view-scripts #inspector-panel {
 .icon-sound {
   color: #9fd8a8;
 }
+.icon-animation {
+  color: #d7a6f0;
+}
 .assets-empty {
   padding: 8px 10px;
 }

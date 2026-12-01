@@ -161,7 +161,13 @@ Engine.step(dt)                         src/engine/engine.ts
   uses too; `clone()` deep-copies it. The glTF loader puts an `Animator` with every clip on the model's root
   (wrapping a root node an animation moves, so placing the model doesn't fight it) and makes sibling names unique
   in models with skins or animations. Clips are saved as `{ asset, index }` refs (`tagAssetResources()`,
-  `SceneResources.animation`, `ProjectResources.animation()`); `animator` is a prefab component key.
+  `SceneResources.animation`, `ProjectResources.animation()`); `animator` is a prefab component key. Channels can
+  also target fields (`animatedFields.ts`: `active`, `<component>.<field>` from the `*_FIELDS` lists, behaviour
+  parameters), which get slots of their own in the pose buffers over their value when first bound; arrays are
+  written in place. Clips carry labels and events (`docs/design/timeline.md`); `Animator._advance()` collects the
+  events each playback passed and dispatches them after the pose is written. `.anim` assets (`animFile.ts`, kind
+  `'animation'`) are one clip each, saved as `{ asset, index: 0 }`. `Animator.preview()` / `endPreview()` pose a clip
+  in edit mode and put the rest pose back: end a preview before anything serializes the scene.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
   context (master gain → compressor). Browsers only start audio after a user gesture and the engine never listens
   to the page, so the editor and `src/player.ts` call `audio.resume()` from their pointer/key handlers; before that

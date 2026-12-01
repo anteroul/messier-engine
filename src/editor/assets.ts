@@ -9,12 +9,13 @@ export const ASSET_MIME = 'application/x-messier-asset';
 /** dataTransfer type of an object dragged out of the hierarchy; the value is its GameObject id. */
 export const OBJECT_MIME = 'application/x-messier-object';
 
-const ICONS = { model: '◆', image: '▣', sound: '♪', prefab: '⬢', other: '·' } as const;
+const ICONS = { model: '◆', image: '▣', sound: '♪', prefab: '⬢', animation: '◷', other: '·' } as const;
 const HINTS = {
   model: 'Drag into the viewport or onto an object in the hierarchy',
   prefab: 'A prefab: drag into the viewport or the hierarchy to add an instance',
   image: 'Drag onto an object to use as its texture, or onto the sky; double-click for the sky',
   sound: 'Drag into the viewport for an Audio Source',
+  animation: 'An animation clip: drag onto an object to add it to its Animator; double-click for the selected object',
   other: 'Used by a model next to it',
 } as const;
 
@@ -120,6 +121,11 @@ export class AssetsPanel {
     if (kind === 'image') {
       const tex = this.editor.project.texture(a.id);
       if (tex) this.editor.setSkyImage(tex);
+    } else if (kind === 'animation') {
+      const clip = this.editor.project.animationClip(a.id);
+      const obj = this.editor.selected;
+      if (clip && obj) this.editor.addAnimationClip(obj, clip);
+      else if (!obj) this.editor.notify('Select an object to add the animation to', 'error');
     } else if (kind !== 'other') {
       const obj = this.editor.placeAsset(a);
       if (obj) this.editor.focusSelected();
