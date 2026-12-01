@@ -2,8 +2,8 @@
 
 **Status:** in progress. Done: the engine part (field channels, labels, events, goto / pause, `.anim` assets, preview)
 and the editor's first pass (`src/editor/timeline.ts`: preview wired through `Editor.withRestPose()`, dope sheet,
-key editing, labels and events, record mode). Still to do: marking animated fields in the inspector, onion skinning,
-copy and paste of keys. Roadmap: Phase 2, "Timeline editor".
+key editing, labels and events, record mode), and the inspector marks animated fields (`InspectorPanel.markAnimated`).
+Still to do: onion skinning, copy and paste of keys. Roadmap: Phase 2, "Timeline editor".
 
 Flash-style timelines in Messier: keyframe any field of any component on an object or its children, hold or tween
 between keys, put labels and events on the timeline, and drive it from scripts with `gotoAndPlay` / `stop`. Each

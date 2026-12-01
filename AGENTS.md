@@ -169,7 +169,8 @@ Engine.step(dt)                         src/engine/engine.ts
   `'animation'`) are one clip each, saved as `{ asset, index: 0 }`. `Animator.preview()` / `endPreview()` pose a clip
   in edit mode and put the rest pose back: end a preview before anything serializes the scene. The editor's
   timeline panel (`src/editor/timeline.ts`, edits in `clipEditing.ts`) is the only previewer; code that keeps or
-  copies scene objects goes through `Editor.withRestPose(fn)`.
+  copies scene objects goes through `Editor.withRestPose(fn)`. The inspector marks animated rows by matching section
+  titles and row labels against `ANIMATED_ROWS` in `inspector.ts`, so a new animatable inspector row goes there too.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
   context (master gain → compressor). Browsers only start audio after a user gesture and the engine never listens
   to the page, so the editor and `src/player.ts` call `audio.resume()` from their pointer/key handlers; before that

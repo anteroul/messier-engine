@@ -539,6 +539,22 @@ body.view-scripts .assets-panel {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A field a clip of the object's animator animates (see InspectorPanel.markAnimated). */
+.row.animated {
+  /* The bar sits in the section's padding, so the controls stay lined up with the other rows. */
+  margin-left: -6px;
+  padding-left: 6px;
+  box-shadow: inset 2px 0 0 #d7a6f0;
+}
+.row.animated .row-label {
+  color: #d7a6f0;
+}
+.row.animated.recording {
+  box-shadow: inset 2px 0 0 var(--danger);
+}
+.row.animated.recording .row-label {
+  color: var(--danger);
+}
 .row-controls {
   display: flex;
   gap: 4px;

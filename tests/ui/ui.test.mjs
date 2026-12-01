@@ -640,6 +640,12 @@ const recorded = await state(() => {
 });
 check('record mode keys an edit at the playhead (and the value before it at 0)',
   recorded.channels === 1 && recorded.property === 'position' && recorded.times.join() === '0,1' && recorded.file, JSON.stringify(recorded));
+const rowMarks = () => state(() => Object.fromEntries([...document.querySelectorAll('#inspector .row')]
+  .filter((r) => ['Position', 'Rotation'].includes(r.querySelector('.row-label')?.textContent))
+  .map((r) => [r.querySelector('.row-label').textContent, r.className])));
+const marksRecording = await rowMarks();
+check('the inspector marks the animated field (red while recording), not the others',
+  /animated/.test(marksRecording.Position) && /recording/.test(marksRecording.Position) && !/animated/.test(marksRecording.Rotation), JSON.stringify(marksRecording));
 const restPose = await state(() => {
   const ed = window.editor;
   ed.project.flush();
@@ -658,14 +664,19 @@ check('saving keeps the rest pose while the timeline shows the keyed one',
 await page.mouse.click(ruler[0] + 1, ruler[1]);
 await sleep(100);
 check('scrubbing to frame 0 previews the first key', Math.abs((await state(() => window.editor.selected.transform.position[1])) - crateY) < 1e-5);
-await page.screenshot({ path: `${OUT}/ui-timeline.png` });
 await page.click('#timeline-panel .tl-rec');
+await sleep(300);
+const marksIdle = await rowMarks();
+check('without recording the mark stays, not red', /animated/.test(marksIdle.Position) && !/recording/.test(marksIdle.Position), JSON.stringify(marksIdle));
+await page.screenshot({ path: `${OUT}/ui-timeline.png` });
 await page.evaluate(() => document.getElementById('gpu-canvas').focus());
 await page.keyboard.down('Control');
 await page.keyboard.press('KeyZ');
 await page.keyboard.up('Control');
 await sleep(100);
 check('undo removes the recorded keys', (await state(() => window.editor.timeline.clip?.channels.length)) === 0);
+await sleep(300);
+check('and the inspector mark', !/animated/.test((await rowMarks()).Position));
 await page.keyboard.press('KeyT');
 await sleep(100);
 check('T closes the timeline, the object as saved', await state(() => !window.editor.timeline.visible && !window.editor.selected.components.some((c) => c.previewing)) &&

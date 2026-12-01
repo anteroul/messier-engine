@@ -263,7 +263,8 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   keys it at the playhead (a first key also gets one at frame 0 with the old
   value). Double-click a property's row to key it, drag keys to move them,
   right-click for interpolation, and right-click the ruler to add labels and
-  events (an event no script handles is marked red). A model's clips are
+  events (an event no script handles is marked red). The inspector marks the
+  fields the animator's clips animate (red while recording). A model's clips are
   read-only until **Make editable** copies one into an `.anim`. An
   image dropped without a model becomes the sky. Images and sounds are saved in
   the project like models, and so are textures loaded into a material.

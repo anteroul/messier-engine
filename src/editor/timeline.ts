@@ -94,6 +94,16 @@ export class TimelinePanel {
     return !this.root.hidden;
   }
 
+  /** The animator whose clips the panel shows, or null. */
+  get target(): Animator | null {
+    return this.animator;
+  }
+
+  /** Whether record mode is keying edits to the target's objects. */
+  get isRecording(): boolean {
+    return this.recording && this.previewing;
+  }
+
   setVisible(visible: boolean): void {
     if (visible === this.visible) return;
     this.root.hidden = !visible;

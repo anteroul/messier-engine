@@ -34,7 +34,9 @@ Add a line under **Unreleased** with every user-visible change.
   dope sheet under the viewport for the selected object's animator. Scrub the ruler to preview a clip without running the scene (saving, copying and Play keep the objects
   as they were), make new `.anim` clips, key properties at the playhead, move and delete keys, set their
   interpolation, and add labels and events (events no script handles are marked). **● Rec** turns every edit to an
-  object under the animator into keys. Clips from models are read-only until **Make editable** copies them.
+  object under the animator into keys. Clips from models are read-only until **Make editable** copies them. The
+  inspector marks the fields a clip of the object's animator animates (red while recording), with the clips in the
+  label's tooltip.
 
 ### Changed
 
