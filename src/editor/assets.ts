@@ -32,8 +32,10 @@ export class AssetsPanel {
     this.list = el('div', { class: 'panel-body assets-list', tabindex: '0' });
     const importBtn = button('＋ Import', () => this.editor.pickFiles(), 'btn btn-small');
     importBtn.title = 'Import files into the project';
-    this.root = el('section', { class: 'assets-panel', 'aria-label': 'Assets' }, [
-      el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Assets' }), importBtn]),
+    const close = button('✕', () => this.editor.toggleAssets(false), 'btn btn-small');
+    close.title = 'Hide the assets';
+    this.root = el('section', { id: 'assets-panel', class: 'assets-panel', 'aria-label': 'Assets' }, [
+      el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Assets' }), el('div', { class: 'group' }, [importBtn, close])]),
       this.list,
     ]);
     // Files dropped here are imported without being placed in the scene; an object from the hierarchy becomes a prefab.
@@ -67,6 +69,14 @@ export class AssetsPanel {
 
   markDirty(): void {
     this.dirty = true;
+  }
+
+  get visible(): boolean {
+    return !this.root.hidden;
+  }
+
+  setVisible(visible: boolean): void {
+    this.root.hidden = !visible;
   }
 
   private render(): void {

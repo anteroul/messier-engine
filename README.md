@@ -30,6 +30,11 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   animation clips, played by an `Animator` component that imported models get
   on their root (linear, step and cubic spline keys), with crossfades, layers
   (masked or additive) and state machines with 1D blend trees.
+- **Timeline animation**: clips can key any saved number, boolean or color
+  field (a light's intensity, a material's color, `active`, a script's
+  parameters) besides the transform, with labels (`gotoAndPlay('open')`) and
+  events that call script methods. The **Timeline** panel previews, keys and
+  records `.anim` clips in the editor.
 - **Rigid body physics**: a `RigidBody` component with box and sphere
   colliders, dynamic / static / kinematic bodies, friction, restitution,
   damping and sleeping, solved with fixed-step sequential impulses.
@@ -140,6 +145,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 | `G` / `H` | Toggle grid / light and camera helpers |
 | `C` | Look through the scene camera (Play turns this on) |
 | `F2` | Profiler overlay: frame-time graph, CPU time by phase, GPU time per render pass, renderer counters (works during Play) |
+| `T` | Timeline: preview, key and record the clips of the selected object's animator (drag the ruler to scrub, keys to move them, Ctrl+wheel to zoom, Del deletes keys) |
 | `Esc` | Deselect |
 | `?` | Shortcut overview |
 
@@ -173,7 +179,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
     ☰ menu shows the folder's name. The next visit offers to reopen it (the
     browser asks for permission again).
   - **Assets sync live.** Anything copied into `assets/`, from the file manager
-    or another program, shows up in the **Assets** panel (under the hierarchy)
+    or another program, shows up in the **Assets** panel (under the viewport; its **▤ Assets** tab shows and hides it)
     within a second, loaded and ready to drag into the viewport (models and
     sounds), onto an object (images become its texture) or onto the sky.
     Changing a file reloads it everywhere it's used. Every asset gets a `.meta`
@@ -248,7 +254,17 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   to about 3 m and placed on the ground. Sound files (`.wav`, `.mp3`, `.ogg`,
   `.flac`, `.m4a`) become an object with an *Audio Source* playing them. A model
   with animations gets an *Animator* on its root that plays its first clip in
-  Play mode; pick another *Clip* or change *Speed* and *Loop* there. An
+  Play mode; pick another *Clip* or change *Speed* and *Loop* there.
+- **Timeline:** the **◷ Timeline** tab at the viewport's bottom right (or **◷** in the toolbar, or `T`) shows and hides the dope sheet for the selected object's
+  animator (or its nearest ancestor's). **＋ Clip** makes a new `.anim` clip
+  (and the animator, if there's none). Drag the ruler to scrub: the viewport
+  shows the pose without running the scene, and saving keeps the objects as
+  they were. With **● Rec** on, moving or editing anything under the animator
+  keys it at the playhead (a first key also gets one at frame 0 with the old
+  value). Double-click a property's row to key it, drag keys to move them,
+  right-click for interpolation, and right-click the ruler to add labels and
+  events (an event no script handles is marked red). A model's clips are
+  read-only until **Make editable** copies one into an `.anim`. An
   image dropped without a model becomes the sky. Images and sounds are saved in
   the project like models, and so are textures loaded into a material.
 - **Play mode:** behaviours (Rotator, Bobber, Orbiter, LightPulse, ColorCycle)
@@ -504,7 +520,9 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   transform.ts          Transform: hierarchy, cached local/world matrices, world-space helpers
   component.ts          Component base class; meshRenderer.ts: MeshRenderer
   skin.ts               Skins (joints, weights, inverse bind matrices), joint palettes and posed bounds, name paths
-  animation.ts          AnimationClip (keyframe channels, sampling)
+  animation.ts          AnimationClip (keyframe channels, labels, events, sampling)
+  animatedFields.ts     What channels can animate besides transforms (fields, script parameters)
+  animFile.ts           .anim assets: one clip per JSON file
   animator.ts           Animator: crossfades, layers (masks, additive), state machines, blend trees
   behaviours.ts         Behaviour (lifecycle hooks) and the built-in behaviours
   signal.ts time.ts     Typed signals; Time (frame timing, fixed-step accumulator)
@@ -534,6 +552,7 @@ src/editor/             Editor UI (plain DOM, no framework)
   scriptsView.ts        Scripts tab: script list, problems, usages, reference
   codeEditor.ts         Textarea-over-highlight code editor (indent, comments, error markers)
   gizmo.ts              Move/rotate/scale manipulator (picking + dragging + drawing)
+  timeline.ts clipEditing.ts  Timeline panel (dope sheet, preview, record mode) and its clip edits
   hierarchy.ts inspector.ts ui.ts history.ts orbitControls.ts editor.css
 public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb)
 src/materialLab/        The Material Lab example project's scenes and scripts

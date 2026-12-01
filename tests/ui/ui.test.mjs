@@ -614,6 +614,84 @@ await page.screenshot({ path: `${OUT}/ui-2d.png` });
 const atlasUsed = await state(() => window.engine.renderer.stats.elements2D >= 5);
 check('2D elements render (sign, title, ellipse, text, HUD)', atlasUsed);
 
+// --- Timeline: a new clip, record mode keys an edit at the playhead, scrubbing previews it, saving keeps the rest pose
+await state(() => window.editor.select(window.engine.scene.findByName('Crate 1')));
+await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+await page.keyboard.press('KeyT');
+await sleep(100);
+check('T opens the timeline', await state(() => window.editor.timeline.visible && !document.getElementById('timeline-panel').hidden));
+page.once('dialog', (d) => void d.accept('Bounce'));
+await page.click('#timeline-panel .tl-bar button[title^="New .anim"]');
+await page.waitForFunction(() => window.editor.selected?.components.some((c) => c.clips?.some((k) => k.name === 'Bounce')), { timeout: 5000 });
+await sleep(100);
+const crateY = await state(() => window.editor.selected.transform.position[1]);
+await page.click('#timeline-panel .tl-rec');
+// One second in: the ruler's lane starts after the 200 px name column, at 160 px a second.
+const ruler = await page.$eval('#timeline-panel .tl-ruler', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top + r.height / 2]; });
+await page.mouse.click(ruler[0] + 160, ruler[1]);
+await sleep(100);
+await state(() => { window.editor.selected.transform.position[1] += 1; });
+await sleep(800);
+const recorded = await state(() => {
+  const ed = window.editor;
+  const clip = ed.timeline.clip;
+  const c = clip?.channels[0];
+  return { channels: clip?.channels.length, property: c?.property, times: c ? Array.from(c.times) : [], file: !!ed.project.animationAsset(clip) };
+});
+check('record mode keys an edit at the playhead (and the value before it at 0)',
+  recorded.channels === 1 && recorded.property === 'position' && recorded.times.join() === '0,1' && recorded.file, JSON.stringify(recorded));
+const restPose = await state(() => {
+  const ed = window.editor;
+  ed.project.flush();
+  const find = (list) => {
+    for (const o of list) {
+      if (o.name === 'Crate 1') return o;
+      const f = find(o.children ?? []);
+      if (f) return f;
+    }
+    return null;
+  };
+  return { saved: find(ed.project.currentScene.data.objects).position[1], shown: ed.selected.transform.position[1] };
+});
+check('saving keeps the rest pose while the timeline shows the keyed one',
+  Math.abs(restPose.saved - crateY) < 1e-5 && Math.abs(restPose.shown - (crateY + 1)) < 1e-5, JSON.stringify({ ...restPose, crateY }));
+await page.mouse.click(ruler[0] + 1, ruler[1]);
+await sleep(100);
+check('scrubbing to frame 0 previews the first key', Math.abs((await state(() => window.editor.selected.transform.position[1])) - crateY) < 1e-5);
+await page.screenshot({ path: `${OUT}/ui-timeline.png` });
+await page.click('#timeline-panel .tl-rec');
+await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
+await sleep(100);
+check('undo removes the recorded keys', (await state(() => window.editor.timeline.clip?.channels.length)) === 0);
+await page.keyboard.press('KeyT');
+await sleep(100);
+check('T closes the timeline, the object as saved', await state(() => !window.editor.timeline.visible && !window.editor.selected.components.some((c) => c.previewing)) &&
+  Math.abs((await state(() => window.editor.selected.transform.position[1])) - crateY) < 1e-5);
+await page.click('#timeline-tab');
+await sleep(100);
+const tabOpen = await state(() => ({ visible: window.editor.timeline.visible, text: document.getElementById('timeline-tab').textContent }));
+await page.screenshot({ path: `${OUT}/ui-timeline-tab.png` });
+await page.click('#timeline-tab');
+await sleep(100);
+const tabClosed = await state(() => ({ visible: window.editor.timeline.visible, text: document.getElementById('timeline-tab').textContent }));
+check('the viewport tab shows and hides the timeline', tabOpen.visible && tabOpen.text.includes('▾') && !tabClosed.visible && tabClosed.text.includes('▴'),
+  JSON.stringify({ tabOpen, tabClosed }));
+// The assets share the dock: one panel at a time, and the hierarchy keeps the whole left column.
+await page.click('#assets-tab');
+await sleep(100);
+const dockAssets = await state(() => ({ assets: !document.getElementById('assets-panel').hidden, timeline: window.editor.timeline.visible, rows: document.querySelectorAll('.asset-row').length }));
+await page.click('#timeline-tab');
+await sleep(100);
+const dockSwitched = await state(() => ({ assets: !document.getElementById('assets-panel').hidden, timeline: window.editor.timeline.visible }));
+await page.click('#assets-tab');
+await sleep(100);
+await page.screenshot({ path: `${OUT}/ui-assets-dock.png` });
+check('the assets tab shows the assets in the dock, and the timeline tab takes its place',
+  dockAssets.assets && !dockAssets.timeline && dockAssets.rows > 0 && !dockSwitched.assets && dockSwitched.timeline, JSON.stringify({ dockAssets, dockSwitched }));
+
 // --- Projects: autosave survives a reload, scenes, Save (download fallback) and Open
 page.on('dialog', (d) => void d.accept()); // "Discard unsaved changes?"
 await state(() => {

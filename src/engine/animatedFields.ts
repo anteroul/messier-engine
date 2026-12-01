@@ -106,3 +106,56 @@ function valueBinding(holder: Record<string, unknown>, key: string): FieldBindin
   }
   return null;
 }
+
+/**
+ * Every property a channel could animate on `obj`: its transform's, `active`, then its components' fields and its
+ * behaviours' parameters, in inspector order. For the timeline editor's property picker and record mode.
+ */
+export function animatableProperties(obj: GameObject): string[] {
+  const out: string[] = [...TRANSFORM_PROPERTIES, 'active'];
+  for (const [component, { holder, fields }] of Object.entries(COMPONENTS)) {
+    if (!holder(obj)) continue;
+    for (const f of fields) if (bindField(obj, `${component}.${f}`)) out.push(`${component}.${f}`);
+  }
+  for (const b of obj.getComponents(Behaviour)) for (const p of b.paramNames()) out.push(`${b.typeName}.${p}`);
+  return out;
+}
+
+/** Floats per value of a property on `obj`, or 0 when it can't be animated there. */
+export function propertyWidth(obj: GameObject, property: string): number {
+  if (property === 'rotation') return 4;
+  if (isTransformProperty(property)) return 3;
+  return bindField(obj, property)?.width ?? 0;
+}
+
+/** Reads a property's current value into `out` (as a channel would key it); false when `obj` has no such property. */
+export function readProperty(obj: GameObject, property: string, out: number[]): boolean {
+  const t = obj.transform;
+  const v = property === 'position' ? t.position : property === 'rotation' ? t.rotation : property === 'scale' ? t.scale : null;
+  if (v) {
+    out.length = v.length;
+    for (let i = 0; i < v.length; i++) out[i] = v[i];
+    return true;
+  }
+  const b = bindField(obj, property);
+  if (!b) return false;
+  const tmp = new Float32Array(b.width);
+  b.read(tmp, 0);
+  out.length = b.width;
+  for (let i = 0; i < b.width; i++) out[i] = tmp[i];
+  return true;
+}
+
+/** Sets a property from its keyed values; false when `obj` has no such property. */
+export function writeProperty(obj: GameObject, property: string, values: readonly number[]): boolean {
+  const t = obj.transform;
+  if (property === 'position') t.position = [values[0], values[1], values[2]];
+  else if (property === 'rotation') t.rotation = [values[0], values[1], values[2], values[3]];
+  else if (property === 'scale') t.scale = [values[0], values[1], values[2]];
+  else {
+    const b = bindField(obj, property);
+    if (!b) return false;
+    b.write(values, 0);
+  }
+  return true;
+}

@@ -9,6 +9,8 @@ export interface ActionHost {
   readonly selection: Selection;
   /** The hierarchy changed (panels should rebuild). */
   objectsChanged(): void;
+  /** Runs `fn` with the objects in their saved pose (the timeline may be previewing a clip on them). */
+  withRestPose?<T>(fn: () => T): T;
 }
 
 interface SelectionState {
@@ -48,14 +50,19 @@ export class ObjectActions {
 
   copy(): void {
     const roots = topMost(this.host.selection.items);
-    if (roots.length) this.clipboard = roots.map((o) => o.clone());
+    if (roots.length) this.clipboard = this.copies(roots);
+  }
+
+  private copies(roots: GameObject[]): GameObject[] {
+    const clone = () => roots.map((o) => o.clone());
+    return this.host.withRestPose ? this.host.withRestPose(clone) : clone();
   }
 
   /** Copy + delete, as one undo step. */
   cut(): void {
     const roots = topMost(this.host.selection.items);
     if (!roots.length) return;
-    this.clipboard = roots.map((o) => o.clone());
+    this.clipboard = this.copies(roots);
     this.remove(roots, `Cut ${describe(roots)}`);
   }
 
@@ -80,11 +87,12 @@ export class ObjectActions {
     if (!roots.length) return [];
     // Copies of several originals under one parent shift the later indices; account for the ones placed before.
     const shift = new Map<GameObject, number>();
-    const placed = roots.map((o) => {
+    const copies = this.copies(roots);
+    const placed = roots.map((o, i) => {
       const parent = o.parent!;
       const before = shift.get(parent) ?? 0;
       shift.set(parent, before + 1);
-      return { obj: o.clone(), parent, index: parent.children.indexOf(o) + 1 + before };
+      return { obj: copies[i], parent, index: parent.children.indexOf(o) + 1 + before };
     });
     this.insert(placed, `Duplicate ${describe(roots)}`, true);
     return placed.map((p) => p.obj);

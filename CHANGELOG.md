@@ -29,7 +29,18 @@ Add a line under **Unreleased** with every user-visible change.
   `gotoAndStop`, `pause` / `resume`, and events that call the method of their name on the object's scripts and emit
   `animator.animationEvent`; `animator.finished` reports a clip that doesn't loop reaching its end. Clips can be
   `.anim` assets (JSON, one per file) that load with folder projects; drag one onto an object to add it to its
-  Animator. The timeline editor that makes them comes next.
+  Animator.
+- **Timeline panel:** the **◷ Timeline** tab on the viewport's bottom edge (or **◷** in the toolbar, or `T`) opens a
+  dope sheet under the viewport for the selected object's animator. Scrub the ruler to preview a clip without running the scene (saving, copying and Play keep the objects
+  as they were), make new `.anim` clips, key properties at the playhead, move and delete keys, set their
+  interpolation, and add labels and events (events no script handles are marked). **● Rec** turns every edit to an
+  object under the animator into keys. Clips from models are read-only until **Make editable** copies them.
+
+### Changed
+
+- The **Assets** panel moved from under the hierarchy to a dock under the viewport, which it shares with the timeline
+  (one at a time). Tabs on the viewport's bottom edge, **▤ Assets** and **◷ Timeline**, switch between them or hide
+  the dock; the hierarchy gets the whole left column.
 
 ## [0.9.0] - 2026-11-28
 

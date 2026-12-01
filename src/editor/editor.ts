@@ -74,9 +74,12 @@ import { ASSET_MIME, AssetsPanel } from './assets';
 import { ScriptsView } from './scriptsView';
 import { BuildDialog } from './build';
 import { ProfilerPanel } from './profilerPanel';
+import { TimelinePanel } from './timeline';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
 export type EditorView = 'scene' | 'scripts';
+/** The panels that share the dock under the viewport. */
+export type DockPanel = 'assets' | 'timeline';
 
 /** Game keys whose browser default (scrolling, activating the focused button) would fight the game. */
 const SCROLL_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']);
@@ -121,12 +124,16 @@ export class Editor {
   readonly build: BuildDialog;
   /** The viewport's profiler overlay (F2). */
   readonly profiler = new ProfilerPanel();
+  /** The dope sheet under the viewport (T). */
+  readonly timeline: TimelinePanel;
   /** What's selected (hierarchy, inspector and viewport share it). */
   readonly selection = new Selection();
   /** Hierarchy editing (create, cut/copy/paste, duplicate, delete, visibility) on the selection. */
   readonly actions: ObjectActions;
   showHelpers = true;
   view: EditorView = 'scene';
+  /** The panel in the dock under the viewport, or null when it's collapsed. */
+  dock: DockPanel | null = 'assets';
   /** Look through the scene's active camera instead of the editor camera (turned on by Play). */
   cameraView = false;
 
@@ -152,10 +159,13 @@ export class Editor {
     this.gizmo = new Gizmo(this.camera);
     this.hierarchy = new HierarchyPanel(this, ui.hierarchy);
     this.assets = new AssetsPanel(this);
-    ui.hierarchy.closest('.panel')?.append(this.assets.root);
     this.inspector = new InspectorPanel(this, ui.inspector);
     this.scripts = new ScriptsView(this, ui.scriptsView);
     this.history.onChange = () => this.updateToolbar();
+    // Play's history doesn't need it: the timeline doesn't preview during Play, and Stop brings this one back.
+    this.history.onUndoRedo = () => this.timeline.historyMoved();
+    this.timeline = new TimelinePanel(this);
+    ui.viewport.parentElement!.append(this.assets.root, this.timeline.root);
     this.selection.changed.connect(() => this.selectionChanged());
     const editor = this;
     this.actions = new ObjectActions({
@@ -167,6 +177,7 @@ export class Editor {
       },
       selection: this.selection,
       objectsChanged: () => this.hierarchy.markDirty(),
+      withRestPose: (fn) => this.withRestPose(fn),
     });
     this.project = new ProjectManager(this);
     this.project.onAssetsChange = () => this.assets.markDirty();
@@ -197,7 +208,7 @@ export class Editor {
     engine.onBeforeRender((f) => this.frame(f));
     engine.onAfterRender((s) => (this.lastStats = s));
     this.inspector.show(null);
-    this.updateToolbar();
+    this.setDock(this.dock);
   }
 
   // ---------------------------------------------------------------------------
@@ -206,6 +217,41 @@ export class Editor {
   /** The scene shown and edited: the engine's active scene (the play copy during Play). */
   get scene(): Scene {
     return this.engine.scene;
+  }
+
+  /**
+   * Runs `fn` with the objects in their saved pose: anything that keeps the scene (saving, prefabs, copies) must not
+   * see a pose the timeline is previewing.
+   */
+  withRestPose<T>(fn: () => T): T {
+    return this.timeline.suspend(fn);
+  }
+
+  /** Shows or hides the timeline (toggles without an argument). It shares the bottom dock with the assets. */
+  toggleTimeline(on = !this.timeline.visible): void {
+    this.setDock(on ? 'timeline' : this.dock === 'timeline' ? null : this.dock);
+  }
+
+  /** Shows or hides the assets panel (toggles without an argument). */
+  toggleAssets(on = !this.assets.visible): void {
+    this.setDock(on ? 'assets' : this.dock === 'assets' ? null : this.dock);
+  }
+
+  /** Which panel fills the dock under the viewport: one at a time, so the viewport keeps its height. */
+  setDock(panel: DockPanel | null): void {
+    this.dock = panel;
+    this.assets.setVisible(panel === 'assets');
+    this.timeline.setVisible(panel === 'timeline');
+    const tabs: [string, DockPanel, string, string][] = [['#assets-tab', 'assets', '▤ Assets', 'the assets'], ['#timeline-tab', 'timeline', '◷ Timeline', 'the timeline (T)']];
+    for (const [sel, which, label, what] of tabs) {
+      const tab = this.ui.viewport.querySelector<HTMLElement>(sel);
+      if (!tab) continue;
+      const open = panel === which;
+      tab.textContent = `${label} ${open ? '▾' : '▴'}`;
+      tab.title = `${open ? 'Hide' : 'Show'} ${what}`;
+      tab.classList.toggle('active', open);
+    }
+    this.updateToolbar();
   }
 
   /** The active selected object: shown in the inspector and moved by the gizmo. */
@@ -672,6 +718,7 @@ export class Editor {
   /** Called by the project manager before it replaces the scene's objects. */
   beforeSceneLoad(): void {
     this.endActiveGesture();
+    this.timeline.stopPreview();
     this.select(null);
     this.history.clear();
   }
@@ -1002,7 +1049,7 @@ export class Editor {
     if (!this.canEditPrefabs() || !obj.parent) return null;
     const warnings: string[] = [];
     const lib = this.project.prefabs;
-    const asset = await this.project.createPrefabAsset(obj.name, prefabFromObject(obj, lib, warnings));
+    const asset = await this.project.createPrefabAsset(obj.name, this.withRestPose(() => prefabFromObject(obj, lib, warnings)));
     const instance = deserializeObject({ prefab: asset.id, ...trs(obj) }, this.scene, lib, warnings);
     if (obj.parent) this.replaceObjects([[obj, instance]], `Create prefab ${asset.name}`);
     this.notify(`Created prefab ${asset.name}${warnings.length ? ` (${warnings[0]})` : ''}`, warnings.length ? 'error' : 'success');
@@ -1019,7 +1066,7 @@ export class Editor {
     const warnings: string[] = [];
     let data;
     try {
-      data = prefabFromObject(obj, this.project.prefabs, warnings, asset.id);
+      data = this.withRestPose(() => prefabFromObject(obj, this.project.prefabs, warnings, asset.id));
     } catch (err) {
       this.notify(`Can't apply to ${asset.name}: ${(err as Error).message}`, 'error');
       return;
@@ -1076,7 +1123,7 @@ export class Editor {
 
   /** How many changes an instance saves (overridden fields, removed and added objects). */
   instanceChanges(obj: GameObject): number {
-    const d = serializeObject(obj, this.project.prefabs);
+    const d = this.withRestPose(() => serializeObject(obj, this.project.prefabs));
     if (!('prefab' in d)) return 0;
     return Object.values(d.overrides ?? {}).reduce((n, o) => n + Object.keys(o).length, 0) + (d.removed?.length ?? 0) + (d.added?.length ?? 0);
   }
@@ -1087,7 +1134,7 @@ export class Editor {
     const out: CapturedInstance[] = [];
     this.scene.traverse((o) => {
       if (!o.prefab) return;
-      const data = serializeObject(o, lib);
+      const data = this.withRestPose(() => serializeObject(o, lib));
       out.push({ obj: o, data, uses: prefabDependencies(data, lib) });
       return false;
     });
@@ -1176,6 +1223,8 @@ export class Editor {
   startPlay(): void {
     if (this.engine.playing) return;
     this.endActiveGesture();
+    // Play copies the scene: as saved, not as the timeline poses it.
+    this.timeline.stopPreview();
     for (const s of this.scene.scripts.scripts) s.clearRuntimeErrors();
     // Play runs a copy, so Stop restores everything (including objects created or destroyed by scripts) by
     // switching back. Edits during Play go to the copy and get their own undo history.
@@ -1255,6 +1304,7 @@ export class Editor {
     this.selection.retain((o) => this.isInScene(o));
 
     this.hierarchy.update();
+    this.timeline.update(f.dt);
     this.inspector.sync();
     // Helpers and gizmos aren't part of the game's view.
     if (!this.engine.viewObject) this.buildOverlay();
@@ -1664,6 +1714,7 @@ export class Editor {
         case 'KeyC': this.setCameraView(!this.cameraView); break;
         case 'KeyX': this.gizmo.snap = !this.gizmo.snap; this.updateToolbar(); break;
         case 'KeyP': this.togglePlay(); break;
+        case 'KeyT': this.toggleTimeline(); break;
         case 'Delete':
         case 'Backspace': this.deleteSelected(); break;
         case 'Escape':
@@ -1718,6 +1769,8 @@ export class Editor {
       },
       'camera-view': () => this.setCameraView(!this.cameraView),
       profiler: () => this.toggleProfiler(),
+      timeline: () => this.toggleTimeline(),
+      assets: () => this.toggleAssets(),
       import: () => this.pickFiles(),
       'new-project': () => void this.project.newProject(),
       'open-project': () => void this.project.open(),
@@ -1840,6 +1893,7 @@ export class Editor {
     set('helpers', this.showHelpers);
     set('camera-view', this.cameraView);
     set('profiler', this.profiler.visible);
+    set('timeline', this.timeline.visible);
     set('play', this.engine.playing);
     const mute = tb.querySelector<HTMLElement>('[data-action="mute"]');
     if (mute) {

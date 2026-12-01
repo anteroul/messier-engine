@@ -9,6 +9,8 @@ export class History {
   private readonly undoStack: Command[] = [];
   private readonly redoStack: Command[] = [];
   onChange: (() => void) | null = null;
+  /** After undo or redo (not push): what the objects hold now came from the history, not from a new edit. */
+  onUndoRedo: (() => void) | null = null;
 
   constructor(private readonly limit = 200) {}
 
@@ -24,6 +26,7 @@ export class History {
     if (!cmd) return null;
     cmd.undo();
     this.redoStack.push(cmd);
+    this.onUndoRedo?.();
     this.onChange?.();
     return cmd;
   }
@@ -33,6 +36,7 @@ export class History {
     if (!cmd) return null;
     cmd.redo();
     this.undoStack.push(cmd);
+    this.onUndoRedo?.();
     this.onChange?.();
     return cmd;
   }

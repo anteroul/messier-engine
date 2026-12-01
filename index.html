@@ -64,6 +64,7 @@
           <button class="btn scene-only" data-action="grid" title="Toggle grid (G)">Grid</button>
           <button class="btn scene-only" data-action="helpers" title="Toggle light and camera helpers (H)">Helpers</button>
           <button class="btn scene-only" data-action="camera-view" title="Look through the scene camera (C). Play turns it on.">🎥 Camera</button>
+          <button class="btn scene-only" data-action="timeline" title="Timeline: preview, key and record the selected animator's clips (T)" aria-label="Timeline">◷</button>
           <button class="btn scene-only" data-action="profiler" title="Profiler: frame, CPU and GPU pass times (F2)">⏱ Profiler</button>
           <button class="btn mute" data-action="mute" title="Mute sound">🔊</button>
           <button class="btn play" data-action="play" title="Play / Stop (P)">▶ Play</button>
@@ -112,6 +113,10 @@
       <main id="viewport">
         <canvas id="gpu-canvas" tabindex="0"></canvas>
         <div id="stats"></div>
+        <div class="viewport-tabs" role="group" aria-label="Bottom panel">
+          <button id="assets-tab" class="viewport-tab" data-action="assets" title="Show the assets">▤ Assets ▴</button>
+          <button id="timeline-tab" class="viewport-tab" data-action="timeline" title="Show the timeline (T)">◷ Timeline ▴</button>
+        </div>
         <div id="drop-overlay" hidden><div>Drop models, images or sounds<br /><small>(a model with its .bin, .mtl and textures)</small></div></div>
         <div id="toasts"></div>
         <div id="error" hidden></div>
@@ -154,6 +159,8 @@
           <tr><td>G / H</td><td>Toggle grid / light and camera helpers</td></tr>
           <tr><td>C</td><td>Look through the scene camera (Play turns it on)</td></tr>
           <tr><td>F2</td><td>Profiler: frame time, CPU sections, GPU time per render pass (also during Play)</td></tr>
+          <tr><td>T</td><td>Timeline: preview the selected animator's clip; drag the ruler to scrub, keys to move them, Ctrl+wheel to zoom</td></tr>
+          <tr><td>Del (timeline focused)</td><td>Delete the selected keys</td></tr>
           <tr><td>Esc</td><td>Deselect</td></tr>
           <tr><td colspan="2">On macOS, use ⌘ instead of Ctrl.</td></tr>
         </table>
