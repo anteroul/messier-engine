@@ -43,6 +43,7 @@ import {
   writeTypeFiles,
   AudioSource,
   Animator,
+  type AnimationClip,
   type Asset,
   type AudioClip,
   type ClipRef,
@@ -274,6 +275,13 @@ export class ProjectManager {
         out.push(asset);
         continue;
       }
+      if (kind === 'animation') {
+        const asset: Asset = { id: newAssetId(), name: fileStem(f.name), files: [{ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }] };
+        this.project.assets.push(asset);
+        if (await this.resources.load(asset.id, warnings)) out.push(asset);
+        else this.project.assets.pop();
+        continue;
+      }
       if (kind !== 'image' && kind !== 'sound') continue;
       // With a model, images are its textures, not assets of their own.
       if (kind === 'image' && models.length) continue;
@@ -400,6 +408,11 @@ export class ProjectManager {
   /** The clip of an imported sound, once loaded. */
   audioClip(assetId: string): AudioClip | null {
     return this.resources.clip({ asset: assetId, index: 0 });
+  }
+
+  /** The clip of an .anim asset, once loaded. */
+  animationClip(assetId: string): AnimationClip | null {
+    return this.resources.animation({ asset: assetId, index: 0 });
   }
 
   /** Imported sounds in the project, for the inspector's clip picker. */

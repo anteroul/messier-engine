@@ -201,8 +201,9 @@ export default class Blaster extends Script {
 
 ## Animation
 
-Imported models with animations get an `Animator` on their root holding every clip of the file. It plays its `clip`
-(the first one by default) when Play starts; scripts pick clips by name. Animators advance after every script's
+Imported models with animations get an `Animator` on their root holding every clip of the file, and dragging an
+`.anim` clip asset onto an object adds it to that object's animator (giving it one). It plays its `clip` (the first
+one by default) when Play starts; scripts pick clips by name. Animators advance after every script's
 `update()` and before `lateUpdate()`, so a script can start a clip in `update()` and adjust the posed bones in
 `lateUpdate()`.
 
@@ -236,9 +237,50 @@ export default class Creature extends Script {
   `getClip(name)`, `clips`.
 - `speed` (negative plays backwards, 0 holds the pose), `loop` (clips played by name; otherwise the clip stops on its
   last pose), `playOnStart`.
-- A clip (`AnimationClip`) has a `name`, a `duration` and `channels`; each moves the `position`, `rotation` or `scale`
-  of the object at its `path` from the animator (child names separated by `/`). Renaming or moving those objects
-  breaks the path. `clip.sample(time, clip.bind(root))` poses objects directly.
+- A clip (`AnimationClip`) has a `name`, a `duration` and `channels`; each animates one `property` of the object at its
+  `path` from the animator (child names separated by `/`). Renaming or moving those objects breaks the path. The
+  property is `position`, `rotation` or `scale`; `active`; a saved field of a built-in component as
+  `<component>.<field>` (`light.intensity`, `material.baseColor`, `shape2d.fillColor`, `text2d.color`,
+  `audioSource.volume`…: numbers, booleans and colors or vectors); or a number parameter of a behaviour or script as
+  `<name>.<parameter>` (`Spin.speed`). Booleans and `active` switch at the halfway mark of a blend. An animated field
+  is overwritten every frame, so a script that wants to change it does so in `lateUpdate()`.
+  `clip.sample(time, clip.bind(root))` poses transforms directly.
+
+### Timelines: labels, events and goto
+
+A clip can carry `labels` (named times) and `events` (names at times, with an optional number or string `arg`), as
+Flash timelines did. `.anim` assets hold both.
+
+```ts
+import { Animator, Script } from 'messier';
+
+export default class Door extends Script {
+  start(): void {
+    const a = this.object.getComponent(Animator)!;
+    a.gotoAndStop('closed');
+    a.animationEvent.connect((name) => console.log('door:', name));
+  }
+
+  open(): void {
+    this.object.getComponent(Animator)!.gotoAndPlay('opening');
+  }
+
+  // Called by the clip's event named "opened" (any method of that name on the animator's object).
+  opened(): void {
+    this.object.getComponent(Animator)!.pause();
+  }
+}
+```
+
+- `gotoAndPlay(labelOrSeconds, name?)` jumps the base layer to a label of its clip (or a time) and plays on;
+  `gotoAndStop(…)` jumps and holds there. With `name`, it first plays that state or clip. Both return false, changing
+  nothing, when there's no such label, state or clip. `pause()`, `resume()`, `paused`.
+- When the playhead passes an event, after the pose is written, the animator emits `animationEvent` (`name`, `arg`,
+  `clip`) and calls the method of that name with `arg` on its object's live behaviours and scripts (never a method
+  every behaviour has, like `destroy`). A long frame fires every event it passed, in order, across loops; playing
+  backwards fires them in reverse. Jumps (`play` at a time, `goto…`, setting `time`) fire none of the events they
+  skip, but playing from a time fires an event exactly there. A handler that throws pauses its script, like a hook.
+- `finished` (`state`, `layer`) is emitted when a state that doesn't loop reaches its end.
 - Skinned meshes follow their joints, which are ordinary objects: a script can turn a bone like any other object, and
   the mesh bends with it. The object that draws a skinned mesh doesn't move it; its joints do.
 

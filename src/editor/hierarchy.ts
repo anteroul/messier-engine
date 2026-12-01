@@ -1,5 +1,6 @@
 import { AudioSource, Renderer2D, Text2D, type GameObject } from '../engine';
 import { ASSET_MIME, OBJECT_MIME } from './assets';
+import { kindOf } from './project';
 import { el } from './ui';
 import type { Editor } from './editor';
 
@@ -27,7 +28,11 @@ export class HierarchyPanel {
         const row = (e.target as HTMLElement).closest<HTMLElement>('.tree-row');
         const parent = (row && this.rowObjects.get(row)) || this.editor.scene.root;
         const asset = this.editor.project.assets.find((a) => a.id === assetId);
-        if (asset) this.editor.placeAsset(asset, undefined, parent);
+        const clip = asset && kindOf(asset) === 'animation' ? this.editor.project.animationClip(asset.id) : null;
+        // An animation clip goes onto the object it's dropped on, not under it.
+        if (clip) {
+          if (parent !== this.editor.scene.root) this.editor.addAnimationClip(parent, clip);
+        } else if (asset) this.editor.placeAsset(asset, undefined, parent);
         return;
       }
       if (!this.dragged || e.target !== container) return;

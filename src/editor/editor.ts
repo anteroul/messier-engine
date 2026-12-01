@@ -1,5 +1,6 @@
 import {
   Animator,
+  type AnimationClip,
   AudioClip,
   AudioSource,
   SFX_PRESETS,
@@ -461,6 +462,30 @@ export class Editor {
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
   }
 
+  /**
+   * Adds a clip (an .anim asset's) to the object's Animator, giving it one if it has none; a clip of the same name is
+   * replaced. Undoable.
+   */
+  addAnimationClip(obj: GameObject, clip: AnimationClip): void {
+    const existing = obj.getComponent(Animator);
+    const animator = existing ?? new Animator({ playOnStart: true });
+    const before = [...animator.clips];
+    const after = [...before.filter((c) => c.name !== clip.name), clip];
+    const index = obj.components.length;
+    const apply = (on: boolean) => {
+      animator.clips = on ? after : before;
+      if (!existing) {
+        if (on && !animator.attached) obj.attachComponent(animator, index);
+        else if (!on && animator.attached) obj.detachComponent(animator);
+      }
+      if (this.selected === obj) this.inspector.refresh();
+      this.hierarchy.markDirty();
+    };
+    apply(true);
+    this.history.push({ label: `Add ${clip.name} to ${obj.name}`, undo: () => apply(false), redo: () => apply(true) });
+    this.notify(`${clip.name} added to ${obj.name}'s animator`, 'success');
+  }
+
   /** Attaches a behaviour (built-in or script). Undoable. */
   addBehaviour(obj: GameObject, b: Behaviour): void {
     // Attaching during Play wakes it like any component added at runtime.
@@ -852,6 +877,13 @@ export class Editor {
     const c = this.ui.canvas;
     const ray = this.camera.screenRay(x, y, c.clientWidth, c.clientHeight);
     const hit = raycastScene(this.scene, ray);
+    if (kindOf(asset) === 'animation') {
+      const clip = this.project.animationClip(asset.id);
+      const target = hit?.object ?? this.selected;
+      if (clip && target) this.addAnimationClip(target, clip);
+      else if (!clip) this.notify(`${asset.name} didn't load`, 'error');
+      return;
+    }
     if (kindOf(asset) === 'image') {
       const texture = this.project.texture(asset.id);
       if (!texture) return;

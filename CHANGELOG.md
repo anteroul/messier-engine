@@ -23,6 +23,13 @@ Add a line under **Unreleased** with every user-visible change.
   times and crossfades. Layers above the base cover it by their weight, only on the objects under their mask, or
   add their clips' motion on top (additive). The inspector edits the state machine as JSON (a graph editor comes
   later), the parameters' defaults, and shows each layer's state during Play.
+- **Timeline animation (engine):** clips can animate any saved number, boolean or color field of an object
+  (`light.intensity`, `material.baseColor`, `shape2d.fillColor`, `active`, a script's parameters…), not only its
+  transform, and blend those like transforms. Clips carry labels and events: `animator.gotoAndPlay('open')`,
+  `gotoAndStop`, `pause` / `resume`, and events that call the method of their name on the object's scripts and emit
+  `animator.animationEvent`; `animator.finished` reports a clip that doesn't loop reaching its end. Clips can be
+  `.anim` assets (JSON, one per file) that load with folder projects; drag one onto an object to add it to its
+  Animator. The timeline editor that makes them comes next.
 
 ## [0.9.0] - 2026-11-28
 
