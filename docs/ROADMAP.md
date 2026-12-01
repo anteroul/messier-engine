@@ -28,14 +28,14 @@ item to its design doc in `docs/design/` when it has one.
 - [x] Cascaded shadows, spot and point shadows
 - [x] Transparency sorting (blend modes, back-to-front batches)
 
-## Phase 2: Animation
+## Phase 2: Animation (done)
 
 - [x] GPU skinning + glTF animation clips
 - [x] Blending, layers, animation state machine
 - [x] [Timeline editor](design/timeline.md): edit-mode preview, `.anim` clip assets, any component field as a channel,
   labels and animation events, dope sheet with record mode (curve editor and cutscene sequencer later)
 - [x] Morph targets
-- [ ] Root motion
+- [x] Root motion
 
 ## Phase 3: Physics
 

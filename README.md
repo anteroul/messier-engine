@@ -29,7 +29,7 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
 - **Skeletal animation**: skinned glTF meshes, deformed on the GPU, and their
   animation clips, played by an `Animator` component that imported models get
   on their root (linear, step and cubic spline keys), with crossfades, layers
-  (masked or additive) and state machines with 1D blend trees.
+  (masked or additive) and state machines with 1D blend trees, and root motion.
 - **Morph targets**: glTF blend shapes blended on the GPU by a weight per
   target (before skinning), set in the inspector or animated by clips.
 - **Timeline animation**: clips can key any saved number, boolean or color
@@ -256,7 +256,10 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   to about 3 m and placed on the ground. Sound files (`.wav`, `.mp3`, `.ogg`,
   `.flac`, `.m4a`) become an object with an *Audio Source* playing them. A model
   with animations gets an *Animator* on its root that plays its first clip in
-  Play mode; pick another *Clip* or change *Speed* and *Loop* there.
+  Play mode; pick another *Clip* or change *Speed* and *Loop* there. *Root motion*
+  makes a walk cycle move the object instead of its root bone (*Root bone*
+  picks which one). A mesh with morph targets gets a *Morph Targets* section
+  with a slider per target.
 - **Timeline:** the **◷ Timeline** tab at the viewport's bottom right (or **◷** in the toolbar, or `T`) shows and hides the dope sheet for the selected object's
   animator (or its nearest ancestor's). **＋ Clip** makes a new `.anim` clip
   (and the animator, if there's none). Drag the ruler to scrub: the viewport

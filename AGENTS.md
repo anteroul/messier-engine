@@ -163,7 +163,10 @@ Engine.step(dt)                         src/engine/engine.ts
   adds one and shifts weight onto it), and the pose is built per property in flat buffers: the base layer over the
   rest pose (each object's transform when first bound), each higher layer over what's below by weight and mask
   (override) or as each clip's change from its first frame (additive). Properties no playback animates aren't
-  written, so scripts can move them. The state machine (`parameters`, `layers`) is plain JSON-shaped data, saved
+  written, so scripts can move them. Root motion (`rootMotion`, `rootBone`): `_moveRoot()` adds up the root bone's
+  position displacement over each base-layer step (per playback and clip, loops included, weighted like the pose) and
+  moves the animator's object by its part across the object's local x/z; `_pinRoot()` puts the bone back at its rest
+  x/z in the pose (not in previews). The state machine (`parameters`, `layers`) is plain JSON-shaped data, saved
   as is and read back through `readAnimatorParameters()` / `readAnimatorLayers()`, which the inspector's JSON field
   uses too; `clone()` deep-copies it. The glTF loader puts an `Animator` with every clip on the model's root
   (wrapping a root node an animation moves, so placing the model doesn't fight it) and makes sibling names unique

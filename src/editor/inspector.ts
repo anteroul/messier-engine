@@ -850,6 +850,24 @@ export class InspectorPanel {
     }
     s.body.append(speed.row, onStart.row);
     this.add(speed.binding, onStart.binding);
+    // Root motion: the bone is one the clips move; '' picks the shallowest (shown with what it picks).
+    const rootMotion = checkboxRow('Root motion', () => a.rootMotion, (v) => {
+      a.rootMotion = v;
+      this.refresh();
+    });
+    s.body.append(rootMotion.row);
+    this.add(rootMotion.binding);
+    if (a.rootMotion) {
+      const moved = [...new Set(a.clips.flatMap((c) => c.channels.filter((ch) => ch.property === 'position' && ch.path && !ch.path.startsWith('..')).map((ch) => ch.path)))];
+      const saved = a.rootBone;
+      a.rootBone = '';
+      const auto = a.rootBonePath;
+      a.rootBone = saved;
+      const options = ['', ...moved, ...(saved && !moved.includes(saved) ? [saved] : [])];
+      const bone = selectRow('Root bone', options, () => a.rootBone, (v) => (a.rootBone = v), (v) => (v === '' ? `Auto${auto ? ` (${auto})` : ': none'}` : moved.includes(v) ? v : `${v} (not moved)`));
+      s.body.append(bone.row);
+      this.add(bone.binding);
+    }
 
     // The state machine as JSON until there's a graph editor: applied while it parses, the panel rebuilt on leaving it.
     let text = JSON.stringify({ parameters: a.parameters, layers: a.layers }, null, 2);

@@ -43,6 +43,10 @@ Add a line under **Unreleased** with every user-visible change.
 - **Morph targets:** glTF meshes with blend shapes load with them, and their weights animations load into the
   model's clips. Each object drawing such a mesh has its own weights (the inspector's **Morph Targets** section, a
   slider per target; `morphWeights` in scripts and clips), blended on the GPU before skinning, in shadows too.
+- **Root motion:** with the Animator's **Root motion** on, a clip's root bone moving across the ground moves the object
+  instead, so a walk cycle walks (where the object faces, through loops, blends and crossfades), while the bone keeps
+  its place and its height still animates. **Root bone** picks the bone (Auto: the shallowest one a clip moves);
+  scripts read `rootMotionDelta`.
 
 ### Changed
 
