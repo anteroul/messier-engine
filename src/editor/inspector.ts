@@ -1,5 +1,6 @@
 import {
   Animator,
+  MeshRenderer,
   readAnimatorLayers,
   readAnimatorParameters,
   AudioClip,
@@ -144,10 +145,12 @@ export class InspectorPanel {
     this.nextAnimated = 0;
     if (!this.target) return;
     for (const sec of this.container.querySelectorAll<HTMLElement>('.section')) {
-      const labels = ANIMATED_ROWS[sec.querySelector('.section-header > span')?.textContent ?? ''];
-      if (labels) {
+      const title = sec.querySelector('.section-header > span')?.textContent ?? '';
+      const labels = ANIMATED_ROWS[title];
+      if (labels || title === 'Morph Targets') {
         for (const row of sec.querySelectorAll<HTMLElement>('.section-body > .row')) {
-          const p = labels[row.querySelector('.row-label')?.textContent ?? ''];
+          // Every morph target row is a part of the one property.
+          const p = labels ? labels[row.querySelector('.row-label')?.textContent ?? ''] : 'morphWeights';
           if (p) this.animatedRows.push([row, p]);
         }
       }
@@ -364,10 +367,24 @@ export class InspectorPanel {
     if (obj.mesh) {
       const shadows = checkboxRow('Cast shadows', () => obj.castShadows, (v) => (obj.castShadows = v));
       const skin = obj.mesh.skin ? `, skinned to ${obj.mesh.skin.jointCount} joints` : '';
-      general.body.append(shadows.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris${skin}` }));
+      const morph = obj.mesh.morph?.count ? `, ${obj.mesh.morph.count} morph target${obj.mesh.morph.count > 1 ? 's' : ''}` : '';
+      general.body.append(shadows.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris${skin}${morph}` }));
       this.add(shadows.binding);
     }
     out.push(general.root);
+
+    // --- Morph targets: a weight per target, read through the live array (animations write into it).
+    const renderer = obj.getComponent(MeshRenderer);
+    const targets = renderer?.mesh?.morph;
+    if (renderer && targets?.count) {
+      const morphs = section('Morph Targets');
+      targets.names.forEach((name, i) => {
+        const r = sliderRow(name, () => renderer.syncMorphWeights()[i] ?? 0, (v) => (renderer.syncMorphWeights()[i] = v), 0, 1, 0.01);
+        morphs.body.append(r.row);
+        this.add(r.binding);
+      });
+      out.push(morphs.root);
+    }
 
     // --- Transform
     const transform = section('Transform', button('Reset', () => ed.resetTransform(obj), 'btn btn-small'));

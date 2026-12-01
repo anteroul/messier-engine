@@ -9,6 +9,7 @@ export * from './transform';
 export * from './component';
 export * from './meshRenderer';
 export * from './skin';
+export * from './morph';
 export * from './animation';
 export * from './animatedFields';
 export * from './animFile';

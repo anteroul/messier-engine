@@ -8,6 +8,13 @@ struct ShadowFrame {
 @group(0) @binding(0) var<uniform> shadow: ShadowFrame;
 @group(1) @binding(0) var<storage, read> objects: array<Object>;
 @group(1) @binding(1) var<storage, read> jointMatrices: array<mat4x4f>;
+@group(1) @binding(2) var<storage, read> morphDeltas: array<vec4f>;
+@group(1) @binding(3) var<storage, read> morphWeights: array<f32>;
+
+// The vertex's position with the instance's morph targets blended in.
+fn morphed(object: Object, vertex: u32, position: vec3f) -> vec4f {
+  return vec4f(morph(object, vertex, position, vec3f(0.0)).position, 1.0);
+}
 
 fn skinMatrix(first: u32, skin: SkinIn) -> mat4x4f {
   let j = skin.joints + vec4u(first);
@@ -16,8 +23,9 @@ fn skinMatrix(first: u32, skin: SkinIn) -> mat4x4f {
 }
 
 @vertex
-fn vs_main(@location(0) position: vec3f, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
-  return shadow.lightViewProj * objects[instance].model * vec4f(position, 1.0);
+fn vs_main(@location(0) position: vec3f, @builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
+  let object = objects[instance];
+  return shadow.lightViewProj * object.model * morphed(object, vertex, position);
 }
 
 // Skinned casters (the `skinned` variant): joint indices and weights from the second vertex buffer.
@@ -26,10 +34,11 @@ fn vs_skinned(
   @location(0) position: vec3f,
   @location(2) joints: vec4u,
   @location(3) weights: vec4f,
+  @builtin(vertex_index) vertex: u32,
   @builtin(instance_index) instance: u32,
 ) -> @builtin(position) vec4f {
   let object = objects[instance];
-  return shadow.lightViewProj * object.model * skinMatrix(object.skin.x, SkinIn(joints, weights)) * vec4f(position, 1.0);
+  return shadow.lightViewProj * object.model * skinMatrix(object.skin.x, SkinIn(joints, weights)) * morphed(object, vertex, position);
 }
 
 // Alpha-tested casters (materials with an alpha cutoff): UVs in, and a fragment stage that leaves the shadow map
@@ -46,9 +55,10 @@ struct AlphaOut {
 };
 
 @vertex
-fn vs_alpha(@location(0) position: vec3f, @location(1) uv: vec2f, @builtin(instance_index) instance: u32) -> AlphaOut {
+fn vs_alpha(@location(0) position: vec3f, @location(1) uv: vec2f, @builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> AlphaOut {
   var out: AlphaOut;
-  out.clip = shadow.lightViewProj * objects[instance].model * vec4f(position, 1.0);
+  let object = objects[instance];
+  out.clip = shadow.lightViewProj * object.model * morphed(object, vertex, position);
   out.uv = uv;
   return out;
 }
@@ -59,11 +69,12 @@ fn vs_alpha_skinned(
   @location(1) uv: vec2f,
   @location(2) joints: vec4u,
   @location(3) weights: vec4f,
+  @builtin(vertex_index) vertex: u32,
   @builtin(instance_index) instance: u32,
 ) -> AlphaOut {
   var out: AlphaOut;
   let object = objects[instance];
-  out.clip = shadow.lightViewProj * object.model * skinMatrix(object.skin.x, SkinIn(joints, weights)) * vec4f(position, 1.0);
+  out.clip = shadow.lightViewProj * object.model * skinMatrix(object.skin.x, SkinIn(joints, weights)) * morphed(object, vertex, position);
   out.uv = uv;
   return out;
 }

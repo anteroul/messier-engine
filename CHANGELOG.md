@@ -40,6 +40,10 @@ Add a line under **Unreleased** with every user-visible change.
   same clip or another. **◐ Onion** outlines the poses a few frames before (red) and after (blue) the playhead: 2D
   shapes and text, mesh boxes and skeleton bones, choosing how many ghosts and how many frames apart.
 
+- **Morph targets:** glTF meshes with blend shapes load with them, and their weights animations load into the
+  model's clips. Each object drawing such a mesh has its own weights (the inspector's **Morph Targets** section, a
+  slider per target; `morphWeights` in scripts and clips), blended on the GPU before skinning, in shadows too.
+
 ### Changed
 
 - The **Assets** panel moved from under the hierarchy to a dock under the viewport, which it shares with the timeline

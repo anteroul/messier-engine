@@ -30,6 +30,8 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   animation clips, played by an `Animator` component that imported models get
   on their root (linear, step and cubic spline keys), with crossfades, layers
   (masked or additive) and state machines with 1D blend trees.
+- **Morph targets**: glTF blend shapes blended on the GPU by a weight per
+  target (before skinning), set in the inspector or animated by clips.
 - **Timeline animation**: clips can key any saved number, boolean or color
   field (a light's intensity, a material's color, `active`, a script's
   parameters) besides the transform, with labels (`gotoAndPlay('open')`) and
@@ -525,6 +527,7 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   transform.ts          Transform: hierarchy, cached local/world matrices, world-space helpers
   component.ts          Component base class; meshRenderer.ts: MeshRenderer
   skin.ts               Skins (joints, weights, inverse bind matrices), joint palettes and posed bounds, name paths
+  morph.ts              Morph targets (blend shapes) and the frame's delta and weight buffers
   animation.ts          AnimationClip (keyframe channels, labels, events, sampling)
   animatedFields.ts     What channels can animate besides transforms (fields, script parameters)
   animFile.ts           .anim assets: one clip per JSON file
@@ -560,7 +563,7 @@ src/editor/             Editor UI (plain DOM, no framework)
   timeline.ts clipEditing.ts  Timeline panel (dope sheet, preview, record mode) and its clip edits
   onionSkin.ts          Timeline ghosts: outlines of the poses around the playhead
   hierarchy.ts inspector.ts ui.ts history.ts orbitControls.ts editor.css
-public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb)
+public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb, tentacle.glb, blob.glb)
 src/materialLab/        The Material Lab example project's scenes and scripts
 examples/Demo/          The demo project as a project folder, its own git repository (npm run generate:demo; ignored)
 examples/MaterialLab/   The Material Lab project folder, its own git repository (npm run generate:materials; ignored)
@@ -618,8 +621,9 @@ The tests need a working Vulkan driver. On NixOS that means
   emissive textures (first UV set), emissive (plus
   `KHR_materials_emissive_strength`), alpha mask, double-sided,
   `KHR_materials_unlit`, `KHR_lights_punctual`, cameras, skins (four joints per
-  vertex) and animations of translation, rotation and scale. **Not supported:**
-  morph targets, stored tangents (normal maps derive them per pixel),
+  vertex), morph targets (position and normal offsets, `extras.targetNames`) and
+  animations of translation, rotation, scale and morph weights. **Not supported:**
+  morphed tangents and UVs, stored tangents (normal maps derive them per pixel),
   a second UV set, texture transforms, Draco/meshopt/Basis compression (the loader reports a
   clear error).
 - **OBJ/MTL:** `v/vt/vn/f` (polygons are fan-triangulated, negative indices

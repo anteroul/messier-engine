@@ -1,5 +1,5 @@
-// What a clip channel can animate besides an object's position, rotation and scale: `active`, the saved fields of the
-// built-in components ('light.intensity', 'material.baseColor', 'shape2d.fillColor'…) and the number parameters of
+// What a clip channel can animate besides an object's position, rotation and scale: `active`, `morphWeights` (a value
+// per morph target of the object's mesh, morph.ts), the saved fields of the built-in components ('light.intensity', 'material.baseColor', 'shape2d.fillColor'…) and the number parameters of
 // behaviours and scripts ('<typeName>.<param>', e.g. 'Rotator.speedY').
 //
 // Only fields a scene saves can be animated (the *_FIELDS lists), and only numbers, booleans and number arrays (colors
@@ -9,6 +9,7 @@ import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
 import { Behaviour } from './behaviours';
 import { CAMERA_FIELDS } from './camera';
 import { LIGHT_FIELDS } from './light';
+import { MeshRenderer } from './meshRenderer';
 import { MATERIAL_FIELDS } from './material';
 import { RIGID_BODY_FIELDS } from './physics';
 import type { GameObject } from './scene';
@@ -55,6 +56,22 @@ export function bindField(obj: GameObject, property: string): FieldBinding | nul
       holder: obj, key: 'active', width: 1, stepped: true,
       read: (out, i) => void (out[i] = obj.activeSelf ? 1 : 0),
       write: (v, i) => void (obj.activeSelf = v[i] >= 0.5),
+    };
+  }
+  if (property === 'morphWeights') {
+    const r = obj.getComponent(MeshRenderer);
+    const width = r?.syncMorphWeights().length ?? 0;
+    if (!r || !width) return null;
+    // Written in place (the inspector holds the array). The mesh may change under a bound channel: stop at its size.
+    return {
+      holder: r, key: 'morphWeights', width, stepped: false,
+      read: (out, i) => {
+        for (let e = 0; e < width; e++) out[i + e] = r.morphWeights[e] ?? 0;
+      },
+      write: (v, i) => {
+        const a = r.morphWeights;
+        for (let e = 0; e < width && e < a.length; e++) a[e] = v[i + e];
+      },
     };
   }
   const dot = property.indexOf('.');
@@ -113,6 +130,7 @@ function valueBinding(holder: Record<string, unknown>, key: string): FieldBindin
  */
 export function animatableProperties(obj: GameObject): string[] {
   const out: string[] = [...TRANSFORM_PROPERTIES, 'active'];
+  if (bindField(obj, 'morphWeights')) out.push('morphWeights');
   for (const [component, { holder, fields }] of Object.entries(COMPONENTS)) {
     if (!holder(obj)) continue;
     for (const f of fields) if (bindField(obj, `${component}.${f}`)) out.push(`${component}.${f}`);

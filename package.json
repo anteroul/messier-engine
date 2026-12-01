@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "generate:sample": "node scripts/generate-sample-glb.mjs",
     "generate:skinned": "node scripts/generate-skinned-glb.mjs",
+    "generate:morph": "node scripts/generate-morph-glb.mjs",
     "generate:demo": "node scripts/generate-demo-project.mjs",
     "generate:materials-glb": "node scripts/generate-material-glb.mjs",
     "generate:materials": "node scripts/generate-material-lab.mjs",

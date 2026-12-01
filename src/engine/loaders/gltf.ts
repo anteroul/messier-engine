@@ -5,8 +5,10 @@ import { Light } from '../light';
 import { CameraComponent } from '../camera';
 import { mat4 } from '../math';
 import { Skin, MAX_INFLUENCES, relativePath } from '../skin';
+import { MorphTargets } from '../morph';
 import { AnimationClip, type AnimatedProperty, type AnimationChannel } from '../animation';
 import { Animator } from '../animator';
+import { MeshRenderer } from '../meshRenderer';
 import { VERTEX_STRIDE_FLOATS } from '../mesh';
 import { mimeFromName, type ResourceResolver } from './resources';
 
@@ -15,9 +17,11 @@ import { mimeFromName, type ResourceResolver } from './resources';
 // metallic-roughness materials with base color, normal, metallic-roughness,
 // occlusion and emissive textures (TEXCOORD_0 only), alpha mask,
 // double-sided, cameras, KHR_lights_punctual, KHR_materials_emissive_strength,
-// skins (JOINTS_0 / WEIGHTS_0: four joints per vertex) and animations of
-// node translation, rotation and scale (into an Animator on the root).
-// Not supported: morph targets, Draco/meshopt compression.
+// skins (JOINTS_0 / WEIGHTS_0: four joints per vertex), morph targets (POSITION
+// and NORMAL offsets; target names from the mesh's extras.targetNames) and
+// animations of node translation, rotation, scale and morph weights (into an
+// Animator on the root).
+// Not supported: Draco/meshopt compression, morphed tangents and UVs.
 
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
@@ -223,6 +227,23 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
         mesh: Mesh.fromArrays(meshName, positions, normals, uvs, idx),
         material: p.material !== undefined ? materials[p.material] : getDefaultMaterial(),
       };
+      const targets: Json[] = p.targets ?? [];
+      if (targets.length) {
+        const vertexCount = positions.length / 3;
+        const read = (index: number | undefined) => {
+          if (index === undefined) return null;
+          const a = readAccessor(index) as Float32Array;
+          return a.length === positions.length ? a : null;
+        };
+        const names: unknown = m.extras?.targetNames;
+        prim.mesh.morph = new MorphTargets(
+          Array.isArray(names) ? names.map(String) : [],
+          targets.map((t) => read(t.POSITION) ?? new Float32Array(vertexCount * 3)),
+          targets.map((t) => read(t.NORMAL)),
+          vertexCount,
+          Array.isArray(m.weights) ? m.weights : [],
+        );
+      }
       if (skinned && p.attributes.JOINTS_0 !== undefined && p.attributes.WEIGHTS_0 !== undefined) {
         const joints = readAccessor(p.attributes.JOINTS_0);
         const weights = readAccessor(p.attributes.WEIGHTS_0) as Float32Array;
@@ -291,6 +312,10 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
       const place = (o: GameObject, p: Primitive) => {
         o.mesh = p.mesh;
         o.material = p.material;
+        const r = o.getComponent(MeshRenderer)!;
+        r.syncMorphWeights();
+        // A node's weights override its mesh's.
+        if (Array.isArray(n.weights)) n.weights.forEach((w: unknown, i: number) => i < r.morphWeights.length && Number.isFinite(w) && (r.morphWeights[i] = w as number));
         if (p.joints) skinned.push({ obj: o, prim: p, skin });
       };
       if (prims.length === 1) {
@@ -345,25 +370,27 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
 
   // --- Animations -----------------------------------------------------------
   const clips: AnimationClip[] = [];
-  let skippedMorphs = false;
   animationDefs.forEach((a, ai) => {
     const channels: AnimationChannel[] = [];
     for (const ch of a.channels ?? []) {
-      const property = ANIMATED[ch.target?.path];
+      const weights = ch.target?.path === 'weights';
+      const property = weights ? 'morphWeights' : ANIMATED[ch.target?.path];
       const target = nodeObjects.get(ch.target?.node);
       const sampler = a.samplers?.[ch.sampler];
-      if (ch.target?.path === 'weights') skippedMorphs = true;
       if (!property || !target || !sampler) continue;
-      const path = relativePath(root, target);
-      if (path === null) continue;
       const interpolation = sampler.interpolation === 'STEP' ? 'step' : sampler.interpolation === 'CUBICSPLINE' ? 'cubic' : 'linear';
-      channels.push({ path, property, interpolation, times: readAccessor(sampler.input) as Float32Array, values: readAccessor(sampler.output) as Float32Array });
+      const times = readAccessor(sampler.input) as Float32Array, values = readAccessor(sampler.output) as Float32Array;
+      // Morph weights belong to the node's mesh: with several primitives, to each child that draws one.
+      const objects = weights && !target.mesh ? target.children.filter((c) => c.mesh?.morph) : [target];
+      for (const o of objects) {
+        const path = relativePath(root, o);
+        if (path !== null) channels.push({ path, property, interpolation, times, values });
+      }
     }
     let clipName = a.name || `Animation ${ai}`;
     for (let k = 2; clips.some((c) => c.name === clipName); k++) clipName = `${a.name || `Animation ${ai}`} ${k}`;
     clips.push(new AnimationClip(clipName, channels));
   });
-  if (skippedMorphs) console.warn(`glTF: ${name}: morph target animations aren't supported yet`);
   if (clips.length) root.attachComponent(new Animator({ clips, clip: clips[0].name }));
   return root;
 }

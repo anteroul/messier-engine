@@ -34,7 +34,8 @@ item to its design doc in `docs/design/` when it has one.
 - [x] Blending, layers, animation state machine
 - [x] [Timeline editor](design/timeline.md): edit-mode preview, `.anim` clip assets, any component field as a channel,
   labels and animation events, dope sheet with record mode (curve editor and cutscene sequencer later)
-- [ ] Morph targets, root motion
+- [x] Morph targets
+- [ ] Root motion
 
 ## Phase 3: Physics
 
