@@ -857,6 +857,12 @@ body.timeline-recording:not(.playing) #viewport {
   color: var(--danger);
   font-size: 11px;
 }
+.tl-bar .tl-onion-count {
+  width: 52px;
+}
+.tl-bar .tl-onion-step {
+  width: 64px;
+}
 .btn.tl-rec.active {
   background: var(--danger);
   border-color: var(--danger);

@@ -1407,6 +1407,7 @@ export class Editor {
         }
       }
     }
+    this.timeline.drawOnionSkin(overlay);
     for (const o of this.selection.items) {
       if (this.isScreenSpace(o)) {
         this.outlineScreen2D(o, o === this.selected);

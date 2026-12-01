@@ -148,6 +148,75 @@ export function setInterpolation(e: EditClip, channel: number, interpolation: In
 /** The time of a key. */
 export const keyTime = (e: EditClip, ref: KeyRef) => e.channels[ref.channel]?.times[ref.key] ?? 0;
 
+/** A copied key: where it goes, its time after the earliest copied key, and its values (with tangents when cubic). */
+export interface CopiedKey {
+  path: string;
+  property: string;
+  interpolation: Interpolation;
+  width: number;
+  time: number;
+  values: number[];
+}
+
+/** Copies keys, their times made relative to the earliest, so they can be pasted at another time or into another clip. */
+export function copyKeys(e: EditClip, refs: readonly KeyRef[]): CopiedKey[] {
+  const out: CopiedKey[] = [];
+  for (const [ci, keys] of groupByChannel(refs)) {
+    const c = e.channels[ci];
+    if (!c) continue;
+    const n = valuesPerKey(c);
+    for (const k of keys) {
+      if (k >= c.times.length) continue;
+      out.push({ path: c.path, property: c.property, interpolation: c.interpolation, width: c.width, time: c.times[k], values: c.values.slice(k * n, k * n + n) });
+    }
+  }
+  const start = Math.min(...out.map((k) => k.time));
+  for (const k of out) k.time -= start;
+  return out;
+}
+
+/**
+ * Pastes copied keys with the earliest at `time`, onto the same objects' properties (keys there are replaced). A
+ * property without a channel gets one with the copied interpolation; an existing channel keeps its own, so its keys
+ * take only the copied values (tangents only between cubic channels). Keys whose width doesn't match the channel's are
+ * left out. Returns the pasted keys' refs.
+ */
+export function pasteKeys(e: EditClip, keys: readonly CopiedKey[], time: number): KeyRef[] {
+  const placed: [number, number][] = [];
+  for (const k of keys) {
+    const t = snapTime(time + k.time, e.frameRate);
+    let ci = findChannel(e, k.path, k.property);
+    if (ci < 0) {
+      ci = e.channels.length;
+      e.channels.push({ path: k.path, property: k.property, interpolation: k.interpolation, times: [], values: [], width: k.width });
+    }
+    const c = e.channels[ci];
+    if (c.width !== k.width) continue;
+    const from = k.interpolation === 'cubic' ? k.width : 0;
+    const value = k.values.slice(from, from + k.width);
+    const keyValues = c.interpolation !== 'cubic' ? value : k.interpolation === 'cubic' ? k.values : [...zeros(c.width), ...value, ...zeros(c.width)];
+    const n = valuesPerKey(c);
+    const near = c.times.findIndex((x) => Math.abs(x - t) * e.frameRate < SAME_KEY);
+    if (near >= 0) {
+      c.times.splice(near, 1);
+      c.values.splice(near * n, n);
+    }
+    let at = c.times.findIndex((x) => x > t);
+    if (at < 0) at = c.times.length;
+    c.times.splice(at, 0, t);
+    c.values.splice(at * n, 0, ...keyValues);
+    placed.push([ci, t]);
+  }
+  // Key indices shift as later keys go in, so find each key by its time at the end.
+  const out: KeyRef[] = [];
+  for (const [ci, t] of placed) {
+    const c = e.channels[ci];
+    const key = c ? c.times.indexOf(t) : -1;
+    if (key >= 0 && !out.some((r) => r.channel === ci && r.key === key)) out.push({ channel: ci, key });
+  }
+  return out;
+}
+
 function groupByChannel(refs: readonly KeyRef[]): Map<number, number[]> {
   const m = new Map<number, number[]>();
   for (const r of refs) {

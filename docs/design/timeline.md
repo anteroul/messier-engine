@@ -1,9 +1,10 @@
 # Timeline editor
 
-**Status:** in progress. Done: the engine part (field channels, labels, events, goto / pause, `.anim` assets, preview)
-and the editor's first pass (`src/editor/timeline.ts`: preview wired through `Editor.withRestPose()`, dope sheet,
-key editing, labels and events, record mode), and the inspector marks animated fields (`InspectorPanel.markAnimated`).
-Still to do: onion skinning, copy and paste of keys. Roadmap: Phase 2, "Timeline editor".
+**Status:** done. The engine part (field channels, labels, events, goto / pause, `.anim` assets, preview), the editor
+(`src/editor/timeline.ts`: preview wired through `Editor.withRestPose()`, dope sheet, key editing, copy and paste of
+keys, labels and events, record mode, onion skinning in `onionSkin.ts`), and the inspector marks animated fields
+(`InspectorPanel.markAnimated`). The curve editor and the sequencer come later (see "Out of scope"). Roadmap: Phase 2,
+"Timeline editor".
 
 Flash-style timelines in Messier: keyframe any field of any component on an object or its children, hold or tween
 between keys, put labels and events on the timeline, and drive it from scripts with `gotoAndPlay` / `stop`. Each
@@ -179,9 +180,15 @@ clip doesn't jump.
 
 ### Onion skinning
 
-For 2D: the overlay draws the `Shape2D` / `Text2D` under the animator, sampled a few frames before and after the
-playhead, tinted and faded. For meshes, the selection outline at those poses would do; a full translucent render is
-out of scope.
+When the panel poses the playhead, it first poses the clip a few frames before and after it (`onionCount` ghosts a
+side, `onionStep` frames apart) and captures outlines of every live renderer under the animator: `Shape2D` outlines
+and `Text2D` bounds (screen-space ones in the HUD), rigid meshes' boxes and skinned meshes' bones. Outlines that
+match the playhead's pose are dropped, so only what moves gets ghosts. The editor draws them over everything, red
+before and blue after, fainter with distance. A full translucent render of each ghost is out of scope.
+
+Copied keys keep their object paths and their times relative to the earliest, so they paste at the playhead in the
+same clip or another one under any animator; a pasted key replaces one at its time, and an existing channel keeps
+its interpolation.
 
 ## User experience
 

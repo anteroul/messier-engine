@@ -36,7 +36,9 @@ Add a line under **Unreleased** with every user-visible change.
   interpolation, and add labels and events (events no script handles are marked). **● Rec** turns every edit to an
   object under the animator into keys. Clips from models are read-only until **Make editable** copies them. The
   inspector marks the fields a clip of the object's animator animates (red while recording), with the clips in the
-  label's tooltip.
+  label's tooltip. `Ctrl+C` / `Ctrl+X` copy or cut the selected keys and `Ctrl+V` pastes them at the playhead, in the
+  same clip or another. **◐ Onion** outlines the poses a few frames before (red) and after (blue) the playhead: 2D
+  shapes and text, mesh boxes and skeleton bones, choosing how many ghosts and how many frames apart.
 
 ### Changed
 

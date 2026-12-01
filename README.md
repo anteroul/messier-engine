@@ -145,7 +145,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 | `G` / `H` | Toggle grid / light and camera helpers |
 | `C` | Look through the scene camera (Play turns this on) |
 | `F2` | Profiler overlay: frame-time graph, CPU time by phase, GPU time per render pass, renderer counters (works during Play) |
-| `T` | Timeline: preview, key and record the clips of the selected object's animator (drag the ruler to scrub, keys to move them, Ctrl+wheel to zoom, Del deletes keys) |
+| `T` | Timeline: preview, key and record the clips of the selected object's animator (drag the ruler to scrub, keys to move them, Ctrl+wheel to zoom, Del deletes keys, Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste keys at the playhead) |
 | `Esc` | Deselect |
 | `?` | Shortcut overview |
 
@@ -265,7 +265,11 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   right-click for interpolation, and right-click the ruler to add labels and
   events (an event no script handles is marked red). The inspector marks the
   fields the animator's clips animate (red while recording). A model's clips are
-  read-only until **Make editable** copies one into an `.anim`. An
+  read-only until **Make editable** copies one into an `.anim`. `Ctrl+C` /
+  `Ctrl+X` copy or cut the selected keys and `Ctrl+V` pastes them at the
+  playhead, in the same clip or another. **◐ Onion** outlines the poses a few
+  frames before (red) and after (blue) the playhead: 2D shapes and text, mesh
+  boxes and skeleton bones. An
   image dropped without a model becomes the sky. Images and sounds are saved in
   the project like models, and so are textures loaded into a material.
 - **Play mode:** behaviours (Rotator, Bobber, Orbiter, LightPulse, ColorCycle)
@@ -554,6 +558,7 @@ src/editor/             Editor UI (plain DOM, no framework)
   codeEditor.ts         Textarea-over-highlight code editor (indent, comments, error markers)
   gizmo.ts              Move/rotate/scale manipulator (picking + dragging + drawing)
   timeline.ts clipEditing.ts  Timeline panel (dope sheet, preview, record mode) and its clip edits
+  onionSkin.ts          Timeline ghosts: outlines of the poses around the playhead
   hierarchy.ts inspector.ts ui.ts history.ts orbitControls.ts editor.css
 public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb)
 src/materialLab/        The Material Lab example project's scenes and scripts

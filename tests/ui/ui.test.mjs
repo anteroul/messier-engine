@@ -669,6 +669,37 @@ await sleep(300);
 const marksIdle = await rowMarks();
 check('without recording the mark stays, not red', /animated/.test(marksIdle.Position) && !/recording/.test(marksIdle.Position), JSON.stringify(marksIdle));
 await page.screenshot({ path: `${OUT}/ui-timeline.png` });
+
+// Onion skin: ghosts of the moving crate around the playhead.
+await page.click('#timeline-panel .tl-onion');
+await page.mouse.click(ruler[0] + 80, ruler[1]);
+await sleep(150);
+const ghosts = await state(() => window.editor.timeline.ghosts.map((g) => [g.before, g.depth, g.shapes.map((s) => s.kind).join()]));
+check('onion skin outlines the crate before and after the playhead', ghosts.length === 4 && ghosts.every((g) => g[2] === 'box') &&
+  ghosts.filter((g) => g[0]).length === 2, JSON.stringify(ghosts));
+await page.screenshot({ path: `${OUT}/ui-timeline-onion.png` });
+await page.click('#timeline-panel .tl-onion');
+
+// Copy the key at one second and paste it at two.
+const keyAt1 = await page.$$eval('#timeline-panel .tl-channel .tl-key', (ks) => { const r = ks[1].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+await page.mouse.click(keyAt1[0], keyAt1[1]);
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyC');
+await page.keyboard.up('Control');
+await page.mouse.click(ruler[0] + 320, ruler[1]);
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyV');
+await page.keyboard.up('Control');
+await sleep(100);
+const pasted = await state(() => { const c = window.editor.timeline.clip.channels[0]; return { times: Array.from(c.times), y: c.values[7], selected: window.editor.timeline.selectedKeyTimes() }; });
+check('Ctrl+C and Ctrl+V copy a key to the playhead', pasted.times.join() === '0,1,2' && Math.abs(pasted.y - (crateY + 1)) < 1e-5 && pasted.selected.join() === '2',
+  JSON.stringify(pasted));
+await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
+await sleep(100);
+check('undo takes the pasted key back', (await state(() => Array.from(window.editor.timeline.clip.channels[0].times).join())) === '0,1');
 await page.evaluate(() => document.getElementById('gpu-canvas').focus());
 await page.keyboard.down('Control');
 await page.keyboard.press('KeyZ');

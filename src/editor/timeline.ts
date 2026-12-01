@@ -12,6 +12,10 @@
 // fields don't all go through the undo history, so watching the values is the one way that catches every edit. A
 // property keyed for the first time also gets a key at 0 with its value from before the edit, so the rest of the clip
 // doesn't jump.
+//
+// Onion skinning draws outlines of the pose a few frames before and after the playhead (onionSkin.ts). Keys copied
+// with Ctrl+C keep their objects' paths and times relative to the earliest, so Ctrl+V pastes them at the playhead,
+// in this clip or another.
 
 import {
   AnimationClip,
@@ -19,6 +23,7 @@ import {
   Behaviour,
   animatableProperties,
   bindField,
+  draw2d,
   readProperty,
   relativePath,
   resolvePath,
@@ -26,9 +31,15 @@ import {
   type AnimationEvent,
   type GameObject,
   type Interpolation,
+  type OverlayBuilder,
+  type Point2,
+  type Vec4,
 } from '../engine';
 import { ContextMenu, type MenuEntry } from './contextMenu';
-import { findChannel, fromEdit, keyTime, moveKeys, removeKeys, setInterpolation, setKey, snapTime, toEdit, type EditClip, type KeyRef } from './clipEditing';
+import {
+  copyKeys, findChannel, fromEdit, keyTime, moveKeys, pasteKeys, removeKeys, setInterpolation, setKey, snapTime, toEdit, type CopiedKey, type EditClip, type KeyRef,
+} from './clipEditing';
+import { captureOnion, drawOnion, movedShapes, type OnionShape } from './onionSkin';
 import { el } from './ui';
 import type { Editor } from './editor';
 
@@ -40,6 +51,19 @@ const MAX_PPS = 1200;
 /** Seconds values must stay put (and no pointer held) before record mode keys them. */
 const RECORD_SETTLE = 0.25;
 const INTERPOLATIONS: Interpolation[] = ['linear', 'step', 'cubic'];
+const ONION_BEFORE: Vec4 = [1, 0.45, 0.3, 1];
+const ONION_AFTER: Vec4 = [0.3, 0.75, 1, 1];
+const ONION_STEPS = [1, 2, 3, 5, 10, 15];
+
+/** Copied keys, kept across clips and animators. */
+let clipboard: CopiedKey[] = [];
+
+interface Ghost {
+  before: boolean;
+  /** 1 for the nearest ghost on its side. */
+  depth: number;
+  shapes: OnionShape[];
+}
 
 interface Drag {
   refs: KeyRef[];
@@ -75,6 +99,12 @@ export class TimelinePanel {
   private pending = '';
   private settle = 0;
   private pointerHeld = false;
+  // Onion skinning: ghosts `onionCount` deep on each side, `onionStep` frames apart (nearest first).
+  private onion = false;
+  private onionCount = 2;
+  private onionStep = 5;
+  private ghosts: Ghost[] = [];
+  private ghostView = '';
 
   constructor(private readonly editor: Editor) {
     this.root.hidden = true;
@@ -179,8 +209,12 @@ export class TimelinePanel {
       this.needsPose = true;
     }
     if (!this.drag) this.shown = clip;
+    const view = this.viewSize().join('x');
+    if (this.onion && view !== this.ghostView) this.needsPose = true; // screen-space ghosts follow the viewport
     if (this.needsPose) {
       this.needsPose = false;
+      this.ghostView = view;
+      this.ghosts = this.onion ? this.captureGhosts(this.shown ?? clip) : [];
       this.previewing = this.animator!.preview(this.shown ?? clip, this.time);
       this.takeSnapshot();
     } else if (this.recording && !this.playing) {
@@ -188,6 +222,43 @@ export class TimelinePanel {
     }
     if (this.dirty) this.render();
     this.placePlayhead();
+  }
+
+  // ---- onion skinning
+
+  private viewSize(): [number, number] {
+    const c = this.editor.engine.renderer.canvas;
+    return [c.clientWidth, c.clientHeight];
+  }
+
+  /** Poses the clip at each ghost's time and keeps what moved there (the caller previews the playhead after). */
+  private captureGhosts(clip: AnimationClip): Ghost[] {
+    const a = this.animator!;
+    const [w, h] = this.viewSize();
+    if (!a.preview(clip, this.time)) return [];
+    const current = captureOnion(a.gameObject, w, h);
+    const out: Ghost[] = [];
+    for (let i = 1; i <= this.onionCount; i++) {
+      for (const before of [true, false]) {
+        const t = this.time + (before ? -i : i) * this.onionStep / clip.frameRate;
+        if (t < -1e-6 || t > clip.duration + 1e-6) continue;
+        a.preview(clip, t);
+        out.push({ before, depth: i, shapes: movedShapes(captureOnion(a.gameObject, w, h), current) });
+      }
+    }
+    // Farthest first, so nearer ghosts draw over them.
+    return out.reverse();
+  }
+
+  /** Draws the onion skin into the viewport's overlay (and screen-space ghosts into the HUD). */
+  drawOnionSkin(overlay: OverlayBuilder): void {
+    if (!this.onion || !this.previewing || !this.active()) return;
+    for (const g of this.ghosts) {
+      // Fainter the farther from the playhead.
+      const base = g.before ? ONION_BEFORE : ONION_AFTER;
+      const color: Vec4 = [base[0], base[1], base[2], 0.8 * (1 - (g.depth - 1) / (this.onionCount + 1))];
+      drawOnion(g.shapes, color, overlay, (pts: Point2[], closed: boolean) => draw2d.polyline(pts, color, 1.25, closed));
+    }
   }
 
   /** Follows the selection to the animator on it or above it; keeps the last one when nothing is selected. */
@@ -325,6 +396,37 @@ export class TimelinePanel {
     this.commit(`Delete ${this.selection.length} key${this.selection.length > 1 ? 's' : ''}`, e);
   }
 
+  /** Copies the selected keys (and, to cut, deletes them). */
+  private copySelected(cut = false): void {
+    const clip = this.clip;
+    if (!clip || !this.selection.length) return;
+    clipboard = copyKeys(toEdit(clip), this.selection);
+    const n = this.selection.length;
+    if (cut) {
+      const e = this.edit();
+      if (!e) return;
+      removeKeys(e, this.selection);
+      this.commit(`Cut ${n} key${n > 1 ? 's' : ''}`, e);
+    }
+    this.editor.notify(`${cut ? 'Cut' : 'Copied'} ${n} key${n > 1 ? 's' : ''}`);
+  }
+
+  /** Pastes copied keys with the earliest at the playhead; they become the selection. */
+  private paste(): void {
+    const e = this.edit();
+    if (!e || !clipboard.length) return;
+    const refs = pasteKeys(e, clipboard, this.time);
+    const skipped = clipboard.length - refs.length;
+    if (skipped) this.editor.notify(`${skipped} key${skipped > 1 ? 's don\'t' : ' doesn\'t'} fit the property ${skipped > 1 ? 'they were' : 'it was'} copied onto`, 'error');
+    if (!refs.length) return;
+    this.commit(`Paste ${refs.length} key${refs.length > 1 ? 's' : ''} at frame ${Math.round(this.time * e.frameRate)}`, e, undefined, refs);
+  }
+
+  /** Whether the panel has keys to paste into the clip shown. */
+  get canPaste(): boolean {
+    return clipboard.length > 0 && this.editable(this.clip);
+  }
+
   /** Keys a property of the object at `path` at the playhead with its current value. */
   private keyProperty(path: string, property: string): void {
     const e = this.edit();
@@ -396,7 +498,12 @@ export class TimelinePanel {
 
   private onKey(e: KeyboardEvent): void {
     if ((e.target as HTMLElement).closest('input, select, textarea')) return;
-    if (e.code === 'Delete' || e.code === 'Backspace') {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
+      if (e.code === 'KeyV') this.paste();
+      else this.copySelected(e.code === 'KeyX');
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (e.code === 'Delete' || e.code === 'Backspace') {
       if (this.selection.length) this.deleteSelected();
       e.preventDefault();
       e.stopPropagation();
@@ -424,6 +531,7 @@ export class TimelinePanel {
 
   private scrub(e: PointerEvent, lane: HTMLElement): void {
     e.preventDefault();
+    this.root.focus({ preventScroll: true }); // preventDefault keeps focus away, and Ctrl+V pastes here
     this.playing = false;
     this.setTime(this.timeAt(e.clientX, lane));
     const move = (m: PointerEvent) => this.setTime(this.timeAt(m.clientX, lane));
@@ -684,7 +792,26 @@ export class TimelinePanel {
         this.dirty = true;
       }, `tl-rec${this.recording ? ' active' : ''}`);
       rec.disabled = !editable;
-      items.push(rec);
+      const onion = btn('◐ Onion', 'Onion skin: outline the poses a few frames before (red) and after (blue) the playhead', () => {
+        this.onion = !this.onion;
+        this.dirty = this.needsPose = true;
+      }, `tl-onion${this.onion ? ' active' : ''}`);
+      items.push(rec, onion);
+      if (this.onion) {
+        const count = el('select', { class: 'tl-onion-count', title: 'Ghosts on each side' }, [1, 2, 3, 4].map((n) => el('option', { value: String(n), text: `×${n}` })));
+        count.value = String(this.onionCount);
+        count.addEventListener('change', () => {
+          this.onionCount = Number(count.value);
+          this.needsPose = true;
+        });
+        const step = el('select', { class: 'tl-onion-step', title: 'Frames between ghosts' }, ONION_STEPS.map((n) => el('option', { value: String(n), text: `${n} f` })));
+        step.value = String(this.onionStep);
+        step.addEventListener('change', () => {
+          this.onionStep = Number(step.value);
+          this.needsPose = true;
+        });
+        items.push(count, step);
+      }
       if (editable) {
         const add = btn('＋ Property', 'Key a property of the selected object at the playhead', () => this.propertyMenu(add));
         items.push(add);
@@ -725,14 +852,30 @@ export class TimelinePanel {
       action: () => this.setChannelsInterpolation(channels, i),
     }));
     entries.push('separator');
-    if (keys) entries.push({ label: 'Delete keys', shortcut: 'Delete', action: () => this.deleteSelected() });
-    else entries.push({ label: 'Remove property', action: () => this.removeChannels(channels) });
+    if (keys) {
+      entries.push(
+        { label: 'Copy keys', shortcut: 'Mod+C', action: () => this.copySelected() },
+        { label: 'Cut keys', shortcut: 'Mod+X', action: () => this.copySelected(true) },
+        { label: 'Paste at playhead', shortcut: 'Mod+V', enabled: () => this.canPaste, action: () => this.paste() },
+        { label: 'Delete keys', shortcut: 'Delete', action: () => this.deleteSelected() },
+      );
+    } else entries.push({ label: 'Remove property', action: () => this.removeChannels(channels) });
     ContextMenu.open(entries, x, y);
   }
 
   private rulerMenu(t: number, x: number, y: number): void {
     if (!this.editable(this.clip)) return;
     ContextMenu.open([
+      {
+        label: 'Paste keys here',
+        shortcut: 'Mod+V',
+        enabled: () => this.canPaste,
+        action: () => {
+          this.setTime(t);
+          this.paste();
+        },
+      },
+      'separator',
       {
         label: 'Add label here…',
         action: () => {
