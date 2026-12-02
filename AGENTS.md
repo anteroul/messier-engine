@@ -568,6 +568,17 @@ engine's public API, run `npm run generate:heist` and commit in `examples/Twilig
 `tests/unit/twilight-heist.test.ts` plays it (walking, coins, being seen, hiding in a shadow, getting caught,
 escaping) and fails while the folder is stale.
 
+**Change the Aquarium example.** `buildAquariumProject()` (`src/aquarium/`, engine-only) builds `examples/Aquarium/`
+(its own git repository), a reef whose creatures show the animation system: squids and kelp from `tentacle.glb`, the
+pufferfish and jellyfish from `blob.glb`, the rest from primitives. Its own clips are written as keyframes in
+`clips.ts` and saved as `.anim` assets (`assets/animations/`, fixed ids); the animators' state machines, blend trees
+and layers are set up in `scene.ts`. Scripts only steer and set parameters and triggers, and answer clip events
+(`thrust`, `pulse`, `opened`). Groups aren't saved with scenes, so scripts join theirs in `start()` (the squids and
+the manta join `big`); schools are found by their parent object. After changing the builder, its scripts, the two
+sample models or the engine's public API, run `npm run generate:aquarium` and commit in `examples/Aquarium/`;
+`tests/unit/aquarium.test.ts` plays it for 32 seconds (it runs `updateAnimators` in its frame loop, unlike the other
+example tests) and checks every feature really drives its creature, and fails while the folder is stale.
+
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use
 `beginTransformEdit(obj)` / `commitTransformEdit(obj)`, which skip no-op
@@ -580,6 +591,7 @@ sample, `public/models/tentacle.glb` (a jointed tube with three clips), comes fr
 (`npm run generate:skinned`); `tests/unit/animation.test.ts` and `tests/render` load it. The morph sample,
 `public/models/blob.glb` (a sphere and a belt sharing two targets, with two weight clips), comes from
 `scripts/generate-morph-glb.mjs` (`npm run generate:morph`); `tests/unit/morph.test.ts` and `tests/render` load it.
+The Aquarium example builds on both, so run `npm run generate:aquarium` after changing either.
 
 **Record a change, cut a release.** Every user-visible change adds a line under `## [Unreleased]` in
 `CHANGELOG.md` (Added / Changed / Fixed / Removed), in the same commit. Never edit the version by hand: it lives in

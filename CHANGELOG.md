@@ -10,6 +10,15 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- **Aquarium**, a new example project (`examples/Aquarium/`, `npm run generate:aquarium`): a reef under water whose
+  creatures show off the animation system. Squids with skinned tentacle arms jet through state machines whose clips
+  fire events; neon tetras and angelfish share one set of `.anim` clips (a Swim / Dart blend tree with root motion and
+  an additive fin layer); a manta ray beats its wings on cubic keys; a pufferfish puffs up with morph targets;
+  jellyfish pulse, glow and rise through morph targets, a light channel and an event; and a treasure chest opens on a
+  timeline clip. A camera tours them and explains each one.
+
 ### Changed
 
 - **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of
