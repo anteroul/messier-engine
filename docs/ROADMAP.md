@@ -39,8 +39,8 @@ item to its design doc in `docs/design/` when it has one.
 
 ## Phase 3: Physics
 
-- [ ] Implement Rapier for more advanced physics.
-- [ ] BVH broad phase
+- [x] Implement Rapier for more advanced physics.
+- [x] BVH broad phase (Rapier's)
 - [ ] Capsule, convex and mesh colliders
 - [ ] Triggers, collision layers, joints
 - [ ] Character controller

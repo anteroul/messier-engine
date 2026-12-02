@@ -82,7 +82,8 @@ const check = (name: string, ok: boolean, info = '') => {
 
 // ---- physics (CPU only): resting contacts, stacking, bouncing, sleeping
 {
-  const { GameObject, RigidBody, fitCollider, createCube, createSphere, createPlane } = engine;
+  const { GameObject, RigidBody, fitCollider, createCube, createSphere, createPlane, initPhysics } = engine;
+  await initPhysics();
   const body = (name: string, mesh: any, pos: number[], type = 'dynamic', opts: any = {}) => {
     const o = new GameObject(name);
     o.mesh = mesh;

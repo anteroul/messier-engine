@@ -37,9 +37,10 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   parameters) besides the transform, with labels (`gotoAndPlay('open')`) and
   events that call script methods. The **Timeline** panel previews, keys and
   records `.anim` clips in the editor.
-- **Rigid body physics**: a `RigidBody` component with box and sphere
-  colliders, dynamic / static / kinematic bodies, friction, restitution,
-  damping and sleeping, solved with fixed-step sequential impulses.
+- **Rigid body physics** on [Rapier](https://rapier.rs) (WebAssembly): a
+  `RigidBody` component with box and sphere colliders, dynamic / static /
+  kinematic bodies, friction, restitution, damping and sleeping, with a BVH
+  broad phase, at a fixed step.
 - **Skies**: a gradient sky with a sun that follows the scene's directional
   light, or an equirectangular panorama image. The sky also lights the scene
   by prefiltered image-based lighting (split sum): metals reflect it, blurrier
@@ -60,8 +61,10 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
 - **Game builds**: the **Build** button next to Play (or **☰ → Build…**) picks and orders the scenes (Unity-style
   build settings) and downloads the game as a `.zip` holding one self-contained
   `index.html` that runs anywhere WebGPU does, even straight from disk.
-- **No runtime dependencies**: the math, loaders, renderer and UI are all in
-  this repo. The only npm packages are build tools (Vite, TypeScript, WebGPU types).
+- **One runtime dependency**: physics is [Rapier](https://rapier.rs) (Apache
+  2.0; built games carry its license). The math, loaders, renderer and UI are
+  all in this repo; the other npm packages are build tools (Vite, TypeScript,
+  WebGPU types).
 
 ![Editor overview: the Twilight Heist example's castle garden at dusk in the viewport, watchtower lamps casting hedge and statue shadows under a low sun, and the inspector showing a shadow-casting spot light and its Searchlight script](docs/screenshot.png)
 
@@ -539,7 +542,7 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   signal.ts time.ts     Typed signals; Time (frame timing, fixed-step accumulator)
   camera.ts             Camera (the view the renderer draws from) and CameraComponent (scene cameras)
   mesh.ts material.ts light.ts primitives.ts
-  physics.ts            RigidBody component, colliders, contact generation, impulse solver
+  physics.ts            RigidBody component, colliders, the Rapier world each scene keeps in sync
   overlay.ts            Immediate-mode helper geometry (gizmos, icons, boxes)
   shapes2d.ts           Shape2D / Text2D components (world or screen space)
   draw2d.ts             2D tessellation (fill, stroke, ear clipping, glyph quads) and the draw2d immediate API
@@ -643,11 +646,11 @@ The tests need a working Vulkan driver. On NixOS that means
   kerning or right-to-left shaping. 2D shapes aren't lit, don't cast shadows
   and don't collide. Text outlines reach about 0.15 × the font size.
 - **Physics:** box and sphere colliders only (no mesh, capsule or compound
-  colliders). Only objects with a rigid body collide; use a static body for
+  colliders yet). Only objects with a rigid body collide; use a static body for
   scenery. There's no continuous collision detection, so very fast, small
   bodies can tunnel through thin colliders. Joints, triggers and collision
-  layers aren't implemented. The broadphase is brute force, which is fine for
-  a few hundred bodies.
+  layers aren't exposed yet. Rapier's WebAssembly adds about 4.5 MB (1.8 MB
+  gzipped) to the editor and to every built game.
 - **Skies:** panoramas are 8-bit images (no `.hdr`/`.exr`), so *Brightness*
   stands in for real sky radiance. Sky reflections and ambient light use the
   image's mipmaps instead of prefiltered maps: plausible, not exact. Nothing

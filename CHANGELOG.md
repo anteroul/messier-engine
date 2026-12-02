@@ -10,6 +10,18 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Changed
+
+- **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of
+  Messier's own solver, with a BVH broad phase, so stacks are steadier and scenes with many bodies stay fast. The
+  `RigidBody` component, its settings and scripts that use it (`velocity`, `addForce`, `addImpulse`, `wake()`,
+  `resetState()`, kinematic bodies moved by their transform) work as before, but things don't move exactly as they
+  did. Rapier adds about 4.5 MB (1.8 MB gzipped) to the editor and to every built game; built games carry its Apache
+  2.0 license in their runtime, and the editor build ships it as `THIRD-PARTY-LICENSES.txt`.
+- New scenes solve physics with 4 iterations per step instead of 10 (saved scenes keep theirs).
+- Scripting API: `RigidBody.sleepTime` is gone (Rapier decides when bodies sleep). Code that steps scenes with rigid
+  bodies outside an `Engine` must `await initPhysics()` first; `Engine.create()` does it.
+
 ## [0.10.0] - 2026-12-02
 
 ### Added

@@ -8,6 +8,9 @@ import { vec3 } from '@root/src/engine/math.ts';
 import { applySceneData, serializeScene } from '@root/src/engine/serialize.ts';
 import { Project, ProjectResources } from '@root/src/engine/project.ts';
 import { buildDemoGame, DEMO_GAME_SCRIPTS } from '@root/src/demoGame.ts';
+import { initPhysics } from '@root/src/engine/physics.ts';
+
+await initPhysics();
 
 // Plays the demo game headlessly through the same phases as Engine.step, which makes it an end-to-end test of the
 // scripting API: input, physics, raycasts, signals between scripts, groups, instantiate/destroy and Time.timeScale.

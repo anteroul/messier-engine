@@ -26,6 +26,8 @@ export function mangleOptions(srcDir) {
   walk(root);
   const mangleCache = {};
   [...names].sort().forEach((name, i) => (mangleCache[name] = `_$${i.toString(36)}`));
-  // esbuild takes Go regexps (no lookahead): `_` followed by anything but `$`.
-  return { mangleProps: /^_[^$]/, mangleCache };
+  // esbuild takes Go regexps (no lookahead): `_` followed by anything but `$`. Bundled dependencies end up in the same
+  // chunks: `__` names are kept, as Rapier's WebAssembly glue looks its imports and exports up by them (`__wbg_…`,
+  // `__wbindgen_…`), and `__proto__` is special.
+  return { mangleProps: /^_[^$]/, reserveProps: /^__/, mangleCache };
 }

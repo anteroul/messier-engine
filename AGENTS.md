@@ -92,12 +92,21 @@ Engine.step(dt)                         src/engine/engine.ts
   down in `processDestroyed`. Lifecycle state lives in `_`-prefixed fields that
   `Behaviour._sync()` manages; don't set them elsewhere.
 - **Physics** (`physics.ts`): the `RigidBody` component plus `scene.physics`
-  (`PhysicsWorld`). It's stepped once per fixed step by `Scene.fixedUpdate`
-  (after `fixedUpdate` hooks) with `Time.fixedDeltaTime`, only while playing. Each step reads world poses from transforms
-  and writes them back, and `Engine.setPlaying(true)` calls `physics.reset()`.
-  A dynamic body whose pose changed outside the solver counts as teleported:
-  it wakes and its velocity is zeroed. Kinematic velocity is derived from
-  transform deltas.
+  (`PhysicsWorld`), simulated by [Rapier](https://rapier.rs) (`@dimforge/rapier3d-simd-compat`, its WebAssembly
+  inlined as base64). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
+  scene with rigid bodies without an Engine (tests) must await it first, or `step()` throws. A `PhysicsWorld` keeps a
+  Rapier world (created on the first step, freed by `dispose()`, which `Scene.setRunning(false)` and `reset()` call)
+  with a body and a collider per live `RigidBody`. It's stepped once per fixed step by `Scene.fixedUpdate` (after
+  `fixedUpdate` hooks) with `Time.fixedDeltaTime`, only while playing, and `Engine.setPlaying(true)` calls
+  `physics.reset()`. Each step syncs the component into Rapier, then steps and writes poses, velocities and `sleeping`
+  back: bodies no longer live are removed; a type change rebuilds the body, and a change of the collider's settings or
+  of the object's world scale (rounded, since a parented object's scale comes out of float32 matrices) rebuilds the
+  collider, which drops its contacts, so don't rebuild one every step. A dynamic body whose pose changed outside the
+  simulation counts as teleported: it wakes and its velocity is zeroed (after `resetState()` it keeps the velocity
+  set with the move). A velocity that differs from the one last written back is a script's and is passed on;
+  `force`/`torque` become one step's impulse. Kinematic bodies are position-based: their transform is their next
+  pose. Moving a static body wakes every dynamic body. No Rapier type appears in the public API (the script types
+  bundle it), and the release builds keep `__` properties unmangled for its WebAssembly glue (`mangle-props.mjs`).
 - **Scripting** (`scripting.ts`, `typescript.ts`): a `ScriptAsset` (in
   `scene.scripts`, which scene clones share) holds TypeScript source. A user
   script *is* the component: `asset.create(overrides)` makes a `Script`
@@ -628,8 +637,9 @@ the change log. `tests/unit/version.test.ts` checks that it all agrees.
 - Licensing: the engine is PolyForm Shield 1.0.0 with the additional permissions in `LICENSE-EXCEPTIONS.md`.
   Don't change `LICENSE`, `LICENSE-EXCEPTIONS.md` or the `license` field without the owner, and don't copy in
   third-party code whose terms conflict with them.
-- TypeScript strict, ES modules, no runtime dependencies. Keep it that way
-  unless there's a strong reason.
+- TypeScript strict, ES modules. The only runtime dependency is Rapier (physics); add another only for a strong
+  reason, check that its license allows bundling it into games, and add its license to `thirdPartyLicenses()` in
+  `scripts/player-plugin.mjs`, which puts it into every built game.
 - Match the surrounding code: small focused modules, comments that explain
   *why* (or a non-obvious layout), not what.
 - 2-space indent, single quotes, trailing commas, about 140-column lines.
