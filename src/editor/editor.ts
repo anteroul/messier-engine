@@ -1968,20 +1968,13 @@ function identifierFor(name: string): string {
 }
 
 function scriptTemplate(className: string): string {
-  return `import { Script, quat } from 'messier';
+  return `import { Script } from 'messier';
 
-/** Spins the object around its Y axis. */
 export default class ${className} extends Script {
-  /** Degrees per second. Public number fields show up in the inspector. */
-  speed = 90;
-
   start(): void {
-    // Called once when Play starts.
   }
 
   update(dt: number, time: number): void {
-    const t = this.object.transform;
-    t.rotation = quat.multiply(t.rotation, quat.fromEulerDeg(0, this.speed * dt, 0));
   }
 }
 `;

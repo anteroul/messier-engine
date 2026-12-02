@@ -154,6 +154,8 @@ const scriptState = () =>
 let ss = await scriptState();
 check('new script opens Scripts tab', ss.view === 'scripts' && ss.name === 'EmptyScript' && (await state(() => document.querySelector('.view-tab.active')?.dataset.action)) === 'view-scripts', JSON.stringify(ss));
 check('script template compiles', ss.ok && ss.status.includes('Compiled'), ss.status);
+const templateSource = await state(() => document.querySelector('.code-input').value);
+check('new script has empty start and update hooks', JSON.stringify(ss.defaults) === '{}' && templateSource.includes('start(): void {\n  }') && templateSource.includes('update(dt: number, time: number): void {\n  }'));
 // The caret lives in the transparent textarea, so the highlight underneath must use the exact same font.
 const fonts = await state(() => [document.querySelector('.code-input'), document.querySelector('.code-highlight code')].map((e) => getComputedStyle(e).font));
 check('code highlight font matches textarea', fonts[0] === fonts[1], JSON.stringify(fonts));
@@ -166,7 +168,7 @@ const caretAfter = (text) =>
     ta.setSelectionRange(i, i);
   }, text);
 const lineOf = (text) => state(() => document.querySelector('.code-input').value).then((v) => v.split('\n').find((l) => l.includes(text)));
-await caretAfter('speed = 90;');
+await caretAfter('extends Script {');
 await page.keyboard.press('Enter');
 await page.keyboard.type('rise = 2;');
 await caretAfter('update(dt: number, time: number): void {');
@@ -184,7 +186,7 @@ await page.keyboard.up('Control');
 check('Ctrl+/ toggles comment', commented === '  // rise = 2;' && (await lineOf('rise = 2;')) === '  rise = 2;', commented);
 await sleep(600);
 ss = await scriptState();
-check('edits compile live', ss.ok && JSON.stringify(ss.defaults) === '{"speed":90,"rise":2}', JSON.stringify(ss.defaults));
+check('edits compile live', ss.ok && JSON.stringify(ss.defaults) === '{"rise":2}', JSON.stringify(ss.defaults));
 // A syntax error marks the line; the textarea's own undo (kept by execCommand) fixes it.
 await caretAfter('rise = 2;');
 await page.keyboard.type(')');
