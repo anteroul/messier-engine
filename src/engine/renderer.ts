@@ -80,6 +80,11 @@ export interface RenderOptions {
   draw2d?: Draw2D | null;
   /** Draw screen-space Shape2D/Text2D components (default true). */
   screen2D?: boolean;
+  /**
+   * Draws into this texture (the renderer's `format`, with RENDER_ATTACHMENT usage) at its size instead of into the
+   * canvas, always with MSAA, and leaves TAA's history alone: for thumbnails and captures between frames.
+   */
+  target?: GPUTexture | null;
 }
 
 export interface RenderStats {
@@ -779,7 +784,8 @@ export class Renderer {
    * uploads them with any new glyphs. Returns the vertex counts of the two parts.
    */
   private prepare2D(scene: Scene, camera: Camera, viewProj: Mat4, options: RenderOptions): [number, number] {
-    const cssW = this.canvas.clientWidth || this.width, cssH = this.canvas.clientHeight || this.height;
+    const cssW = (!options.target && this.canvas.clientWidth) || this.width;
+    const cssH = (!options.target && this.canvas.clientHeight) || this.height;
     const world = this.world2D, screen = this.screen2D;
     world.reset();
     screen.reset();
@@ -846,8 +852,66 @@ export class Renderer {
 
   /** Renders one frame. World matrices must be up to date (Scene.updateMatrices). */
   render(scene: Scene, camera: Camera, options: RenderOptions = {}): RenderStats {
+    const target = options.target ?? null;
+    if (!target) return this.renderFrame(scene, camera, options);
+    // Into another texture: the output size is the target's for this frame, and the canvas's again afterwards.
+    const [w, h] = [this.width, this.height];
+    this.width = target.width;
+    this.height = target.height;
+    this.graph.setOutputSize(this.width, this.height);
+    try {
+      return this.renderFrame(scene, camera, options);
+    } finally {
+      this.width = w;
+      this.height = h;
+      if (w > 0 && h > 0) this.graph.setOutputSize(w, h);
+    }
+  }
+
+  /**
+   * Renders `scene` into a new `width` × `height` image and reads it back as RGBA bytes (rows top to bottom). World
+   * matrices must be up to date. Meant for thumbnails: the frame graph's pool is sized for it, then for the canvas again.
+   */
+  async renderToPixels(scene: Scene, camera: Camera, width: number, height: number, options: RenderOptions = {}): Promise<Uint8ClampedArray<ArrayBuffer>> {
+    const device = this.device;
+    const texture = device.createTexture({
+      label: 'capture',
+      size: [width, height],
+      format: this.format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+    const buffer = device.createBuffer({ label: 'capture readback', size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      this.render(scene, camera, { ...options, target: texture });
+      const encoder = device.createCommandEncoder({ label: 'capture readback' });
+      encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow }, [width, height]);
+      device.queue.submit([encoder.finish()]);
+      await buffer.mapAsync(GPUMapMode.READ);
+      const src = new Uint8Array(buffer.getMappedRange());
+      const out = new Uint8ClampedArray(width * height * 4);
+      const bgra = this.format === 'bgra8unorm';
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const i = y * bytesPerRow + x * 4, o = (y * width + x) * 4;
+          out[o] = src[bgra ? i + 2 : i];
+          out[o + 1] = src[i + 1];
+          out[o + 2] = src[bgra ? i : i + 2];
+          out[o + 3] = src[i + 3];
+        }
+      }
+      buffer.unmap();
+      return out;
+    } finally {
+      texture.destroy();
+      buffer.destroy();
+    }
+  }
+
+  private renderFrame(scene: Scene, camera: Camera, options: RenderOptions): RenderStats {
+    const target = options.target ?? null;
     profiler.begin('prepare');
-    this.resizeIfNeeded();
+    if (!target) this.resizeIfNeeded();
     camera.aspect = this.width / this.height;
     const device = this.device;
     const stats = this.stats;
@@ -865,7 +929,8 @@ export class Renderer {
     // Temporal antialiasing: a subpixel offset per frame (meshes only: viewProj stays unjittered for the helpers drawn
     // after the resolve), and the history starts over on a new size, scene or camera.
     const post = scene.post;
-    const taa = post.antialiasing === 'taa';
+    const antialiasing: Antialiasing = target ? 'msaa' : post.antialiasing;
+    const taa = antialiasing === 'taa';
     let jitterX = 0, jitterY = 0;
     if (taa) {
       this.ensureHistory();
@@ -875,7 +940,7 @@ export class Renderer {
       const i = (this.frameCount % TAA_SAMPLES) + 1;
       jitterX = ((halton(i, 2) - 0.5) * 2) / this.width;
       jitterY = ((halton(i, 3) - 0.5) * 2) / this.height;
-    } else {
+    } else if (!target) {
       this.releaseHistory();
     }
     const prevViewProj = this.historyValid ? this.prevViewProj : viewProj;
@@ -1024,7 +1089,7 @@ export class Renderer {
     // the canvas.
     const g = this.graph;
     const shadowMap = g.importTexture('shadow map', this.shadowMap);
-    const output = g.importTexture('canvas', this.context.getCurrentTexture());
+    const output = g.importTexture('canvas', target ?? this.context.getCurrentTexture());
     // A changed gradient or image sky is baked again for image-based lighting before the main pass reads it. The key
     // is the frame's sky values (layout: common.wgsl), without how strongly it lights the scene (applied when read).
     let environment: EnvironmentHandles | null = null;
@@ -1067,7 +1132,7 @@ export class Renderer {
       pass.colorAttachment(hdr, { clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear' });
       if (velocity) pass.colorAttachment(velocity, { clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear' });
       pass.depthAttachment(depth, { depthClearValue: 0, depthLoadOp: 'clear' });
-      return (encoder, res) => this.drawScene(encoder, list, materialGroups, skyMode, post.antialiasing, res.target!);
+      return (encoder, res) => this.drawScene(encoder, list, materialGroups, skyMode, antialiasing, res.target!);
     });
     // The image the post passes read: the HDR target, or with TAA this frame's history (the resolve's output).
     let sceneColor = hdr;
@@ -1110,7 +1175,7 @@ export class Renderer {
       }
       pass.colorAttachment(display, { clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear' });
       return (encoder, res) =>
-        this.drawTonemap(encoder, post.antialiasing, res.texture(sceneColor), bloom ? res.texture(bloom) : null, displayDepth ? res.texture(depth) : null);
+        this.drawTonemap(encoder, antialiasing, res.texture(sceneColor), bloom ? res.texture(bloom) : null, displayDepth ? res.texture(depth) : null);
     });
     g.addRenderPass('overlay', (pass) => {
       pass.colorAttachment(display, { loadOp: 'load', resolveTarget: output });
@@ -1122,8 +1187,11 @@ export class Renderer {
     g.execute();
     profiler.end();
     stats.pipelineBuilds = this.meshPipelines.builds - builds;
-    this.prevViewProj.set(viewProj);
-    this.frameCount++;
+    // An offscreen frame isn't part of the canvas's sequence: the next one's motion vectors start from the last.
+    if (!target) {
+      this.prevViewProj.set(viewProj);
+      this.frameCount++;
+    }
     return stats;
   }
 

@@ -565,6 +565,7 @@ src/editor/             Editor UI (plain DOM, no framework)
   project.ts            ProjectManager: folder and browser projects, scenes, saving, applying folder changes
   folderIO.ts folderSync.ts  Directory handles as FolderIO; watching a project folder for outside changes
   assets.ts             The Assets panel
+  thumbnails.ts         Asset previews (offscreen renders, scaled images, waveforms)
   build.ts zip.ts       Build Settings dialog, exported page, .zip writer
   scriptsView.ts        Scripts tab: script list, problems, usages, reference
   codeEditor.ts         Textarea-over-highlight code editor (indent, comments, error markers)

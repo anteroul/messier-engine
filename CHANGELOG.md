@@ -12,6 +12,9 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- The Assets panel shows previews: models and prefabs rendered on a transparent background, images scaled down and
+  sounds as their waveform. A size slider in its title bar resizes them, from a list (all the way left) to large icons.
+  `Renderer.renderToPixels()` renders a scene into an image offscreen, and `RenderOptions.target` into any texture.
 - **Aquarium**, a new example project (`examples/Aquarium/`, `npm run generate:aquarium`): a reef under water whose
   creatures show off the animation system. Squids with skinned tentacle arms jet through state machines whose clips
   fire events; neon tetras and angelfish share one set of `.anim` clips (a Swim / Dart blend tree with root motion and

@@ -371,12 +371,67 @@ body.view-scripts .assets-panel {
   color: var(--muted);
 }
 .asset-icon {
-  width: 12px;
-  text-align: center;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.asset-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
 }
 .asset-name {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.assets-size {
+  width: 90px;
+  margin-right: 6px;
+  accent-color: var(--accent);
+}
+
+/* Icon view: tiles of --asset-icon (set by the size slider) that wrap and scroll down; directories start a new line. */
+.assets-list.assets-grid {
+  columns: auto;
+  column-rule: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 4px;
+  padding: 4px 8px 8px;
+  overflow-y: auto;
+}
+.assets-grid .asset-dir {
+  flex: 0 0 100%;
+  padding: 4px 2px 0;
+}
+.asset-row.asset-tile {
+  flex-direction: column;
+  gap: 3px;
+  width: calc(var(--asset-icon, 64px) + 8px);
+  padding: 4px;
+  border-radius: 4px;
+  white-space: normal;
+}
+.asset-tile .asset-icon {
+  width: var(--asset-icon, 64px);
+  height: var(--asset-icon, 64px);
+  border-radius: 3px;
+  background: #ffffff08;
+}
+.asset-tile .asset-glyph {
+  font-size: calc(var(--asset-icon, 64px) * 0.45);
+  line-height: 1;
+}
+.asset-tile .asset-name {
+  width: 100%;
+  text-align: center;
+  font-size: 11px;
+  white-space: nowrap;
 }
 .icon-model {
   color: #6fd3e8;
