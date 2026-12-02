@@ -237,9 +237,14 @@ export default class Creature extends Script {
   `getClip(name)`, `clips`.
 - `speed` (negative plays backwards, 0 holds the pose), `loop` (clips played by name; otherwise the clip stops on its
   last pose), `playOnStart`.
+- `rootMotion`: the root bone's movement across the ground (`rootBone`, a path; `''` picks the shallowest object a
+  clip moves, `rootBonePath` says which) moves the animator's object instead, and the bone keeps its place there, so a
+  walk cycle walks where the object faces. Turn the object from a script; `rootMotionDelta` is the last update's move.
+- A mesh with morph targets has a weight per target: `obj.getComponent(MeshRenderer).morphWeights` (as many as
+  `obj.mesh.morph.names`); clips animate them as the `morphWeights` property.
 - A clip (`AnimationClip`) has a `name`, a `duration` and `channels`; each animates one `property` of the object at its
   `path` from the animator (child names separated by `/`). Renaming or moving those objects breaks the path. The
-  property is `position`, `rotation` or `scale`; `active`; a saved field of a built-in component as
+  property is `position`, `rotation` or `scale`; `active`; `morphWeights`; a saved field of a built-in component as
   `<component>.<field>` (`light.intensity`, `material.baseColor`, `shape2d.fillColor`, `text2d.color`,
   `audioSource.volume`…: numbers, booleans and colors or vectors); or a number parameter of a behaviour or script as
   `<name>.<parameter>` (`Spin.speed`). Booleans and `active` switch at the halfway mark of a blend. An animated field

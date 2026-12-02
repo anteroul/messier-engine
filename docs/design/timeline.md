@@ -1,7 +1,10 @@
 # Timeline editor
 
-**Status:** in progress. The engine part (field channels, labels, events, goto / pause, `.anim` assets, preview) is
-done; the editor part (preview wiring, dope sheet, record mode) is next. Roadmap: Phase 2, "Timeline editor".
+**Status:** done. The engine part (field channels, labels, events, goto / pause, `.anim` assets, preview), the editor
+(`src/editor/timeline.ts`: preview wired through `Editor.withRestPose()`, dope sheet, key editing, copy and paste of
+keys, labels and events, record mode, onion skinning in `onionSkin.ts`), and the inspector marks animated fields
+(`InspectorPanel.markAnimated`). The curve editor and the sequencer come later (see "Out of scope"). Roadmap: Phase 2,
+"Timeline editor".
 
 Flash-style timelines in Messier: keyframe any field of any component on an object or its children, hold or tween
 between keys, put labels and events on the timeline, and drive it from scripts with `gotoAndPlay` / `stop`. Each
@@ -150,8 +153,9 @@ become an override. Previewing must not change what gets saved. Two options:
    while a preview is active. It's a single place, but a field that is being keyed while recording has to update the
    rest value too.
 
-Recommendation: (1), behind one `editor.withRestPose(fn)` helper that every reader goes through, because it keeps
-the engine's serializer unaware of previews. Settle this before building the dope sheet.
+Chosen: (1), behind `Editor.withRestPose(fn)` (the timeline's `suspend()`): autosave's capture, prefab Create /
+Apply and the instance change count, copy / cut / duplicate (through `ActionHost.withRestPose`) go through it, and
+Play and scene loads end the preview first.
 
 ### Dope sheet
 
@@ -167,16 +171,24 @@ A bottom panel, shown for the selected object or the nearest ancestor with an `A
 ### Record mode
 
 With record on, an edit in the inspector or with a gizmo on any object under the animator adds or replaces a key at
-the playhead for each changed field (transform edits key all three components of the property). The existing
-`beginTransformEdit` / `commitTransformEdit` hooks and the inspector's change callbacks are where it plugs in. A key
-added to a field with no channel creates the channel, with the field's value at frame 0 as its first key, so the rest
-of the clip doesn't jump.
+the playhead for each changed field (transform edits key all three components of the property). Inspector fields
+don't all go through the undo history, so instead of hooking each one, the panel remembers every animatable value
+after each preview and keys what differs once it has held still for a quarter second with no pointer down. Undo and
+redo reset that baseline (`History.onUndoRedo`), and a record step's undo puts the old values back. A key added to a
+field with no channel creates the channel, with the field's value at frame 0 as its first key, so the rest of the
+clip doesn't jump.
 
 ### Onion skinning
 
-For 2D: the overlay draws the `Shape2D` / `Text2D` under the animator, sampled a few frames before and after the
-playhead, tinted and faded. For meshes, the selection outline at those poses would do; a full translucent render is
-out of scope.
+When the panel poses the playhead, it first poses the clip a few frames before and after it (`onionCount` ghosts a
+side, `onionStep` frames apart) and captures outlines of every live renderer under the animator: `Shape2D` outlines
+and `Text2D` bounds (screen-space ones in the HUD), rigid meshes' boxes and skinned meshes' bones. Outlines that
+match the playhead's pose are dropped, so only what moves gets ghosts. The editor draws them over everything, red
+before and blue after, fainter with distance. A full translucent render of each ghost is out of scope.
+
+Copied keys keep their object paths and their times relative to the earliest, so they paste at the playhead in the
+same clip or another one under any animator; a pasted key replaces one at its time, and an existing channel keeps
+its interpolation.
 
 ## User experience
 

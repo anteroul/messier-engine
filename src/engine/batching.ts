@@ -11,9 +11,10 @@
 // into a batch. They cast no shadows.
 //
 // Every instance's Object (model, normal matrix, the model matrix of the previous frame for motion vectors, and where
-// a skinned instance's joint matrices are) is written into `objects`, a batch's instances next to each other; the
+// a skinned instance's joint matrices and a morphing instance's weights are) is written into `objects`, a batch's instances next to each other; the
 // shaders index that array with the instance index, which starts at the batch's `first`. Skinned instances of a mesh
-// batch like any others (each reads its own palette), and are culled by the bounds of their pose (`skins`).
+// batch like any others (each reads its own palette), and are culled by the bounds of their pose (`skins`); so do
+// morphing instances (their own weights, culled by their mesh's bounds grown by the weighted targets, `morphs`).
 //
 // No GPU here: tests/unit/batching.test.ts runs it under Node.
 
@@ -23,6 +24,7 @@ import { materialHash, materialsEqual, type Material } from './material';
 import type { MeshRenderer } from './meshRenderer';
 import { boxOutsideFrustum, frustumPlanes } from './culling';
 import type { SkinPalettes } from './skin';
+import type { MorphBuffers } from './morph';
 
 /** Floats per instance: the Object struct of meshData.wgsl (model, normal matrix, previous model, skin offsets). */
 export const OBJECT_FLOATS = 52;
@@ -54,6 +56,8 @@ export class DrawList {
   objectCount = 0;
   /** The skinned renderers' palettes this frame (prepared before build()), or null when none are skinned. */
   skins: SkinPalettes | null = null;
+  /** The morphing renderers' weights this frame (prepared before build()), or null when none morph. */
+  morphs: MorphBuffers | null = null;
   /** Instances the camera draws (opaque and blended), and the ones of all the shadow views. */
   mainInstances = 0;
   shadowInstances = 0;
@@ -114,7 +118,7 @@ export class DrawList {
     for (let i = 0; i < renderers.length; i++) {
       const r = renderers[i], mesh = r.mesh!;
       const w = r.transform.worldMatrix;
-      const bounds = this.skins?.get(r) ?? null;
+      const bounds = this.boundsOf(r);
       const a = bounds?.min ?? mesh.boundsMin, b = bounds?.max ?? mesh.boundsMax;
       if (cull && boxOutsideFrustum(view, w, a, b)) {
         this.culled++;
@@ -153,7 +157,7 @@ export class DrawList {
         const r = renderers[i], mesh = r.mesh!;
         const m = canonical[i];
         if (!r.castShadows || m.blend !== 'opaque') continue;
-        const bounds = this.skins?.get(r) ?? null;
+        const bounds = this.boundsOf(r);
         if (cull && boxOutsideFrustum(light, r.transform.worldMatrix, bounds?.min ?? mesh.boundsMin, bounds?.max ?? mesh.boundsMax)) continue;
         // Only alpha-tested casters read their material; the others can share a batch whatever they look like.
         this.add(builds, shadowBuilds, mesh, m.alphaCutoff > 0 ? m : (anyMaterial ??= m), i);
@@ -166,6 +170,11 @@ export class DrawList {
     builds.clear();
     buckets.clear();
     canonical.length = 0;
+  }
+
+  /** The posed bounds of a skinned renderer, or the morphed ones (a skinned and morphing one uses its pose's). */
+  private boundsOf(r: MeshRenderer): { min: Vec3; max: Vec3 } | null {
+    return this.skins?.get(r) ?? this.morphs?.get(r) ?? null;
   }
 
   private add(builds: Map<Mesh, BatchBuild[]>, order: BatchBuild[], mesh: Mesh, material: Material, index: number): void {
@@ -200,7 +209,9 @@ export class DrawList {
         const skin = this.skins?.get(renderers[i]);
         words[o + 48] = skin?.first ?? 0;
         words[o + 49] = skin?.previous ?? 0;
-        words[o + 50] = words[o + 51] = 0;
+        const morph = this.morphs?.get(renderers[i]);
+        words[o + 50] = morph?.deltas ?? 0;
+        words[o + 51] = morph?.weights ?? 0;
         this.objectCount++;
       }
       this.materials.add(b.material);

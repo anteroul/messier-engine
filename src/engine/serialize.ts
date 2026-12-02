@@ -14,6 +14,7 @@ import type { AnimationClip } from './animation';
 import { ANIMATOR_FIELDS, Animator, readAnimatorLayers, readAnimatorParameters } from './animator';
 import type { AudioClip, ClipRef } from './audioClip';
 import type { Mesh, ResourceRef } from './mesh';
+import { MeshRenderer } from './meshRenderer';
 import { quat, type Quat, type Vec3 } from './math';
 import { assignKnown, isObject, pickData, type Json } from './data';
 import { SCENE_FORMAT, SCENE_VERSION, upgradeDocument } from './sceneFormat';
@@ -48,6 +49,8 @@ export interface ObjectData {
   visible: boolean;
   castShadows: boolean;
   mesh?: ResourceRef;
+  /** A weight per morph target of the mesh. */
+  morphWeights?: number[];
   /** Material fields plus `texture` (a ref). */
   material?: Json;
   light?: Json;
@@ -367,6 +370,8 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (o.mesh) {
     if (o.mesh.ref) d.mesh = copyRef(o.mesh.ref);
     else warnings.push(`${o.name}: mesh "${o.mesh.name}" was created at runtime and can't be saved`);
+    const weights = o.getComponent(MeshRenderer)?.syncMorphWeights();
+    if (weights?.length) d.morphWeights = [...weights];
   }
   if (o.material) {
     d.material = pickData(o.material, MATERIAL_FIELDS);
@@ -494,6 +499,8 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   if (d.mesh !== undefined) {
     o.mesh = isResourceRef(d.mesh) ? res.mesh(d.mesh) : null;
     if (!o.mesh) warnings.push(`${o.name}: mesh not found`);
+    const weights = o.getComponent(MeshRenderer)?.syncMorphWeights();
+    if (weights && Array.isArray(d.morphWeights)) d.morphWeights.forEach((w: unknown, i: number) => i < weights.length && typeof w === 'number' && Number.isFinite(w) && (weights[i] = w));
   }
   if (isObject(d.material)) {
     const m = assignKnown(new Material(), d.material, MATERIAL_FIELDS);

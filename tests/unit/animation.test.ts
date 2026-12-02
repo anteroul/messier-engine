@@ -242,7 +242,7 @@ const loaded = await loadTentacle();
   const data = serializeScene(scene, warnings);
   eq('saving warns about nothing', warnings, []);
   eq('the animator is saved with refs to its clips', (data.objects[0] as { animator?: unknown }).animator, {
-    clip: 'Curl', speed: 0.5, loop: true, playOnStart: true,
+    clip: 'Curl', speed: 0.5, loop: true, playOnStart: true, rootMotion: false, rootBone: '',
     clips: [{ asset: 'tentacle', index: 0 }, { asset: 'tentacle', index: 1 }, { asset: 'tentacle', index: 2 }],
   });
   // What ProjectResources would hand out: the asset loaded again, its resources by index.

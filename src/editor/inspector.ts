@@ -1,5 +1,6 @@
 import {
   Animator,
+  MeshRenderer,
   readAnimatorLayers,
   readAnimatorParameters,
   AudioClip,
@@ -41,6 +42,7 @@ import {
   hexToRgb,
   linearToHex,
   quat,
+  relativePath,
   rgbToHex,
   vec3,
   type AudioVoice,
@@ -57,6 +59,44 @@ import {
 import type { Editor } from './editor';
 import { canPickFolders } from './folderIO';
 
+// Which clip property each object row edits, by section title and row label: what the rows marked as animated are
+// matched against. A row missing here is simply never marked.
+const ANIMATED_ROWS: Record<string, Record<string, string>> = {
+  Object: { Visible: 'active' },
+  Transform: { Position: 'position', Rotation: 'rotation', Scale: 'scale' },
+  Material: {
+    'Base color': 'material.baseColor', Opacity: 'material.baseColor', Metallic: 'material.metallic', Roughness: 'material.roughness',
+    Emissive: 'material.emissive', 'Emissive ×': 'material.emissiveStrength', 'Normal ×': 'material.normalScale',
+    'Occlusion ×': 'material.occlusionStrength', Unlit: 'material.unlit', 'Double sided': 'material.doubleSided',
+  },
+  Light: {
+    Color: 'light.color', Intensity: 'light.intensity', Range: 'light.range', 'Inner angle': 'light.innerAngle', 'Outer angle': 'light.outerAngle',
+    'Cast shadows': 'light.castShadows',
+  },
+  Camera: { 'Field of view': 'camera.fovDeg', Size: 'camera.orthoSize', Near: 'camera.near', Far: 'camera.far', Priority: 'camera.priority' },
+  'Shape 2D': {
+    Order: 'shape2d.order', Width: 'shape2d.width', Height: 'shape2d.height', 'Corner radius': 'shape2d.cornerRadius', Sides: 'shape2d.sides',
+    Closed: 'shape2d.closed', Filled: 'shape2d.filled', 'Fill color': 'shape2d.fillColor', 'Outline width': 'shape2d.strokeWidth',
+    'Outline color': 'shape2d.strokeColor',
+  },
+  'Text 2D': {
+    Order: 'text2d.order', 'Font size': 'text2d.fontSize', Bold: 'text2d.bold', Color: 'text2d.color', 'Line height': 'text2d.lineHeight',
+    'Wrap width': 'text2d.maxWidth', 'Outline width': 'text2d.outlineWidth', 'Outline color': 'text2d.outlineColor',
+  },
+  'Audio Source': {
+    Volume: 'audioSource.volume', Pitch: 'audioSource.pitch', Loop: 'audioSource.loop', 'Play on start': 'audioSource.playOnStart',
+    Spatial: 'audioSource.spatial', 'Min distance': 'audioSource.minDistance', 'Max distance': 'audioSource.maxDistance',
+  },
+  'Rigid Body': {
+    Center: 'rigidBody.center', Size: 'rigidBody.halfExtents', Radius: 'rigidBody.radius', Friction: 'rigidBody.friction',
+    Bounciness: 'rigidBody.restitution', Mass: 'rigidBody.mass', 'Use gravity': 'rigidBody.useGravity', 'Linear damping': 'rigidBody.linearDamping',
+    'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity',
+  },
+};
+
+/** How often the animated marks are worked out again (they change when clips or the selection's animator do). */
+const ANIMATED_REFRESH_MS = 250;
+
 /** Property editor for the selected object (or scene settings when nothing is selected). */
 export class InspectorPanel {
   private bindings: Binding[] = [];
@@ -65,6 +105,10 @@ export class InspectorPanel {
   private euler: Vec3 = [0, 0, 0];
   private eulerSourceRot = quat.identity();
   private previewVoice: AudioVoice | null = null;
+  // Rows that edit something a clip can animate, by that property, and when their marks were last worked out.
+  private animatedRows: [HTMLElement, string][] = [];
+  private animatedSig = '';
+  private nextAnimated = 0;
 
   constructor(
     private readonly editor: Editor,
@@ -78,6 +122,7 @@ export class InspectorPanel {
     this.bindings = [];
     const sections = obj ? this.buildObject(obj) : this.buildScene();
     this.container.replaceChildren(...sections);
+    this.tagAnimatableRows();
   }
 
   refresh(): void {
@@ -87,6 +132,73 @@ export class InspectorPanel {
   /** Pulls live values into the controls. Called every frame. */
   sync(): void {
     for (const b of this.bindings) b.sync();
+    if (performance.now() >= this.nextAnimated) {
+      this.nextAnimated = performance.now() + ANIMATED_REFRESH_MS;
+      this.markAnimated();
+    }
+  }
+
+  /** Notes which property each row of the object's sections edits (see ANIMATED_ROWS; behaviour rows by parameter). */
+  private tagAnimatableRows(): void {
+    this.animatedRows = [];
+    this.animatedSig = '';
+    this.nextAnimated = 0;
+    if (!this.target) return;
+    for (const sec of this.container.querySelectorAll<HTMLElement>('.section')) {
+      const title = sec.querySelector('.section-header > span')?.textContent ?? '';
+      const labels = ANIMATED_ROWS[title];
+      if (labels || title === 'Morph Targets') {
+        for (const row of sec.querySelectorAll<HTMLElement>('.section-body > .row')) {
+          // Every morph target row is a part of the one property.
+          const p = labels ? labels[row.querySelector('.row-label')?.textContent ?? ''] : 'morphWeights';
+          if (p) this.animatedRows.push([row, p]);
+        }
+      }
+      for (const box of sec.querySelectorAll<HTMLElement>('.behaviour')) {
+        const type = (box.querySelector('.behaviour-header > span')?.textContent ?? '').replace(/\.ts$/, '');
+        for (const row of box.querySelectorAll<HTMLElement>(':scope > .row')) {
+          this.animatedRows.push([row, `${type}.${row.querySelector('.row-label')?.textContent ?? ''}`]);
+        }
+      }
+    }
+  }
+
+  /**
+   * Marks the rows a clip of the selection's animator (its own or an ancestor's) animates: in Play and during a
+   * timeline preview they show the clip's values, and edits to them don't last unless the timeline records them.
+   */
+  private markAnimated(): void {
+    const obj = this.target;
+    if (!obj || !this.animatedRows.length) return;
+    let animator: Animator | null = null;
+    for (let o: GameObject | null = obj; o && !animator; o = o.parent) animator = o.getComponent(Animator);
+    const path = animator ? relativePath(animator.gameObject, obj) : null;
+    const clips = new Map<string, string[]>();
+    if (animator && path !== null) {
+      for (const c of animator.clips) {
+        for (const ch of c.channels) {
+          if (ch.path !== path) continue;
+          const list = clips.get(ch.property) ?? [];
+          if (!list.includes(c.name)) list.push(c.name);
+          clips.set(ch.property, list);
+        }
+      }
+    }
+    const recording = !!animator && this.editor.timeline.isRecording && this.editor.timeline.target === animator;
+    const sig = JSON.stringify([...clips, recording]);
+    if (sig === this.animatedSig) return;
+    this.animatedSig = sig;
+    for (const [row, property] of this.animatedRows) {
+      const names = clips.get(property);
+      row.classList.toggle('animated', !!names);
+      row.classList.toggle('recording', !!names && recording);
+      const label = row.querySelector<HTMLElement>('.row-label');
+      if (!label) continue;
+      if (names) {
+        label.title = `Animated by ${animator!.gameObject.name}'s animator (${names.join(', ')}). ` +
+          (recording ? 'Recording: edits become keys at the playhead.' : 'Play and the timeline show the clip\'s value; record in the timeline to change it.');
+      } else label.removeAttribute('title');
+    }
   }
 
   private add(...bs: (Binding | Binding[])[]): void {
@@ -255,10 +367,24 @@ export class InspectorPanel {
     if (obj.mesh) {
       const shadows = checkboxRow('Cast shadows', () => obj.castShadows, (v) => (obj.castShadows = v));
       const skin = obj.mesh.skin ? `, skinned to ${obj.mesh.skin.jointCount} joints` : '';
-      general.body.append(shadows.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris${skin}` }));
+      const morph = obj.mesh.morph?.count ? `, ${obj.mesh.morph.count} morph target${obj.mesh.morph.count > 1 ? 's' : ''}` : '';
+      general.body.append(shadows.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris${skin}${morph}` }));
       this.add(shadows.binding);
     }
     out.push(general.root);
+
+    // --- Morph targets: a weight per target, read through the live array (animations write into it).
+    const renderer = obj.getComponent(MeshRenderer);
+    const targets = renderer?.mesh?.morph;
+    if (renderer && targets?.count) {
+      const morphs = section('Morph Targets');
+      targets.names.forEach((name, i) => {
+        const r = sliderRow(name, () => renderer.syncMorphWeights()[i] ?? 0, (v) => (renderer.syncMorphWeights()[i] = v), 0, 1, 0.01);
+        morphs.body.append(r.row);
+        this.add(r.binding);
+      });
+      out.push(morphs.root);
+    }
 
     // --- Transform
     const transform = section('Transform', button('Reset', () => ed.resetTransform(obj), 'btn btn-small'));
@@ -724,6 +850,24 @@ export class InspectorPanel {
     }
     s.body.append(speed.row, onStart.row);
     this.add(speed.binding, onStart.binding);
+    // Root motion: the bone is one the clips move; '' picks the shallowest (shown with what it picks).
+    const rootMotion = checkboxRow('Root motion', () => a.rootMotion, (v) => {
+      a.rootMotion = v;
+      this.refresh();
+    });
+    s.body.append(rootMotion.row);
+    this.add(rootMotion.binding);
+    if (a.rootMotion) {
+      const moved = [...new Set(a.clips.flatMap((c) => c.channels.filter((ch) => ch.property === 'position' && ch.path && !ch.path.startsWith('..')).map((ch) => ch.path)))];
+      const saved = a.rootBone;
+      a.rootBone = '';
+      const auto = a.rootBonePath;
+      a.rootBone = saved;
+      const options = ['', ...moved, ...(saved && !moved.includes(saved) ? [saved] : [])];
+      const bone = selectRow('Root bone', options, () => a.rootBone, (v) => (a.rootBone = v), (v) => (v === '' ? `Auto${auto ? ` (${auto})` : ': none'}` : moved.includes(v) ? v : `${v} (not moved)`));
+      s.body.append(bone.row);
+      this.add(bone.binding);
+    }
 
     // The state machine as JSON until there's a graph editor: applied while it parses, the panel rebuilt on leaving it.
     let text = JSON.stringify({ parameters: a.parameters, layers: a.layers }, null, 2);

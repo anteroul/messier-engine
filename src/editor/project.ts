@@ -11,7 +11,9 @@ import {
   Scene,
   applySceneData,
   assetKind,
+  ANIM_EXTENSION,
   dirName,
+  encodeAnimationClip,
   fileName,
   fileStem,
   importAssetFile,
@@ -361,8 +363,64 @@ export class ProjectManager {
       });
     }
     this.project.assets.push(asset);
-    this.prefabChanged(asset);
+    this.assetContentChanged(asset);
     return asset;
+  }
+
+  /**
+   * Adds an .anim asset holding `clip`, named after it (made unique): in a folder project the file assets/<name>.anim.
+   * The clip gets the asset's ref, so scenes save it.
+   */
+  async createAnimationAsset(clip: AnimationClip): Promise<Asset> {
+    const taken = new Set(this.project.assets.map((a) => (a.path ?? a.files[0]?.name ?? '').toLowerCase()));
+    let stem = safeFileName(clip.name);
+    for (let i = 2; taken.has(`${stem}${ANIM_EXTENSION}`.toLowerCase()); i++) stem = `${safeFileName(clip.name)} ${i}`;
+    const file = `${stem}${ANIM_EXTENSION}`;
+    const asset: Asset = { id: newAssetId(), name: stem, files: [{ name: file, bytes: new TextEncoder().encode(encodeAnimationClip(clip)) }] };
+    if (this.folder) {
+      const io = this.folder;
+      asset.path = file;
+      await this.enqueue(async () => {
+        for (const [path, contents] of [[joinPath(ASSETS_DIR, file), asset.files[0].bytes], [metaPath(joinPath(ASSETS_DIR, file)), metaText(asset.id)]] as const) {
+          await io.write(path, contents);
+          await this.watcher?.noteWrite(path);
+        }
+      });
+    }
+    this.project.assets.push(asset);
+    clip.ref = { asset: asset.id, index: 0 };
+    this.resources.register(asset.id, { meshes: [], textures: [], animations: [clip] });
+    this.assetContentChanged(asset);
+    return asset;
+  }
+
+  /**
+   * Replaces an .anim asset's clip (in a folder project, its file) and swaps it into the scene's animators. Returns
+   * once the project holds it; the file is written in order with other folder work.
+   */
+  writeAnimation(asset: Asset, clip: AnimationClip): void {
+    const bytes = new TextEncoder().encode(encodeAnimationClip(clip));
+    asset.files[0] = { name: asset.files[0].name, bytes };
+    clip.ref = { asset: asset.id, index: 0 };
+    this.resources.register(asset.id, { meshes: [], textures: [], animations: [clip] });
+    this.swapResources(new Set([asset.id]));
+    if (this.folder && asset.path) {
+      const io = this.folder;
+      const path = joinPath(ASSETS_DIR, asset.path);
+      void this.enqueue(async () => {
+        await io.write(path, bytes);
+        await this.watcher?.noteWrite(path);
+      }).catch((err) => this.editor.notify(`Could not write ${asset.name}: ${(err as Error).message}`, 'error'));
+    }
+    this.assetContentChanged(asset);
+  }
+
+  /** The .anim asset a clip came from, or null (a model's clip, or one made at runtime). */
+  animationAsset(clip: AnimationClip): Asset | null {
+    const ref = clip.ref;
+    if (!ref || !('asset' in ref)) return null;
+    const a = this.project.assets.find((x) => x.id === ref.asset);
+    return a && kindOf(a) === 'animation' ? a : null;
   }
 
   /** Replaces a prefab's contents (in a folder project, its file). Instances in the open scene are the caller's. */
@@ -377,11 +435,11 @@ export class ProjectManager {
         await this.watcher?.noteWrite(path);
       });
     }
-    this.prefabChanged(asset);
+    this.assetContentChanged(asset);
   }
 
-  /** A browser project keeps assets in IndexedDB by id, and only writes new ones: a changed prefab must go again. */
-  private prefabChanged(asset: Asset): void {
+  /** A browser project keeps assets in IndexedDB by id, and only writes new ones: a changed prefab or clip must go again. */
+  private assetContentChanged(asset: Asset): void {
     if (!this.folder) {
       this.storedAssets.delete(asset.id);
       this.autosavedJSON = this.savedJSON = '';
@@ -842,7 +900,7 @@ export class ProjectManager {
   private capture(warnings?: string[]): void {
     if (!this.ready || this.busy || this.editor.engine.playing) return;
     const entry = this.currentScene;
-    if (entry) entry.data = serializeScene(this.editor.scene, warnings);
+    if (entry) entry.data = this.editor.withRestPose(() => serializeScene(this.editor.scene, warnings));
     this.project.scripts = this.editor.scene.scripts.scripts.map((s) => ({ name: s.name, source: s.source }));
   }
 

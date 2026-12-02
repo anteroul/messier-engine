@@ -20,6 +20,12 @@
 // can set parameters or start a clip in update and adjust the pose in lateUpdate). Outside Play the objects keep their
 // own transforms: the pose the model was saved or imported in, unless the editor previews a clip (preview()).
 //
+// Root motion: with `rootMotion` on, the base layer's motion of a root bone across the ground (the animator's local x
+// and z) moves the animator's object instead, and the bone keeps its rest pose's place there (its height and the rest of
+// the pose still play). Each step adds up the displacement every playback's clips make over the time it advanced,
+// loops included, weighted like the pose, so blends and crossfades move the object as they pose it. Previews show the
+// clip as it is.
+//
 // As a playhead passes a clip's events, the animator emits `animationEvent` and calls the method of that name on its
 // object's behaviours, after the pose is written. Jumps (play(name, time), goto…, seeking, previews) fire none of the
 // events they skip; playing from a time does fire an event exactly at that time.
@@ -33,6 +39,7 @@ import type { GameObject, Scene } from './scene';
 import { resolvePath } from './skin';
 import { Signal } from './signal';
 import { Transform } from './transform';
+import { mat4, vec3, type Mat4, type Vec3 } from './math';
 
 export const ANIMATOR_PARAMETER_TYPES = ['float', 'int', 'bool', 'trigger'] as const;
 export type AnimatorParameterType = (typeof ANIMATOR_PARAMETER_TYPES)[number];
@@ -111,7 +118,7 @@ export interface AnimatorLayer {
 }
 
 /** Fields saved with a scene (the clips are saved as refs, the parameters and layers as they are). */
-export const ANIMATOR_FIELDS = ['clip', 'speed', 'loop', 'playOnStart'] as const;
+export const ANIMATOR_FIELDS = ['clip', 'speed', 'loop', 'playOnStart', 'rootMotion', 'rootBone'] as const;
 
 type AnimatorInit = Partial<Pick<Animator, (typeof ANIMATOR_FIELDS)[number] | 'clips' | 'parameters' | 'layers'>>;
 
@@ -195,6 +202,13 @@ export class Animator extends Component {
    * every layer enters its default state, or without states the base layer plays `clip`.
    */
   playOnStart = true;
+  /**
+   * Root motion: the root bone's movement across the ground moves this object instead (and the bone stays in place
+   * there), so a walk cycle walks. Scripts turn the object; the clips' turning isn't taken out.
+   */
+  rootMotion = false;
+  /** The root bone's path from this object; '' picks the shallowest object a clip moves (by position) below this one. */
+  rootBone = '';
   parameters: AnimatorParameter[] = [];
   /** The first is the base layer. */
   layers: AnimatorLayer[] = [];
@@ -241,10 +255,35 @@ export class Animator extends Component {
   private _wsum = new Float32Array(0);
   private _touched = new Uint8Array(0);
   private _covered = new Uint8Array(0);
+  // Root motion: the last step's movement (this object's local space) and the automatic root bone's path, per clip list.
+  private readonly _rootDelta: Vec3 = [0, 0, 0];
+  private _autoRoot: { clips: AnimationClip[]; count: number; path: string | null } | null = null;
 
   constructor(init: AnimatorInit = {}) {
     super();
     Object.assign(this, init);
+  }
+
+  /** With rootMotion, how far the last update moved the object, in its parent's space (0 otherwise). */
+  get rootMotionDelta(): Readonly<Vec3> {
+    return this._rootDelta;
+  }
+
+  /** The path of the bone root motion follows, or null when there's none (no clip moves an object below this one). */
+  get rootBonePath(): string | null {
+    if (this.rootBone) return this.rootBone;
+    const a = this._autoRoot;
+    if (a?.clips === this.clips && a.count === this.clips.length) return a.path;
+    let path: string | null = null, depth = Infinity;
+    for (const c of this.clips) {
+      for (const ch of c.channels) {
+        if (ch.property !== 'position' || !ch.path || ch.path.startsWith('..')) continue;
+        const d = ch.path.split('/').length;
+        if (d < depth) (path = ch.path), (depth = d);
+      }
+    }
+    this._autoRoot = { clips: this.clips, count: this.clips.length, path };
+    return path;
   }
 
   /** The clip the base layer is playing (or last played; a blend tree's heaviest), or null. */
@@ -491,6 +530,7 @@ export class Animator extends Component {
         this._step(p, dt);
         if (p === top && p.finished && !was) finished.push([p.state.name, i]);
       }
+      if (i === 0) this._moveRoot(rt, starts);
       if (rt.fadeDuration > 0) {
         active = true;
         rt.fade += dt * Math.abs(this.speed);
@@ -508,6 +548,56 @@ export class Animator extends Component {
     if (active) this.sample();
     for (const f of fired) this._dispatch(f);
     for (const [state, layer] of finished) this.finished.emit(state, layer);
+  }
+
+  /**
+   * Root motion: moves this object by the ground part of the root bone's displacement over the base layer's last step
+   * (each playback's clips weighted like the pose; rt.playbacks before the fade moved their weights, `starts` their
+   * clocks before the step).
+   */
+  private _moveRoot(rt: LayerRuntime, starts: readonly number[]): void {
+    const d = this._rootDelta;
+    d[0] = d[1] = d[2] = 0;
+    const path = this.rootMotion ? this.rootBonePath : null;
+    const bone = path ? resolvePath(this.gameObject, path) : null;
+    if (!bone || bone === this.gameObject) return;
+    const sum: Vec3 = [0, 0, 0];
+    rt.playbacks.forEach((p, k) => {
+      if (!(p.weight > 0)) return;
+      const u0 = starts[k], u1 = p.cycles + p.n, loops = this._loops(p);
+      for (const m of this._motions(p)) {
+        const c = m.clip.channels.find((ch) => ch.path === path && ch.property === 'position');
+        const D = m.clip.duration;
+        if (!c || !(D > 0)) continue;
+        const at = (n: number, e: number) => sampleChannel(c, n * D, value)[e];
+        const w = p.weight * m.weight;
+        for (let e = 0; e < 3; e++) {
+          let x: number;
+          if (loops) {
+            const f0 = u0 - Math.floor(u0), f1 = u1 - Math.floor(u1);
+            x = at(f1, e) - at(f0, e) + (Math.floor(u1) - Math.floor(u0)) * (at(1, e) - at(0, e));
+          } else x = at(u1, e) - at(u0, e);
+          sum[e] += w * x;
+        }
+      }
+    });
+    // The bone's parent's space → this object's, keeping the ground part; then into the parent's space by its own matrix.
+    const local = vec3.transformDir(this._boneToLocal(bone), sum);
+    local[1] = 0;
+    const move = vec3.transformDir(this.transform.localMatrix, local);
+    if (!move[0] && !move[1] && !move[2]) return;
+    const t = this.transform;
+    t.position = [t.position[0] + move[0], t.position[1] + move[1], t.position[2] + move[2]];
+    d[0] = move[0];
+    d[1] = move[1];
+    d[2] = move[2];
+  }
+
+  /** From `bone`'s parent's space into this object's local space. */
+  private _boneToLocal(bone: GameObject): Mat4 {
+    const inv = mat4.invert(this.transform.worldMatrix, scratchA) ?? mat4.create();
+    const parent = bone.transform.parent;
+    return parent ? mat4.multiply(inv, parent.worldMatrix, scratchB) : inv;
   }
 
   /** Collects the events of `p`'s heaviest clip that its playhead passed since `start` (normalized, loops included). */
@@ -813,6 +903,29 @@ export class Animator extends Component {
     return -2 - f;
   }
 
+  /**
+   * Root motion: in the pose, puts the root bone back where its rest pose has it across the ground (this object's x and
+   * z), keeping the animated height. Not while previewing: the editor shows clips as they are.
+   */
+  private _pinRoot(): void {
+    if (!this.rootMotion || this._previewing) return;
+    const path = this.rootBonePath;
+    const bone = path ? resolvePath(this.gameObject, path) : null;
+    if (!bone || bone === this.gameObject) return;
+    const s = this._slotIndex.get(bone.transform);
+    if (s === undefined || !this._touched[s * 3]) return;
+    const pose = this._pose, o = s * SLOT, rest = this._rest.get(bone.transform)!;
+    const m = this._boneToLocal(bone);
+    const p = vec3.transformPoint(m, [pose[o], pose[o + 1], pose[o + 2]]);
+    const r = vec3.transformPoint(m, [rest[0], rest[1], rest[2]]);
+    const back = mat4.invert(m, scratchC);
+    if (!back) return;
+    const q = vec3.transformPoint(back, [r[0], p[1], r[2]]);
+    pose[o] = q[0];
+    pose[o + 1] = q[1];
+    pose[o + 2] = q[2];
+  }
+
   private _evaluate(): void {
     const slots = this._slots, n = slots.length;
     const pose = this._pose, acc = this._acc, wsum = this._wsum, touched = this._touched, covered = this._covered;
@@ -927,6 +1040,7 @@ export class Animator extends Component {
         }
       }
     }
+    this._pinRoot();
     for (let s = 0; s < n; s++) {
       const t = slots[s], o = s * SLOT;
       if (touched[s * 3]) t.position = [pose[o], pose[o + 1], pose[o + 2]];
@@ -938,6 +1052,9 @@ export class Animator extends Component {
 }
 
 const value = [0, 0, 0, 0];
+const scratchA = mat4.create();
+const scratchB = mat4.create();
+const scratchC = mat4.create();
 const first = [0, 0, 0, 0];
 
 function exitReached(exit: number, before: number, after: number, loops: boolean): boolean {

@@ -1,4 +1,5 @@
 import { vec3, type Vec3 } from './math';
+import type { MorphTargets } from './morph';
 import type { Skin } from './skin';
 
 /** Floats per vertex: position(3) + normal(3) + uv(2). */
@@ -35,6 +36,8 @@ export class Mesh {
   ref: ResourceRef | null = null;
   /** Joint influences when the mesh follows a skeleton (skin.ts); null for rigid meshes. */
   skin: Skin | null = null;
+  /** Blend shapes the mesh's renderers weight (morph.ts); null when it has none. */
+  morph: MorphTargets | null = null;
 
   constructor(name: string, vertices: Float32Array<ArrayBuffer>, indices: Uint32Array<ArrayBuffer>) {
     this.name = name;
