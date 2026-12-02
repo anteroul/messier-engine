@@ -10,9 +10,11 @@ import { TEXT_ALIGNS, TEXT_BASELINES } from './font';
 import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
 import { Sky, SKY_FIELDS, SKY_MODES } from './sky';
 import { ANTIALIASING_MODES, POST_FIELDS, PostProcessing } from './postProcessing';
-import { ANIMATOR_FIELDS, Animator, type AnimationClip } from './animation';
+import type { AnimationClip } from './animation';
+import { ANIMATOR_FIELDS, Animator, readAnimatorLayers, readAnimatorParameters } from './animator';
 import type { AudioClip, ClipRef } from './audioClip';
 import type { Mesh, ResourceRef } from './mesh';
+import { MeshRenderer } from './meshRenderer';
 import { quat, type Quat, type Vec3 } from './math';
 import { assignKnown, isObject, pickData, type Json } from './data';
 import { SCENE_FORMAT, SCENE_VERSION, upgradeDocument } from './sceneFormat';
@@ -47,6 +49,8 @@ export interface ObjectData {
   visible: boolean;
   castShadows: boolean;
   mesh?: ResourceRef;
+  /** A weight per morph target of the mesh. */
+  morphWeights?: number[];
   /** Material fields plus `texture` (a ref). */
   material?: Json;
   light?: Json;
@@ -57,7 +61,7 @@ export interface ObjectData {
   text2d?: Json;
   /** AudioSource fields plus `clip` (a ClipRef). */
   audioSource?: Json;
-  /** Animator fields plus `clips` (refs to imported models' animations). */
+  /** Animator fields plus `clips` (refs to imported models' animations) and, with a state machine, `parameters` and `layers`. */
   animator?: Json;
   behaviours?: BehaviourData[];
   children?: NodeData[];
@@ -366,6 +370,8 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (o.mesh) {
     if (o.mesh.ref) d.mesh = copyRef(o.mesh.ref);
     else warnings.push(`${o.name}: mesh "${o.mesh.name}" was created at runtime and can't be saved`);
+    const weights = o.getComponent(MeshRenderer)?.syncMorphWeights();
+    if (weights?.length) d.morphWeights = [...weights];
   }
   if (o.material) {
     d.material = pickData(o.material, MATERIAL_FIELDS);
@@ -400,6 +406,9 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
       else warnings.push(`${o.name}: animation "${c.name}" was created at runtime and can't be saved`);
     }
     d.animator = { ...pickData(animator, ANIMATOR_FIELDS), clips };
+    // Only when there is a state machine, so files of animators without one stay as they were.
+    if (animator.parameters.length) d.animator.parameters = JSON.parse(JSON.stringify(animator.parameters));
+    if (animator.layers.length) d.animator.layers = JSON.parse(JSON.stringify(animator.layers));
   }
   if (o.behaviours.length) d.behaviours = o.behaviours.map(behaviourToData);
   return d;
@@ -490,6 +499,8 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   if (d.mesh !== undefined) {
     o.mesh = isResourceRef(d.mesh) ? res.mesh(d.mesh) : null;
     if (!o.mesh) warnings.push(`${o.name}: mesh not found`);
+    const weights = o.getComponent(MeshRenderer)?.syncMorphWeights();
+    if (weights && Array.isArray(d.morphWeights)) d.morphWeights.forEach((w: unknown, i: number) => i < weights.length && typeof w === 'number' && Number.isFinite(w) && (weights[i] = w));
   }
   if (isObject(d.material)) {
     const m = assignKnown(new Material(), d.material, MATERIAL_FIELDS);
@@ -550,6 +561,9 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
         else warnings.push(`${o.name}: animation not found`);
       }
     }
+    const warn = (m: string) => warnings.push(`${o.name}: ${m}`);
+    a.parameters = readAnimatorParameters(d.animator.parameters, warn);
+    a.layers = readAnimatorLayers(d.animator.layers, warn);
     o.attachComponent(a);
   }
   if (Array.isArray(d.behaviours)) {

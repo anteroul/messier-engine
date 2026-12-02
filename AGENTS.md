@@ -149,13 +149,38 @@ Engine.step(dt)                         src/engine/engine.ts
   (each joint's bind-pose box under its palette matrix), which `DrawList` culls by instead of the mesh's. The vertex
   stage blends four joint matrices; joints and weights come from a second vertex buffer (`SKIN_STRIDE_BYTES`), so
   skinning is the `skinned` variant (`vs_skinned`, and in `shadow.wgsl` `vs_skinned` / `vs_alpha_skinned`). As in
-  glTF, the skinned object's own transform doesn't move the mesh. An `AnimationClip` is channels of keyframes
+  glTF, the skinned object's own transform doesn't move the mesh. *Morph targets* (`morph.ts`): `Mesh.morph`
+  (`MorphTargets`: per vertex, per target, a position and a normal offset) and a weight per target on the renderer
+  (`MeshRenderer.morphWeights`, sized to the mesh by `syncMorphWeights()`; saved as the object's `morphWeights`, and a
+  clip property of that name). `MorphBuffers.prepare()` gives every drawn mesh with targets a place in the object
+  group's delta buffer (uploaded once; repacked when full) and every instance with a nonzero weight a record in the
+  weight buffer (count, weights, last frame's weights); `Object.skin.zw` points at both (`w` = 0: none), and its
+  bounds grow by the weighted targets for culling. Morphing isn't a variant: every mesh and shadow vertex stage calls
+  `morph()` (`meshData.wgsl`) by `vertex_index`, before skinning. An `AnimationClip` is channels of keyframes
   (linear with slerp, step, cubic Hermite) on the position, rotation or scale of the object at a path from the
-  `Animator`'s object; `updateAnimators()` runs while the scene runs, between `update` and `lateUpdate`
-  (`Engine.step` and `Scene.update`). The glTF loader puts an `Animator` with every clip on the model's root
+  `Animator`'s object (`animator.ts`); `updateAnimators()` runs while the scene runs, between `update` and `lateUpdate`
+  (`Engine.step` and `Scene.update`). Each layer holds *playbacks* (a state and its normalized clock; a crossfade
+  adds one and shifts weight onto it), and the pose is built per property in flat buffers: the base layer over the
+  rest pose (each object's transform when first bound), each higher layer over what's below by weight and mask
+  (override) or as each clip's change from its first frame (additive). Properties no playback animates aren't
+  written, so scripts can move them. Root motion (`rootMotion`, `rootBone`): `_moveRoot()` adds up the root bone's
+  position displacement over each base-layer step (per playback and clip, loops included, weighted like the pose) and
+  moves the animator's object by its part across the object's local x/z; `_pinRoot()` puts the bone back at its rest
+  x/z in the pose (not in previews). The state machine (`parameters`, `layers`) is plain JSON-shaped data, saved
+  as is and read back through `readAnimatorParameters()` / `readAnimatorLayers()`, which the inspector's JSON field
+  uses too; `clone()` deep-copies it. The glTF loader puts an `Animator` with every clip on the model's root
   (wrapping a root node an animation moves, so placing the model doesn't fight it) and makes sibling names unique
   in models with skins or animations. Clips are saved as `{ asset, index }` refs (`tagAssetResources()`,
-  `SceneResources.animation`, `ProjectResources.animation()`); `animator` is a prefab component key.
+  `SceneResources.animation`, `ProjectResources.animation()`); `animator` is a prefab component key. Channels can
+  also target fields (`animatedFields.ts`: `active`, `<component>.<field>` from the `*_FIELDS` lists, behaviour
+  parameters), which get slots of their own in the pose buffers over their value when first bound; arrays are
+  written in place. Clips carry labels and events (`docs/design/timeline.md`); `Animator._advance()` collects the
+  events each playback passed and dispatches them after the pose is written. `.anim` assets (`animFile.ts`, kind
+  `'animation'`) are one clip each, saved as `{ asset, index: 0 }`. `Animator.preview()` / `endPreview()` pose a clip
+  in edit mode and put the rest pose back: end a preview before anything serializes the scene. The editor's
+  timeline panel (`src/editor/timeline.ts`, edits in `clipEditing.ts`, ghosts in `onionSkin.ts`) is the only previewer; code that keeps or
+  copies scene objects goes through `Editor.withRestPose(fn)`. The inspector marks animated rows by matching section
+  titles and row labels against `ANIMATED_ROWS` in `inspector.ts`, so a new animatable inspector row goes there too.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
   context (master gain → compressor). Browsers only start audio after a user gesture and the engine never listens
   to the page, so the editor and `src/player.ts` call `audio.resume()` from their pointer/key handlers; before that
@@ -344,7 +369,8 @@ Engine.step(dt)                         src/engine/engine.ts
     (`Texture.gpuLinear`), the others as sRGB (`Texture.gpu`).
   - 2D vertex (40 B: position 3, uv 2, color 4, threshold 1; threshold < 0 = solid): `shape2d.wgsl` ↔
     `VERTEX2D_FLOATS` / `Batch2D.vertex()` and the 2D pipeline's attributes.
-  - `Object` (model, normal matrix, previous model and the skin's joint offsets as `vec4u`, 208 B, `OBJECT_FLOATS`):
+  - `Object` (model, normal matrix, previous model, then `vec4u` of the skin's joint offsets now and before and the morph
+    delta and weight offsets, 208 B, `OBJECT_FLOATS`):
     one per drawn instance in a storage buffer (`array<Object>`, indexed by the instance index), shared by the mesh and
     shadow pipelines (declared in `meshData.wgsl`) ↔ `DrawList.emit()` (the offsets through a `Uint32Array` view).
   - Skin vertex (24 B: joint indices `uint16x4`, weights `float32x4`): `SkinIn` in `meshData.wgsl` and the skinned
@@ -369,7 +395,7 @@ Engine.step(dt)                         src/engine/engine.ts
   `?raw` imports, and `tests/render/run.mjs` emulates that with an esbuild plugin.
 - **Bind groups:** group 0 = frame (uniform, lights storage, shadow map,
   comparison sampler, sky texture, sky sampler, point/spot shadow map, its matrices storage, irradiance cube,
-  specular cube, BRDF table, their sampler), group 1 = material, group 2 = objects (the instance array and the joint matrices, read-only storage). The frame
+  specular cube, BRDF table, their sampler), group 1 = material, group 2 = objects (the instance array, the joint matrices, the morph deltas and the morph weights, read-only storage). The frame
   group is rebuilt when the sky image changes (a 1×1 white placeholder otherwise).
   The shadow passes never bind the frame group (the shadow map would be in a usage conflict): their group 0 is their
   own (the view's matrix: one bind group per shadow view, cascades then point/spot layers, over 256-byte slots of
@@ -542,7 +568,9 @@ commands. Call `hierarchy.markDirty()` after structural changes.
 `npm run generate:sample`. `tests/render` asserts the lantern's mesh and light
 counts, so update it too. Then run `npm run generate:demo`, because the demo project embeds the file. The skinned
 sample, `public/models/tentacle.glb` (a jointed tube with three clips), comes from `scripts/generate-skinned-glb.mjs`
-(`npm run generate:skinned`); `tests/unit/animation.test.ts` and `tests/render` load it.
+(`npm run generate:skinned`); `tests/unit/animation.test.ts` and `tests/render` load it. The morph sample,
+`public/models/blob.glb` (a sphere and a belt sharing two targets, with two weight clips), comes from
+`scripts/generate-morph-glb.mjs` (`npm run generate:morph`); `tests/unit/morph.test.ts` and `tests/render` load it.
 
 **Record a change, cut a release.** Every user-visible change adds a line under `## [Unreleased]` in
 `CHANGELOG.md` (Added / Changed / Fixed / Removed), in the same commit. Never edit the version by hand: it lives in

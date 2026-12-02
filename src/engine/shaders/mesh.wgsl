@@ -29,11 +29,15 @@ const SPECULAR_LEVELS = 6.0;
 @group(2) @binding(0) var<storage, read> objects: array<Object>;
 // Every skinned instance's joint matrices (its palette), at the offsets in its Object's skin.
 @group(2) @binding(1) var<storage, read> jointMatrices: array<mat4x4f>;
+// Morph target offsets of every morphing mesh, and the morphing instances' weights (morph() in meshData.wgsl).
+@group(2) @binding(2) var<storage, read> morphDeltas: array<vec4f>;
+@group(2) @binding(3) var<storage, read> morphWeights: array<f32>;
 
 struct VSIn {
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
   @location(2) uv: vec2f,
+  @builtin(vertex_index) vertex: u32,
 };
 
 struct VSOut {
@@ -48,8 +52,9 @@ struct VSOut {
 
 @vertex
 fn vs_main(in: VSIn, @builtin(instance_index) instance: u32) -> VSOut {
-  let p = vec4f(in.position, 1.0);
-  return vertexOut(objects[instance], p, p, in.normal, in.uv);
+  let object = objects[instance];
+  let m = morph(object, in.vertex, in.position, in.normal);
+  return vertexOut(object, vec4f(m.position, 1.0), vec4f(m.previous, 1.0), m.normal, in.uv);
 }
 
 // Skinned meshes (the `skinned` variant): the joints move the vertex in the object's space, then it's drawn as usual.
@@ -57,10 +62,10 @@ fn vs_main(in: VSIn, @builtin(instance_index) instance: u32) -> VSOut {
 fn vs_skinned(in: VSIn, @location(3) joints: vec4u, @location(4) weights: vec4f, @builtin(instance_index) instance: u32) -> VSOut {
   let object = objects[instance];
   let skin = SkinIn(joints, weights);
-  let p = vec4f(in.position, 1.0);
+  let m = morph(object, in.vertex, in.position, in.normal);
   let now = skinMatrix(object.skin.x, skin);
   let before = skinMatrix(object.skin.y, skin);
-  return vertexOut(object, now * p, before * p, (now * vec4f(in.normal, 0.0)).xyz, in.uv);
+  return vertexOut(object, now * vec4f(m.position, 1.0), before * vec4f(m.previous, 1.0), (now * vec4f(m.normal, 0.0)).xyz, in.uv);
 }
 
 fn skinMatrix(first: u32, skin: SkinIn) -> mat4x4f {

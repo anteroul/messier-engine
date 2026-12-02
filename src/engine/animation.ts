@@ -1,19 +1,19 @@
-// Keyframe animation of transforms: clips (from glTF files) and the Animator component that plays them.
+// Keyframe animation: clips (from glTF files or .anim assets) and how they're sampled.
 //
-// A clip is a list of channels, each animating one property (position, rotation or scale) of one object, found by its
-// path from the animator's object (skin.ts's resolvePath), so a copy of a hierarchy plays on its own objects. Values
-// between keys follow glTF: linear (rotations by slerp), step, or cubic Hermite splines with in and out tangents.
+// A clip is a list of channels, each animating one property of one object, found by its path from the animator's
+// object (skin.ts's resolvePath), so a copy of a hierarchy plays on its own objects. A property is the object's
+// position, rotation or scale, or a field of one of its components (animatedFields.ts). Values between keys follow
+// glTF: linear (rotations by slerp), step, or cubic Hermite splines with in and out tangents. A clip also carries
+// labels (named times to jump to) and events (names the animator emits as its playhead passes them).
 //
-// Animators advance only while the scene runs, after the behaviours' update and before their lateUpdate (a script
-// can start a clip in update and adjust the pose in lateUpdate). Outside Play the objects keep their own transforms:
-// the pose the model was saved or imported in.
+// The Animator component that plays, blends and sequences clips is in animator.ts.
 
-import { Component } from './component';
+import { isTransformProperty } from './animatedFields';
 import { quat, type Quat } from './math';
 import type { ResourceRef } from './mesh';
-import type { GameObject, Scene } from './scene';
+import type { GameObject } from './scene';
 import { resolvePath } from './skin';
-import { Transform } from './transform';
+import type { Transform } from './transform';
 
 export type AnimatedProperty = 'position' | 'rotation' | 'scale';
 export type Interpolation = 'linear' | 'step' | 'cubic';
@@ -21,38 +21,87 @@ export type Interpolation = 'linear' | 'step' | 'cubic';
 export interface AnimationChannel {
   /** Path from the animator's object to the animated one ('' is the animator's own object). */
   path: string;
-  property: AnimatedProperty;
+  /**
+   * 'position', 'rotation' or 'scale' (an AnimatedProperty), or a field: 'active', '<component>.<field>' such as
+   * 'light.intensity' or 'material.baseColor', or '<behaviour or script name>.<parameter>' (see animatedFields.ts).
+   */
+  property: string;
   interpolation: Interpolation;
   /** Key times in seconds, ascending. */
   times: Float32Array;
-  /** 3 values per key (4 for rotations). Cubic keys hold an in-tangent, the value and an out-tangent, in that order. */
+  /**
+   * The values per key: 3 for position and scale, 4 for rotations, a field's width for fields. Cubic keys hold an
+   * in-tangent, the value and an out-tangent, in that order.
+   */
   values: Float32Array;
+}
+
+/** A named time in a clip, for gotoAndPlay() / gotoAndStop(). */
+export interface AnimationLabel {
+  name: string;
+  time: number;
+}
+
+/** A name the animator emits (and calls as a method of its object's behaviours) when its playhead passes `time`. */
+export interface AnimationEvent {
+  time: number;
+  name: string;
+  arg?: number | string;
+}
+
+export interface AnimationClipOptions {
+  labels?: AnimationLabel[];
+  events?: AnimationEvent[];
+  frameRate?: number;
 }
 
 const WIDTH: Record<AnimatedProperty, number> = { position: 3, rotation: 4, scale: 3 };
 
+/** Floats per key value of a channel. */
+export function channelWidth(c: AnimationChannel): number {
+  if (isTransformProperty(c.property)) return WIDTH[c.property];
+  const keys = c.times.length * (c.interpolation === 'cubic' ? 3 : 1);
+  return keys ? Math.max(1, Math.floor(c.values.length / keys)) : 1;
+}
+
 export class AnimationClip {
   readonly name: string;
   readonly channels: AnimationChannel[];
-  /** Seconds: the last key of any channel. */
+  /** Sorted by time. */
+  readonly labels: AnimationLabel[];
+  /** Sorted by time. */
+  readonly events: AnimationEvent[];
+  /** Frames per second the timeline editor shows and snaps to; playback isn't tied to it. */
+  readonly frameRate: number;
+  /** Seconds: the last key of any channel, or the last label or event if one comes later. */
   readonly duration: number;
-  /** The n-th animation of an imported model (see tagAssetResources), or null when built at runtime. */
+  /** The n-th animation of an imported model (see tagAssetResources), an .anim asset (index 0), or null when built at runtime. */
   ref: ResourceRef | null = null;
 
-  constructor(name: string, channels: AnimationChannel[]) {
+  constructor(name: string, channels: AnimationChannel[], options: AnimationClipOptions = {}) {
     this.name = name;
     this.channels = channels;
+    this.labels = [...(options.labels ?? [])].sort((a, b) => a.time - b.time);
+    this.events = [...(options.events ?? [])].sort((a, b) => a.time - b.time);
+    this.frameRate = options.frameRate && options.frameRate > 0 ? options.frameRate : 30;
     let d = 0;
     for (const c of channels) if (c.times.length) d = Math.max(d, c.times[c.times.length - 1]);
+    for (const m of this.labels) d = Math.max(d, m.time);
+    for (const e of this.events) d = Math.max(d, e.time);
     this.duration = d;
   }
 
-  /** The transform each channel animates, from `root`; null where a path doesn't resolve. */
-  bind(root: GameObject): (Transform | null)[] {
-    return this.channels.map((c) => resolvePath(root, c.path)?.transform ?? null);
+  /** A label's time, or null. */
+  labelTime(name: string): number | null {
+    return this.labels.find((l) => l.name === name)?.time ?? null;
   }
 
-  /** Poses `targets` (from bind()) as the clip has them at `time` (seconds, clamped to the clip). */
+  /** The transform each transform channel animates, from `root`; null where a path doesn't resolve (and for fields). */
+  bind(root: GameObject): (Transform | null)[] {
+    return this.channels.map((c) => (isTransformProperty(c.property) ? (resolvePath(root, c.path)?.transform ?? null) : null));
+  }
+
+  /** Poses `targets` (from bind()) as the clip has them at `time` (seconds, clamped to the clip). Transforms only. */
   sample(time: number, targets: readonly (Transform | null)[]): void {
     for (let i = 0; i < this.channels.length; i++) {
       const t = targets[i];
@@ -68,10 +117,10 @@ export class AnimationClip {
 
 const scratch = [0, 0, 0, 0];
 
-/** The value of `channel` at `time` (clamped to its keys), written into `out`. */
+/** The value of `channel` at `time` (clamped to its keys), written into `out` (which must hold channelWidth() values). */
 export function sampleChannel(channel: AnimationChannel, time: number, out: number[] = [0, 0, 0, 0]): number[] {
   const { times, values, interpolation, property } = channel;
-  const n = WIDTH[property];
+  const n = channelWidth(channel);
   const cubic = interpolation === 'cubic';
   // Where key k's value starts: cubic keys store [in-tangent, value, out-tangent].
   const at = (k: number) => (cubic ? (k * 3 + 1) * n : k * n);
@@ -118,131 +167,4 @@ const slice4 = (v: Float32Array, i: number): Quat => [v[i], v[i + 1], v[i + 2], 
 function normalize4(q: number[]): void {
   const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
   for (let k = 0; k < 4; k++) q[k] /= l;
-}
-
-/** Fields saved with a scene (the clips are saved as refs). */
-export const ANIMATOR_FIELDS = ['clip', 'speed', 'loop', 'playOnStart'] as const;
-
-type AnimatorInit = Partial<Pick<Animator, (typeof ANIMATOR_FIELDS)[number] | 'clips'>>;
-
-/**
- * Plays animation clips on its object and the objects under it. Clips only play while the scene runs (Play in the
- * editor, or a built game). Imported models with animations get one on their root, with every clip of the file.
- */
-export class Animator extends Component {
-  clips: AnimationClip[] = [];
-  /** The clip playOnStart plays, by name ('' or a missing name: the first). */
-  clip = '';
-  /** Playback speed: 2 is twice as fast, negative plays backwards, 0 holds the pose. */
-  speed = 1;
-  /** Starts over at the end; otherwise the clip holds its last pose and stops. */
-  loop = true;
-  /** Plays `clip` whenever the animator becomes live in a running scene: when Play starts, or when its object is activated. */
-  playOnStart = true;
-
-  _current: AnimationClip | null = null;
-  _time = 0;
-  _playing = false;
-  _autoplayed = false;
-  // Each clip's targets, and the hierarchy version they were bound at (any reparenting binds again).
-  private readonly _bindings = new Map<AnimationClip, { version: number; targets: (Transform | null)[] }>();
-
-  constructor(init: AnimatorInit = {}) {
-    super();
-    Object.assign(this, init);
-  }
-
-  /** The clip playing (or last played), or null. */
-  get current(): AnimationClip | null {
-    return this._current;
-  }
-
-  get isPlaying(): boolean {
-    return this._playing;
-  }
-
-  /** Seconds into the current clip. Setting it seeks: the pose follows at the next update. */
-  get time(): number {
-    return this._time;
-  }
-  set time(t: number) {
-    this._time = t;
-  }
-
-  /** A clip of this animator by name, or null. */
-  getClip(name: string): AnimationClip | null {
-    return this.clips.find((c) => c.name === name) ?? null;
-  }
-
-  /**
-   * Plays a clip by name (default: `clip`, or the first) from `time` seconds. Returns false, changing nothing, when
-   * there is no such clip.
-   */
-  play(name?: string, time = 0): boolean {
-    const c = name === undefined ? (this.getClip(this.clip) ?? this.clips[0]) : this.getClip(name);
-    if (!c) return false;
-    this._current = c;
-    this._time = time;
-    this._playing = true;
-    return true;
-  }
-
-  /** Stops playing; the objects keep the pose they're in. */
-  stop(): void {
-    this._playing = false;
-  }
-
-  /** Poses the objects as the current clip has them at `time`. */
-  sample(): void {
-    const c = this._current;
-    if (!c || !this.attached) return;
-    let b = this._bindings.get(c);
-    if (!b || b.version !== Transform._hierarchyVersion) {
-      b = { version: Transform._hierarchyVersion, targets: c.bind(this.gameObject) };
-      this._bindings.set(c, b);
-    }
-    c.sample(this._time, b.targets);
-  }
-
-  /** Moves the playhead by `dt` seconds (times speed) and applies the pose. */
-  _advance(dt: number): void {
-    const c = this._current;
-    if (!this._playing || !c) return;
-    const d = c.duration;
-    let t = this._time + dt * this.speed;
-    if (this.loop && d > 0) {
-      t %= d;
-      if (t < 0) t += d;
-    } else if (t >= d || t <= 0) {
-      t = Math.min(d, Math.max(0, t));
-      // Played to its end: hold that pose.
-      if (this.speed !== 0 && (t === d) === this.speed > 0) this._playing = false;
-    }
-    this._time = t;
-    this.sample();
-  }
-
-  _sync(): void {
-    super._sync();
-    if (!this._registeredIn) this._autoplayed = false;
-  }
-}
-
-/**
- * Per frame, while `scene` runs: starts `playOnStart` animators that just became live, then advances every live one
- * by `dt` seconds.
- */
-export function updateAnimators(scene: Scene, dt: number): void {
-  if (!scene.running) return;
-  for (const a of scene.query(Animator)) {
-    if (a.playOnStart && !a._autoplayed) {
-      a._autoplayed = true;
-      if (a.play()) {
-        // Its first pose this frame, from the start.
-        a.sample();
-        continue;
-      }
-    }
-    a._advance(dt);
-  }
 }

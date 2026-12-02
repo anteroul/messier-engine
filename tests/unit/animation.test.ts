@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { check, eq, near } from './harness';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
 import { mat4, quat, vec3, type Quat, type Vec3 } from '@root/src/engine/math.ts';
-import { AnimationClip, Animator, sampleChannel, type AnimationChannel } from '@root/src/engine/animation.ts';
+import { AnimationClip, sampleChannel, type AnimationChannel } from '@root/src/engine/animation.ts';
+import { Animator } from '@root/src/engine/animator.ts';
 import { MAX_INFLUENCES, SkinPalettes, relativePath, resolvePath } from '@root/src/engine/skin.ts';
 import { MeshRenderer } from '@root/src/engine/meshRenderer.ts';
 import { Material } from '@root/src/engine/material.ts';
@@ -241,7 +242,7 @@ const loaded = await loadTentacle();
   const data = serializeScene(scene, warnings);
   eq('saving warns about nothing', warnings, []);
   eq('the animator is saved with refs to its clips', (data.objects[0] as { animator?: unknown }).animator, {
-    clip: 'Curl', speed: 0.5, loop: true, playOnStart: true,
+    clip: 'Curl', speed: 0.5, loop: true, playOnStart: true, rootMotion: false, rootBone: '',
     clips: [{ asset: 'tentacle', index: 0 }, { asset: 'tentacle', index: 1 }, { asset: 'tentacle', index: 2 }],
   });
   // What ProjectResources would hand out: the asset loaded again, its resources by index.

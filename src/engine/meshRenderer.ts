@@ -12,6 +12,8 @@ export class MeshRenderer extends Component {
   mesh: Mesh | null = null;
   material: Material | null = null;
   castShadows = true;
+  /** A weight per morph target of the mesh (mesh.morph), sized to it by syncMorphWeights(); empty without targets. */
+  morphWeights: number[] = [];
 
   // The joints of the skin they were resolved for, and the hierarchy version then (any reparenting looks again).
   private _joints: (Transform | null)[] = [];
@@ -30,12 +32,24 @@ export class MeshRenderer extends Component {
     return this._joints;
   }
 
+  /**
+   * The morph weights, first sized to the mesh's targets (the mesh's default weights when the count differs, e.g. a
+   * new mesh). Kept in place otherwise, so animations and the inspector write into the live array.
+   */
+  syncMorphWeights(): number[] {
+    const morph = this.mesh?.morph;
+    const count = morph?.count ?? 0;
+    if (this.morphWeights.length !== count) this.morphWeights = morph ? [...morph.defaultWeights] : [];
+    return this.morphWeights;
+  }
+
   /** Shares the mesh and copies the material, so per-object material edits stay per object. */
   clone(): MeshRenderer {
     const r = new MeshRenderer();
     r.mesh = this.mesh;
     r.material = this.material?.clone() ?? null;
     r.castShadows = this.castShadows;
+    r.morphWeights = [...this.morphWeights];
     r.enabled = this.enabled;
     return r;
   }

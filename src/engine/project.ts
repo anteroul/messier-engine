@@ -7,6 +7,7 @@ import { buildPrimitive } from './primitives';
 import { bytesResolver, isAudioFile, isImageFile, loadAudioClip, loadImageTexture, loadModelFromBytes, type MemoryFile } from './loaders';
 import { AudioClip, type ClipRef } from './audioClip';
 import { applySceneData, collectAssetIds, instantiatePrefab, sceneAssetIds, tagAssetResources, upgradeSceneData, type SceneData, type SceneResources } from './serialize';
+import { isAnimFile, readAnimationClip } from './animFile';
 import { isPrefabFile, readPrefab, type PrefabData } from './prefab';
 import { isObject } from './data';
 
@@ -368,6 +369,10 @@ export class ProjectResources implements SceneResources, PrefabSource {
         const texture = await loadImageTexture(main.name, main.bytes.slice().buffer);
         texture.ref = { asset: assetId, index: 0 };
         this.assets.set(assetId, { meshes: [], textures: [texture], animations: [], model: null });
+      } else if (isAnimFile(main.name)) {
+        const clip = readAnimationClip(main.bytes, asset.name, (w) => warnings.push(w));
+        clip.ref = { asset: assetId, index: 0 };
+        this.assets.set(assetId, { meshes: [], textures: [], animations: [clip], model: null });
       } else {
         const model = await loadModelFromBytes(main.name, main.bytes.slice().buffer, bytesResolver(companions));
         this.assets.set(assetId, { ...tagAssetResources(model, assetId), model });

@@ -10,6 +10,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
 ### Added
 
 - **Skeletal animation:** skinned glTF models now load with their skeletons and bend on the GPU, cast shadows as they
@@ -17,6 +19,42 @@ Add a line under **Unreleased** with every user-visible change.
   keys of translation, rotation and scale) load too: such a model gets an **Animator** on its root, which plays its
   first clip in Play mode. The inspector sets the clip, speed, looping and whether it plays on start; scripts call
   `animator.play('Walk')`. Clips are saved with scenes as references into the model, like its meshes.
+- **Animation blending, layers and state machines:** `animator.crossFade('Run', 0.3)` blends from one clip into
+  another. An animator can run a state machine per layer: parameters (float, int, bool, trigger) that scripts set
+  (`setFloat`, `setTrigger`…), states that play a clip or a 1D blend tree, and transitions with conditions, exit
+  times and crossfades. Layers above the base cover it by their weight, only on the objects under their mask, or
+  add their clips' motion on top (additive). The inspector edits the state machine as JSON (a graph editor comes
+  later), the parameters' defaults, and shows each layer's state during Play.
+- **Timeline animation (engine):** clips can animate any saved number, boolean or color field of an object
+  (`light.intensity`, `material.baseColor`, `shape2d.fillColor`, `active`, a script's parameters…), not only its
+  transform, and blend those like transforms. Clips carry labels and events: `animator.gotoAndPlay('open')`,
+  `gotoAndStop`, `pause` / `resume`, and events that call the method of their name on the object's scripts and emit
+  `animator.animationEvent`; `animator.finished` reports a clip that doesn't loop reaching its end. Clips can be
+  `.anim` assets (JSON, one per file) that load with folder projects; drag one onto an object to add it to its
+  Animator.
+- **Timeline panel:** the **◷ Timeline** tab on the viewport's bottom edge (or **◷** in the toolbar, or `T`) opens a
+  dope sheet under the viewport for the selected object's animator. Scrub the ruler to preview a clip without running the scene (saving, copying and Play keep the objects
+  as they were), make new `.anim` clips, key properties at the playhead, move and delete keys, set their
+  interpolation, and add labels and events (events no script handles are marked). **● Rec** turns every edit to an
+  object under the animator into keys. Clips from models are read-only until **Make editable** copies them. The
+  inspector marks the fields a clip of the object's animator animates (red while recording), with the clips in the
+  label's tooltip. `Ctrl+C` / `Ctrl+X` copy or cut the selected keys and `Ctrl+V` pastes them at the playhead, in the
+  same clip or another. **◐ Onion** outlines the poses a few frames before (red) and after (blue) the playhead: 2D
+  shapes and text, mesh boxes and skeleton bones, choosing how many ghosts and how many frames apart.
+
+- **Morph targets:** glTF meshes with blend shapes load with them, and their weights animations load into the
+  model's clips. Each object drawing such a mesh has its own weights (the inspector's **Morph Targets** section, a
+  slider per target; `morphWeights` in scripts and clips), blended on the GPU before skinning, in shadows too.
+- **Root motion:** with the Animator's **Root motion** on, a clip's root bone moving across the ground moves the object
+  instead, so a walk cycle walks (where the object faces, through loops, blends and crossfades), while the bone keeps
+  its place and its height still animates. **Root bone** picks the bone (Auto: the shallowest one a clip moves);
+  scripts read `rootMotionDelta`.
+
+### Changed
+
+- The **Assets** panel moved from under the hierarchy to a dock under the viewport, which it shares with the timeline
+  (one at a time). Tabs on the viewport's bottom edge, **▤ Assets** and **◷ Timeline**, switch between them or hide
+  the dock; the hierarchy gets the whole left column.
 
 ## [0.9.0] - 2026-11-28
 
@@ -218,7 +256,8 @@ First version.
 
 - The script editor's caret drifted from the highlighted text.
 
-[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/anteroul/messier-engine/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/anteroul/messier-engine/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/anteroul/messier-engine/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/anteroul/messier-engine/compare/v0.6.0...v0.7.0

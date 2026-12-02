@@ -25,6 +25,7 @@ import type { SkyMode } from './sky';
 import { FrameGraph, type RenderTarget, type TextureHandle } from './frameGraph';
 import { DrawList, OBJECT_FLOATS, type MeshBatch } from './batching';
 import { SkinPalettes } from './skin';
+import { MorphBuffers } from './morph';
 import { GpuTimer } from './gpuTimer';
 import { profiler } from './profiler';
 import { MAX_LOCAL_SHADOW_LAYERS, MAX_SHADOW_CASCADES, assignLocalShadows, computeCascades, type LocalShadowLight } from './shadows';
@@ -216,6 +217,11 @@ export class Renderer {
   private jointBuffer: GPUBuffer | null = null;
   private jointCapacity = 0;
   private readonly skins = new SkinPalettes();
+  /** Morph target deltas (the object group's binding 2, kept across frames) and morphing instances' weights (3). */
+  private morphDeltaBuffer: GPUBuffer | null = null;
+  private morphWeightBuffer: GPUBuffer | null = null;
+  private morphWeightCapacity = 0;
+  private readonly morphs = new MorphBuffers();
   private readonly drawList = new DrawList();
 
   private overlayBuffer: GPUBuffer | null = null;
@@ -303,6 +309,8 @@ export class Renderer {
       entries: [
         { binding: 0, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: OBJECT_SIZE } },
         { binding: 1, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: 64 } },
+        { binding: 2, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: 16 } },
+        { binding: 3, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: 4 } },
       ],
     });
     this.shadowFrameLayout = device.createBindGroupLayout({
@@ -706,9 +714,17 @@ export class Renderer {
     return m.gpu.bindGroup;
   }
 
-  /** The object and joint storage buffers, grown to hold `objects` instances and `joints` matrices. */
+  /**
+   * The object, joint and morph storage buffers, grown to hold `objects` instances, `joints` matrices and the morph
+   * data (the delta buffer follows MorphBuffers.deltas' size).
+   */
   private ensureObjectCapacity(objects: number, joints: number): void {
-    if (objects <= this.objectCapacity && joints <= this.jointCapacity && this.objectBindGroup) return;
+    const morphs = this.morphs;
+    const deltaBytes = morphs.deltas.byteLength;
+    if (
+      objects <= this.objectCapacity && joints <= this.jointCapacity && morphs.weightCount <= this.morphWeightCapacity &&
+      this.morphDeltaBuffer?.size === deltaBytes && this.objectBindGroup
+    ) return;
     const grow = (n: number, min: number) => Math.max(min, 2 ** Math.ceil(Math.log2(Math.max(1, n))));
     const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
     if (objects > this.objectCapacity || !this.objectBuffer) {
@@ -721,12 +737,25 @@ export class Renderer {
       this.jointBuffer?.destroy();
       this.jointBuffer = this.device.createBuffer({ label: 'joints', size: this.jointCapacity * 64, usage });
     }
+    if (this.morphDeltaBuffer?.size !== deltaBytes) {
+      this.morphDeltaBuffer?.destroy();
+      this.morphDeltaBuffer = this.device.createBuffer({ label: 'morph deltas', size: deltaBytes, usage });
+      // A new buffer has none of the deltas: upload them all.
+      morphs.repacked = true;
+    }
+    if (morphs.weightCount > this.morphWeightCapacity || !this.morphWeightBuffer) {
+      this.morphWeightCapacity = grow(morphs.weightCount, 256);
+      this.morphWeightBuffer?.destroy();
+      this.morphWeightBuffer = this.device.createBuffer({ label: 'morph weights', size: this.morphWeightCapacity * 4, usage });
+    }
     this.objectBindGroup = this.device.createBindGroup({
       label: 'objects',
       layout: this.objectLayout,
       entries: [
         { binding: 0, resource: { buffer: this.objectBuffer } },
         { binding: 1, resource: { buffer: this.jointBuffer } },
+        { binding: 2, resource: { buffer: this.morphDeltaBuffer } },
+        { binding: 3, resource: { buffer: this.morphWeightBuffer } },
       ],
     });
   }
@@ -953,6 +982,9 @@ export class Renderer {
     // Skinned renderers' joint matrices (and last frame's, for motion vectors), and their posed bounds for culling.
     this.skins.prepare(draws, taa && this.historyValid);
     list.skins = this.skins.count > 0 ? this.skins : null;
+    // Morphing renderers' weights (and the deltas of meshes drawn with targets for the first time), and their bounds.
+    this.morphs.prepare(draws, taa && this.historyValid);
+    list.morphs = this.morphs.weightCount > 1 ? this.morphs : null;
     list.build(draws, viewProj, camera.position, [...cascades.map((c) => c.viewProj), ...localViews], this.frustumCulling);
     if (taa) {
       // Where each renderer was this frame, for the next frame's motion vectors.
@@ -968,6 +1000,10 @@ export class Renderer {
     this.ensureObjectCapacity(list.objectCount, this.skins.count);
     if (list.objectCount > 0) device.queue.writeBuffer(this.objectBuffer!, 0, list.objects, 0, list.objectCount * OBJECT_FLOATS);
     if (this.skins.count > 0) device.queue.writeBuffer(this.jointBuffer!, 0, this.skins.data, 0, this.skins.count * 16);
+    const morphs = this.morphs;
+    if (morphs.repacked) device.queue.writeBuffer(this.morphDeltaBuffer!, 0, morphs.deltas, 0, morphs.deltaCount * 4);
+    else for (const [start, length] of morphs.uploads) device.queue.writeBuffer(this.morphDeltaBuffer!, start * 4, morphs.deltas, start, length);
+    device.queue.writeBuffer(this.morphWeightBuffer!, 0, morphs.weights, 0, morphs.weightCount);
     for (const b of list.main) this.ensureMesh(b.mesh);
     for (const b of list.transparent) this.ensureMesh(b.mesh);
     for (const casters of list.shadows) for (const b of casters) this.ensureMesh(b.mesh);

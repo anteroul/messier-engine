@@ -28,7 +28,15 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   viewport.
 - **Skeletal animation**: skinned glTF meshes, deformed on the GPU, and their
   animation clips, played by an `Animator` component that imported models get
-  on their root (linear, step and cubic spline keys).
+  on their root (linear, step and cubic spline keys), with crossfades, layers
+  (masked or additive) and state machines with 1D blend trees, and root motion.
+- **Morph targets**: glTF blend shapes blended on the GPU by a weight per
+  target (before skinning), set in the inspector or animated by clips.
+- **Timeline animation**: clips can key any saved number, boolean or color
+  field (a light's intensity, a material's color, `active`, a script's
+  parameters) besides the transform, with labels (`gotoAndPlay('open')`) and
+  events that call script methods. The **Timeline** panel previews, keys and
+  records `.anim` clips in the editor.
 - **Rigid body physics**: a `RigidBody` component with box and sphere
   colliders, dynamic / static / kinematic bodies, friction, restitution,
   damping and sleeping, solved with fixed-step sequential impulses.
@@ -139,6 +147,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 | `G` / `H` | Toggle grid / light and camera helpers |
 | `C` | Look through the scene camera (Play turns this on) |
 | `F2` | Profiler overlay: frame-time graph, CPU time by phase, GPU time per render pass, renderer counters (works during Play) |
+| `T` | Timeline: preview, key and record the clips of the selected object's animator (drag the ruler to scrub, keys to move them, Ctrl+wheel to zoom, Del deletes keys, Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste keys at the playhead) |
 | `Esc` | Deselect |
 | `?` | Shortcut overview |
 
@@ -172,7 +181,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
     ☰ menu shows the folder's name. The next visit offers to reopen it (the
     browser asks for permission again).
   - **Assets sync live.** Anything copied into `assets/`, from the file manager
-    or another program, shows up in the **Assets** panel (under the hierarchy)
+    or another program, shows up in the **Assets** panel (under the viewport; its **▤ Assets** tab shows and hides it)
     within a second, loaded and ready to drag into the viewport (models and
     sounds), onto an object (images become its texture) or onto the sky.
     Changing a file reloads it everywhere it's used. Every asset gets a `.meta`
@@ -247,7 +256,25 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   to about 3 m and placed on the ground. Sound files (`.wav`, `.mp3`, `.ogg`,
   `.flac`, `.m4a`) become an object with an *Audio Source* playing them. A model
   with animations gets an *Animator* on its root that plays its first clip in
-  Play mode; pick another *Clip* or change *Speed* and *Loop* there. An
+  Play mode; pick another *Clip* or change *Speed* and *Loop* there. *Root motion*
+  makes a walk cycle move the object instead of its root bone (*Root bone*
+  picks which one). A mesh with morph targets gets a *Morph Targets* section
+  with a slider per target.
+- **Timeline:** the **◷ Timeline** tab at the viewport's bottom right (or **◷** in the toolbar, or `T`) shows and hides the dope sheet for the selected object's
+  animator (or its nearest ancestor's). **＋ Clip** makes a new `.anim` clip
+  (and the animator, if there's none). Drag the ruler to scrub: the viewport
+  shows the pose without running the scene, and saving keeps the objects as
+  they were. With **● Rec** on, moving or editing anything under the animator
+  keys it at the playhead (a first key also gets one at frame 0 with the old
+  value). Double-click a property's row to key it, drag keys to move them,
+  right-click for interpolation, and right-click the ruler to add labels and
+  events (an event no script handles is marked red). The inspector marks the
+  fields the animator's clips animate (red while recording). A model's clips are
+  read-only until **Make editable** copies one into an `.anim`. `Ctrl+C` /
+  `Ctrl+X` copy or cut the selected keys and `Ctrl+V` pastes them at the
+  playhead, in the same clip or another. **◐ Onion** outlines the poses a few
+  frames before (red) and after (blue) the playhead: 2D shapes and text, mesh
+  boxes and skeleton bones. An
   image dropped without a model becomes the sky. Images and sounds are saved in
   the project like models, and so are textures loaded into a material.
 - **Play mode:** behaviours (Rotator, Bobber, Orbiter, LightPulse, ColorCycle)
@@ -503,7 +530,11 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   transform.ts          Transform: hierarchy, cached local/world matrices, world-space helpers
   component.ts          Component base class; meshRenderer.ts: MeshRenderer
   skin.ts               Skins (joints, weights, inverse bind matrices), joint palettes and posed bounds, name paths
-  animation.ts          AnimationClip (keyframe channels, sampling) and the Animator component
+  morph.ts              Morph targets (blend shapes) and the frame's delta and weight buffers
+  animation.ts          AnimationClip (keyframe channels, labels, events, sampling)
+  animatedFields.ts     What channels can animate besides transforms (fields, script parameters)
+  animFile.ts           .anim assets: one clip per JSON file
+  animator.ts           Animator: crossfades, layers (masks, additive), state machines, blend trees
   behaviours.ts         Behaviour (lifecycle hooks) and the built-in behaviours
   signal.ts time.ts     Typed signals; Time (frame timing, fixed-step accumulator)
   camera.ts             Camera (the view the renderer draws from) and CameraComponent (scene cameras)
@@ -532,8 +563,10 @@ src/editor/             Editor UI (plain DOM, no framework)
   scriptsView.ts        Scripts tab: script list, problems, usages, reference
   codeEditor.ts         Textarea-over-highlight code editor (indent, comments, error markers)
   gizmo.ts              Move/rotate/scale manipulator (picking + dragging + drawing)
+  timeline.ts clipEditing.ts  Timeline panel (dope sheet, preview, record mode) and its clip edits
+  onionSkin.ts          Timeline ghosts: outlines of the poses around the playhead
   hierarchy.ts inspector.ts ui.ts history.ts orbitControls.ts editor.css
-public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb)
+public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb, tentacle.glb, blob.glb)
 src/materialLab/        The Material Lab example project's scenes and scripts
 examples/Demo/          The demo project as a project folder, its own git repository (npm run generate:demo; ignored)
 examples/MaterialLab/   The Material Lab project folder, its own git repository (npm run generate:materials; ignored)
@@ -591,8 +624,9 @@ The tests need a working Vulkan driver. On NixOS that means
   emissive textures (first UV set), emissive (plus
   `KHR_materials_emissive_strength`), alpha mask, double-sided,
   `KHR_materials_unlit`, `KHR_lights_punctual`, cameras, skins (four joints per
-  vertex) and animations of translation, rotation and scale. **Not supported:**
-  morph targets, stored tangents (normal maps derive them per pixel),
+  vertex), morph targets (position and normal offsets, `extras.targetNames`) and
+  animations of translation, rotation, scale and morph weights. **Not supported:**
+  morphed tangents and UVs, stored tangents (normal maps derive them per pixel),
   a second UV set, texture transforms, Draco/meshopt/Basis compression (the loader reports a
   clear error).
 - **OBJ/MTL:** `v/vt/vn/f` (polygons are fan-triangulated, negative indices

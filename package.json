@@ -1,6 +1,6 @@
 {
   "name": "messier-engine",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Browser-based WebGPU 3D engine with dynamic lights, glTF/OBJ loading and a real-time scene editor",
   "license": "PolyForm-Shield-1.0.0",
   "private": true,
@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "generate:sample": "node scripts/generate-sample-glb.mjs",
     "generate:skinned": "node scripts/generate-skinned-glb.mjs",
+    "generate:morph": "node scripts/generate-morph-glb.mjs",
     "generate:demo": "node scripts/generate-demo-project.mjs",
     "generate:materials-glb": "node scripts/generate-material-glb.mjs",
     "generate:materials": "node scripts/generate-material-lab.mjs",
