@@ -7,7 +7,7 @@ import { loadModelAsset, loadImageAsset } from '@root/src/engine/loaders/index.t
 import { Texture } from '@root/src/engine/material.ts';
 import {
   MemoryFolder, TSCONFIG_PATH, TSCONFIG_TEXT, TYPES_PATH, diffSnapshots, listFiles, loadProjectFolder, readMeta, snapshotFolder, writeProjectFolder,
-  writeTypeFiles, folderResolver,
+  writeTypeFiles, folderResolver, GITIGNORE_PATH,
 } from '@root/src/engine/projectFolder.ts';
 
 // The project folder format, against an in-memory folder.
@@ -144,7 +144,8 @@ async function sampleProject(): Promise<Project> {
 // ---- script types for code editors
 {
   const io = new MemoryFolder();
-  eq('types and a tsconfig.json are added', await writeTypeFiles(io, 'v1'), [TYPES_PATH, TSCONFIG_PATH]);
+  eq('types, a tsconfig.json and a .gitignore are added', await writeTypeFiles(io, 'v1'), [TYPES_PATH, TSCONFIG_PATH, GITIGNORE_PATH]);
+  eq('the .gitignore leaves the types out', new TextDecoder().decode(await io.read(GITIGNORE_PATH)).split('\n').filter((l) => l && !l.startsWith('#')), ['.messier/']);
   eq('the same types again: nothing to write', await writeTypeFiles(io, 'v1'), []);
   await io.write(TSCONFIG_PATH, '{ "mine": true }');
   eq('another version replaces the types but keeps the user\'s tsconfig.json', await writeTypeFiles(io, 'v2'), [TYPES_PATH]);

@@ -306,7 +306,7 @@ Engine.step(dt)                         src/engine/engine.ts
   and `applyChanges()` (re)loads assets, swaps new meshes/textures/clips into live objects, and takes scripts, scenes
   and `project.json` edited outside. Folder work is serialized through `enqueue()`, and the editor's own writes are
   reported with `noteWrite()` so they don't echo back. Every folder the editor writes or opens also gets the script
-  types: `.messier/messier.d.ts` (rewritten when it differs) and a `tsconfig.json` (only if missing), via
+  types: `.messier/messier.d.ts` (rewritten when it differs), a `tsconfig.json` and a `.gitignore` that leaves `.messier/` out (both only if missing), via
   `writeTypeFiles()`. The declarations come from `scripts/messier-types.mjs`, which bundles the engine's types with
   the TypeScript API (System-module `outFile`, renamed to `messier/engine/*` plus a `declare module "messier"`);
   `scripts/types-plugin.mjs` serves them in dev and emits `messier.d.ts` in builds, and the editor fetches that. A browser project (first visit, other browsers, old files)
@@ -545,16 +545,16 @@ editor opens it through the normal project load on a first visit (kept in the br
 same project as a folder. `examples/` is ignored by the engine repository: `examples/Demo/` is a git repository of its
 own (the generator keeps its `.git`), so commit demo changes there. After changing a builder, a demo script or a sample model, run `npm run generate:demo` (and commit in `examples/Demo/`):
 `tests/unit/demo-project.test.ts` writes a fresh copy to `tests/.out/demo-folder` (opens it, type-checks its scripts)
-and, when `examples/Demo/` exists, compares every file and fails while it's stale. Changing the engine's public API
-changes `examples/Demo/.messier/messier.d.ts` too, so regenerate after that as well; the same test type-checks the
-demo scripts against it with `tsc`. Keep the builders deterministic (`seeded()`, no
+and, when `examples/Demo/` exists, compares every project file and fails while it's stale. The example repositories
+don't track `.messier/messier.d.ts` (their `.gitignore` leaves it out, like any project's), so the comparison skips it;
+the test type-checks the demo scripts against freshly built types with `tsc`. Keep the builders deterministic (`seeded()`, no
 `Math.random` or dates at build time).
 
 **Change the Material Lab example.** `buildMaterialLabProject()` (`src/materialLab/`, engine-only) builds
 `examples/MaterialLab/`, a second example project (its own git repository, like `examples/Demo/`) that shows the
 material maps. Its textured meshes and materials all come from `public/models/material-lab.glb`, whose textures are
 procedural (`scripts/generate-material-glb.mjs`, `npm run generate:materials-glb`); the builders only lay them out. After
-changing either, or the engine's public API, run `npm run generate:materials` and commit in `examples/MaterialLab/`.
+changing either, run `npm run generate:materials` and commit in `examples/MaterialLab/`.
 `tests/unit/material-lab.test.ts` plays both scenes, checks every map resolves after a folder round trip and fails
 while the folder is stale. The example generators share `scripts/example-project.mjs`.
 
@@ -563,8 +563,8 @@ primitives) builds `examples/TwilightHeist/` (its own git repository), a stealth
 materials. Its `Heist` script detects the thief by the same rule the renderer shadows by: a ray from each tower lamp
 blocked by anything that casts a shadow (opaque and `castShadows`), so keep lamp housings `castShadows = false` and
 keep the shadow-casting lights within the point/spot shadow budget (four spots and one point light now). Walls are
-the boxes of leaf meshes under `Solid` that stand on the ground. After changing the builder, its scripts or the
-engine's public API, run `npm run generate:heist` and commit in `examples/TwilightHeist/`;
+the boxes of leaf meshes under `Solid` that stand on the ground. After changing the builder or its scripts, run
+`npm run generate:heist` and commit in `examples/TwilightHeist/`;
 `tests/unit/twilight-heist.test.ts` plays it (walking, coins, being seen, hiding in a shadow, getting caught,
 escaping) and fails while the folder is stale.
 
@@ -574,8 +574,8 @@ pufferfish and jellyfish from `blob.glb`, the rest from primitives. Its own clip
 `clips.ts` and saved as `.anim` assets (`assets/animations/`, fixed ids); the animators' state machines, blend trees
 and layers are set up in `scene.ts`. Scripts only steer and set parameters and triggers, and answer clip events
 (`thrust`, `pulse`, `opened`). Groups aren't saved with scenes, so scripts join theirs in `start()` (the squids and
-the manta join `big`); schools are found by their parent object. After changing the builder, its scripts, the two
-sample models or the engine's public API, run `npm run generate:aquarium` and commit in `examples/Aquarium/`;
+the manta join `big`); schools are found by their parent object. After changing the builder, its scripts or the two
+sample models, run `npm run generate:aquarium` and commit in `examples/Aquarium/`;
 `tests/unit/aquarium.test.ts` plays it for 32 seconds (it runs `updateAnimators` in its frame loop, unlike the other
 example tests) and checks every feature really drives its creature, and fails while the folder is stale.
 

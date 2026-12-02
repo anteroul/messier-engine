@@ -171,7 +171,8 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
       models/ship.glb
       models/ship.glb.meta   the file's id, which scenes refer to
     tsconfig.json         lets VS Code check scripts against…
-    .messier/messier.d.ts …the types of the 'messier' module
+    .messier/messier.d.ts …the types of the 'messier' module (rewritten by the editor)
+    .gitignore            leaves .messier/ out of version control
   ```
 
   The **☰** menu creates (**New Project…**), opens (`Ctrl+O`) and saves
@@ -196,7 +197,9 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
     `'messier'` module scripts import from) and a `tsconfig.json` using it, so
     VS Code type-checks and autocompletes scripts. The types are updated when
     the project opens in another version; an existing `tsconfig.json` is left
-    alone.
+    alone. The editor also adds a `.gitignore` (unless there is one) that keeps
+    `.messier/` out of git: the editor writes it again, so a fresh clone gets
+    its types the first time it's opened.
   - **Export** (☰ → **Export to Folder…** or **Export as .zip**) writes a copy
     of the project, script types included, without moving the editor to it.
   - Folders need the File System Access API: Chrome or Edge. The first visit

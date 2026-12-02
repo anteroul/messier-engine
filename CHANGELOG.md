@@ -28,6 +28,9 @@ Add a line under **Unreleased** with every user-visible change.
   did. Rapier adds about 4.5 MB (1.8 MB gzipped) to the editor and to every built game; built games carry its Apache
   2.0 license in their runtime, and the editor build ships it as `THIRD-PARTY-LICENSES.txt`.
 - New scenes solve physics with 4 iterations per step instead of 10 (saved scenes keep theirs).
+- Project folders get a `.gitignore` (when they have none) that keeps `.messier/` out of version control: the editor
+  writes the script types there again whenever it opens the project, so they no longer need committing, and engine
+  updates no longer change every project's files.
 - Scripting API: `RigidBody.sleepTime` is gone (Rapier decides when bodies sleep). Code that steps scenes with rigid
   bodies outside an `Engine` must `await initPhysics()` first; `Engine.create()` does it.
 
