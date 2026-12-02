@@ -10,6 +10,33 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- The Assets panel shows previews: models and prefabs rendered on a transparent background, images scaled down and
+  sounds as their waveform. A size slider in its title bar resizes them, from a list (all the way left) to large icons.
+  `Renderer.renderToPixels()` renders a scene into an image offscreen, and `RenderOptions.target` into any texture.
+- **Aquarium**, a new example project (`examples/Aquarium/`, `npm run generate:aquarium`): a reef under water whose
+  creatures show off the animation system. Squids with skinned tentacle arms jet through state machines whose clips
+  fire events; neon tetras and angelfish share one set of `.anim` clips (a Swim / Dart blend tree with root motion and
+  an additive fin layer); a manta ray beats its wings on cubic keys; a pufferfish puffs up with morph targets;
+  jellyfish pulse, glow and rise through morph targets, a light channel and an event; and a treasure chest opens on a
+  timeline clip. A camera tours them and explains each one.
+
+### Changed
+
+- **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of
+  Messier's own solver, with a BVH broad phase, so stacks are steadier and scenes with many bodies stay fast. The
+  `RigidBody` component, its settings and scripts that use it (`velocity`, `addForce`, `addImpulse`, `wake()`,
+  `resetState()`, kinematic bodies moved by their transform) work as before, but things don't move exactly as they
+  did. Rapier adds about 4.5 MB (1.8 MB gzipped) to the editor and to every built game; built games carry its Apache
+  2.0 license in their runtime, and the editor build ships it as `THIRD-PARTY-LICENSES.txt`.
+- New scenes solve physics with 4 iterations per step instead of 10 (saved scenes keep theirs).
+- Project folders get a `.gitignore` (when they have none) that keeps `.messier/` out of version control: the editor
+  writes the script types there again whenever it opens the project, so they no longer need committing, and engine
+  updates no longer change every project's files.
+- Scripting API: `RigidBody.sleepTime` is gone (Rapier decides when bodies sleep). Code that steps scenes with rigid
+  bodies outside an `Engine` must `await initPhysics()` first; `Engine.create()` does it.
+
 ## [0.10.0] - 2026-12-02
 
 ### Added

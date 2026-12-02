@@ -1,0 +1,187 @@
+import { Camera, GameObject, Light, Scene, instantiatePrefab, quat, vec3, worldBounds, type Asset, type AudioClip, type Texture } from '../engine';
+import type { Editor } from './editor';
+import { kindOf } from './project';
+
+/** Pixel size thumbnails are made at (square), enough for the largest icons on a 2x display. */
+const SIZE = 192;
+/** Where the camera looks from, toward the model: a three-quarter view from above, like most asset browsers. */
+const VIEW_DIR = vec3.normalize([1, 0.75, 1.25]);
+const FOV = 30;
+
+interface Entry {
+  /** What the thumbnail was made from (the loaded model, texture, clip or prefab file): a new one makes it stale. */
+  source: object;
+  url: string | null;
+}
+
+/**
+ * Preview images of assets for the Assets panel: models and prefabs rendered by the engine's renderer (offscreen, on a
+ * transparent background), images scaled down, sounds as their waveform. Made one at a time between frames and kept
+ * until what they show is reloaded. Animations and other files have none (the panel shows their glyph).
+ */
+export class Thumbnails {
+  private readonly entries = new Map<string, Entry>();
+  private readonly queue: { asset: Asset; source: object }[] = [];
+  private busy = false;
+  /** Called when a thumbnail is ready (or failed), to redraw the panel. */
+  onChange: (() => void) | null = null;
+
+  constructor(private readonly editor: Editor) {}
+
+  /** The thumbnail's URL, or null while it's being made, when there is none, or before the asset has loaded. */
+  get(asset: Asset): string | null {
+    const source = this.sourceOf(asset);
+    if (!source) return null;
+    const e = this.entries.get(asset.id);
+    if (e && e.source === source) return e.url;
+    if (!this.queue.some((q) => q.asset.id === asset.id && q.source === source)) {
+      this.queue.push({ asset, source });
+      this.pump();
+    }
+    return e?.url ?? null;
+  }
+
+  /** Drops thumbnails of assets that are gone. */
+  retain(assets: readonly Asset[]): void {
+    const ids = new Set(assets.map((a) => a.id));
+    for (const id of this.entries.keys()) if (!ids.has(id)) this.entries.delete(id);
+  }
+
+  private sourceOf(asset: Asset): object | null {
+    const pm = this.editor.project;
+    switch (kindOf(asset)) {
+      case 'model':
+        return pm.prefabs.model(asset.id);
+      case 'prefab':
+        return asset.files[0]?.bytes ?? null;
+      case 'image':
+        return pm.texture(asset.id);
+      case 'sound':
+        return pm.audioClip(asset.id);
+      default:
+        return null;
+    }
+  }
+
+  private pump(): void {
+    if (this.busy || !this.queue.length) return;
+    this.busy = true;
+    // Between frames, so a thumbnail never lands in the middle of the editor's own.
+    requestAnimationFrame(async () => {
+      const { asset, source } = this.queue.shift()!;
+      let url: string | null = null;
+      try {
+        url = await this.make(asset, source);
+      } catch (err) {
+        console.warn(`No thumbnail for ${asset.name}: ${(err as Error).message}`);
+      }
+      // A prefab whose models haven't loaded yet renders empty: try again when the panel next asks.
+      if (url || kindOf(asset) !== 'prefab') this.entries.set(asset.id, { source, url });
+      this.busy = false;
+      this.onChange?.();
+      this.pump();
+    });
+  }
+
+  private async make(asset: Asset, source: object): Promise<string | null> {
+    switch (kindOf(asset)) {
+      case 'model':
+        return this.renderObject(() => (source as GameObject).clone());
+      case 'prefab':
+        return this.renderObject((scene) => instantiatePrefab(asset.id, scene, this.editor.project.prefabs));
+      case 'image':
+        return imageThumbnail(source as Texture);
+      case 'sound':
+        return waveformThumbnail(source as AudioClip);
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Renders an object in a scene of its own, lit by a key light, framed by its bounds. Rendered twice, over black and
+   * over white: where the two differ is how much background shows through, which gives the image its alpha.
+   */
+  private async renderObject(build: (scene: Scene) => GameObject | null): Promise<string | null> {
+    const scene = new Scene(this.editor.scene.scripts);
+    const obj = build(scene);
+    if (!obj) return null;
+    scene.add(obj);
+    scene.updateMatrices();
+    const bounds = worldBounds(obj);
+    if (!bounds) return null;
+    const sun = new GameObject('Sun');
+    sun.light = new Light('directional', [1, 0.97, 0.92], 2.6);
+    sun.transform.rotation = quat.lookRotation(vec3.normalize([-0.6, -1, -0.35]));
+    scene.add(sun);
+    scene.ambientColor = [0.75, 0.8, 0.9];
+    scene.ambientIntensity = 0.55;
+    scene.updateMatrices();
+
+    const center = vec3.scale(vec3.add(bounds.min, bounds.max), 0.5);
+    const radius = Math.max(1e-3, vec3.length(vec3.sub(bounds.max, bounds.min)) / 2);
+    const distance = radius / Math.sin(((FOV / 2) * Math.PI) / 180);
+    const camera = new Camera();
+    camera.fovDeg = FOV;
+    camera.target = center;
+    camera.position = vec3.addScaled(center, VIEW_DIR, distance);
+    camera.near = Math.max(1e-3, distance - radius * 1.5);
+    camera.far = distance + radius * 1.5;
+
+    const renderer = this.editor.engine.renderer;
+    const options = { grid: false, screen2D: false };
+    scene.background = [0, 0, 0];
+    const black = await renderer.renderToPixels(scene, camera, SIZE, SIZE, options);
+    scene.background = [1, 1, 1];
+    const white = await renderer.renderToPixels(scene, camera, SIZE, SIZE, options);
+    const out = new ImageData(SIZE, SIZE);
+    const px = out.data;
+    for (let i = 0; i < px.length; i += 4) {
+      // Over black: color × alpha. Over white: color × alpha + (1 − alpha), in every channel.
+      const shown = (white[i] - black[i] + (white[i + 1] - black[i + 1]) + (white[i + 2] - black[i + 2])) / 3;
+      const alpha = Math.max(0, Math.min(255, 255 - shown));
+      px[i + 3] = alpha;
+      if (alpha > 0) for (let c = 0; c < 3; c++) px[i + c] = (black[i + c] * 255) / alpha;
+    }
+    return canvasURL(SIZE, SIZE, (ctx) => ctx.putImageData(out, 0, 0));
+  }
+}
+
+function canvasURL(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void): string | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  draw(ctx);
+  return canvas.toDataURL('image/png');
+}
+
+/** The image scaled to fit, keeping its aspect ratio. */
+function imageThumbnail(texture: Texture): string | null {
+  const { width, height } = texture.source;
+  const scale = Math.min(1, SIZE / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+  return canvasURL(w, h, (ctx) => {
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(texture.source, 0, 0, w, h);
+  });
+}
+
+/** The sound's loudest peaks across its length, mirrored around the middle. */
+function waveformThumbnail(clip: AudioClip): string | null {
+  const w = SIZE, h = Math.round(SIZE / 2);
+  const samples = clip.channels[0];
+  return canvasURL(w, h, (ctx) => {
+    ctx.fillStyle = '#9fd8a8';
+    const per = Math.max(1, Math.floor(samples.length / w));
+    for (let x = 0; x < w; x++) {
+      let peak = 0;
+      for (const ch of clip.channels) {
+        for (let i = x * per, end = Math.min(ch.length, i + per); i < end; i++) peak = Math.max(peak, Math.abs(ch[i]));
+      }
+      const bar = Math.max(1, Math.min(1, peak) * (h - 2));
+      ctx.fillRect(x, (h - bar) / 2, 1, bar);
+    }
+  });
+}

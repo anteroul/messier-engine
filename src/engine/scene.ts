@@ -653,7 +653,7 @@ export class Scene {
   /**
    * Starts or stops running behaviours. Starting wakes every live behaviour (awake, then onEnable; start comes before
    * its first update). Stopping runs onDisable and onDestroy and forgets lifecycle state, so the next start begins
-   * with awake again.
+   * with awake again, and frees the physics simulation.
    */
   setRunning(running: boolean): void {
     if (running === this._running) return;
@@ -671,6 +671,7 @@ export class Scene {
     this._running = false;
     for (const b of all) b._resetLifecycle();
     this._startQueue.length = this._updateList.length = this._fixedList.length = this._lateList.length = 0;
+    this.physics.dispose();
   }
 
   /** One fixed step: start pending behaviours, fixedUpdate, then physics. */

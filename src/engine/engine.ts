@@ -10,6 +10,7 @@ import { draw2d } from './draw2d';
 import { Signal } from './signal';
 import { Time } from './time';
 import { profiler } from './profiler';
+import { initPhysics } from './physics';
 
 export interface FrameInfo {
   dt: number;
@@ -55,7 +56,8 @@ export class Engine {
   private constructor(readonly renderer: Renderer) {}
 
   static async create(canvas: HTMLCanvasElement): Promise<Engine> {
-    return new Engine(await Renderer.create(canvas));
+    const [renderer] = await Promise.all([Renderer.create(canvas), initPhysics()]);
+    return new Engine(renderer);
   }
 
   /** Called every frame after the scene update and before rendering (build overlay here). */

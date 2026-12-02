@@ -1170,7 +1170,7 @@ const exported = await state(async () => {
   const types = await (await (await dir.getDirectoryHandle('.messier')).getFileHandle('messier.d.ts')).getFile();
   return { ok, names: names.sort().join(), scenes: scenes.length, types: types.size > 10000, still: window.editor.project.folderName };
 });
-check('Export to Folder writes a copy with the script types', exported.ok && exported.names === '.messier,assets,project.json,scenes,scripts,tsconfig.json' &&
+check('Export to Folder writes a copy with the script types', exported.ok && exported.names === '.gitignore,.messier,assets,project.json,scenes,scripts,tsconfig.json' &&
   exported.scenes === 7 && exported.types && exported.still === 'ui-project', JSON.stringify(exported));
 
 // The next visit reopens the folder (no prompt: the browser still allows it).

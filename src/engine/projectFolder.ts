@@ -307,6 +307,10 @@ export async function writeProjectFolder(io: FolderIO, project: Project): Promis
 /** The script API's declarations (scripts/messier-types.mjs builds them), for VS Code and other TypeScript editors. */
 export const TYPES_PATH = '.messier/messier.d.ts';
 export const TSCONFIG_PATH = 'tsconfig.json';
+export const GITIGNORE_PATH = '.gitignore';
+
+/** The editor rewrites the types whenever it opens or saves the folder, so version control can leave them out. */
+export const GITIGNORE_TEXT = '# The script types, which the Messier editor writes whenever it opens this project.\n.messier/\n';
 
 /** Type-checks scripts/ against the 'messier' declarations; noEmit, since the editor compiles scripts itself. */
 export const TSCONFIG_TEXT = `${JSON.stringify(
@@ -330,7 +334,8 @@ export const TSCONFIG_TEXT = `${JSON.stringify(
 
 /**
  * Puts the script types into a project folder: `types` as .messier/messier.d.ts (when it differs), and a
- * tsconfig.json unless the folder has one (it may be the user's own). Returns the paths written.
+ * tsconfig.json and a .gitignore leaving the types out unless the folder has them (they may be the user's own).
+ * Returns the paths written.
  */
 export async function writeTypeFiles(io: FolderIO, types: string): Promise<string[]> {
   const written: string[] = [];
@@ -344,9 +349,10 @@ export async function writeTypeFiles(io: FolderIO, types: string): Promise<strin
     await io.write(TYPES_PATH, types);
     written.push(TYPES_PATH);
   }
-  if (!(await io.stat(TSCONFIG_PATH))) {
-    await io.write(TSCONFIG_PATH, TSCONFIG_TEXT);
-    written.push(TSCONFIG_PATH);
+  for (const [path, contents] of [[TSCONFIG_PATH, TSCONFIG_TEXT], [GITIGNORE_PATH, GITIGNORE_TEXT]] as const) {
+    if (await io.stat(path)) continue;
+    await io.write(path, contents);
+    written.push(path);
   }
   return written;
 }

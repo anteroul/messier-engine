@@ -12,6 +12,9 @@ import { vec3 } from '@root/src/engine/math.ts';
 import { applySceneData, serializeScene } from '@root/src/engine/serialize.ts';
 import { Project, ProjectResources } from '@root/src/engine/project.ts';
 import { DEMO_GAMES } from '@root/src/demos/index.ts';
+import { initPhysics } from '@root/src/engine/physics.ts';
+
+await initPhysics();
 
 // Plays the showcase games headlessly through the same phases as Engine.step. Their rules are script source strings,
 // which tsc never sees, so this is what catches a typo in them.

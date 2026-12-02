@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { check, eq } from './harness';
-import { TYPES_PATH, listFiles, loadProjectFolder, writeProjectFolder, writeTypeFiles } from '@root/src/engine/projectFolder.ts';
+import { listFiles, loadProjectFolder, writeProjectFolder, writeTypeFiles } from '@root/src/engine/projectFolder.ts';
 import { spawnSync } from 'node:child_process';
 import { nodeFolder } from './nodeFolder';
 import { ScriptAsset, ScriptLibrary } from '@root/src/engine/scripting.ts';
@@ -66,7 +66,7 @@ if (!existsSync(`${root}/examples/Demo`)) {
   const projectFiles = (await listFiles(saved)).filter((f) => f !== 'README.md' && f !== 'LICENSE');
   eq('examples/Demo has the same files (else run `npm run generate:demo` in the repo root)', projectFiles, files);
   const stale: string[] = [];
-  for (const f of [...files, TYPES_PATH]) {
+  for (const f of files) {
     const a = await fresh.read(f);
     const b = await saved.read(f).catch(() => new Uint8Array());
     if (Buffer.compare(a, b) !== 0) stale.push(f);

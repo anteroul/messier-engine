@@ -2,6 +2,7 @@ import { ASSETS_DIR, dirName, fileName, type Asset } from '../engine';
 import type { Editor } from './editor';
 import { ContextMenu, type MenuEntry } from './contextMenu';
 import { kindOf } from './project';
+import { Thumbnails } from './thumbnails';
 import { button, el } from './ui';
 
 /** dataTransfer type of an asset dragged out of the Assets panel; the value is the asset id. */
@@ -19,6 +20,13 @@ const HINTS = {
   other: 'Used by a model next to it',
 } as const;
 
+/** The size slider's value (0…100) is kept per browser; 0 is the list, anything above a grid of icons. */
+const DEFAULT_SIZE = 30;
+const SIZE_KEY = 'messier.assetIconSize';
+const MIN_ICON = 40;
+const MAX_ICON = 128;
+const iconSize = (value: number) => Math.round(MIN_ICON + ((MAX_ICON - MIN_ICON) * (value - 1)) / 99);
+
 /**
  * The project's imported files: assets/ of a folder project, by directory. New files appear as they're added to the
  * folder (or dropped here). Rows drag into the viewport, the hierarchy and the inspector.
@@ -26,16 +34,25 @@ const HINTS = {
 export class AssetsPanel {
   readonly root: HTMLElement;
   private readonly list: HTMLElement;
+  private readonly thumbnails: Thumbnails;
+  private readonly slider: HTMLInputElement;
   private dirty = true;
 
   constructor(private readonly editor: Editor) {
     this.list = el('div', { class: 'panel-body assets-list', tabindex: '0' });
+    this.thumbnails = new Thumbnails(editor);
+    this.thumbnails.onChange = () => this.markDirty();
+    this.slider = el('input', { type: 'range', class: 'assets-size', min: 0, max: 100, step: 1, 'aria-label': 'Icon size' });
+    this.slider.title = 'Icon size (all the way left: list)';
+    this.slider.value = String(readSize());
+    this.slider.addEventListener('input', () => this.applySize());
+    this.applySize();
     const importBtn = button('＋ Import', () => this.editor.pickFiles(), 'btn btn-small');
     importBtn.title = 'Import files into the project';
     const close = button('✕', () => this.editor.toggleAssets(false), 'btn btn-small');
     close.title = 'Hide the assets';
     this.root = el('section', { id: 'assets-panel', class: 'assets-panel', 'aria-label': 'Assets' }, [
-      el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Assets' }), el('div', { class: 'group' }, [importBtn, close])]),
+      el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Assets' }), el('div', { class: 'group' }, [this.slider, importBtn, close])]),
       this.list,
     ]);
     // Files dropped here are imported without being placed in the scene; an object from the hierarchy becomes a prefab.
@@ -77,12 +94,32 @@ export class AssetsPanel {
 
   setVisible(visible: boolean): void {
     this.root.hidden = !visible;
+    // Thumbnails are only made while the panel shows.
+    if (visible) this.markDirty();
+  }
+
+  private get grid(): boolean {
+    return Number(this.slider.value) > 0;
+  }
+
+  /** The slider moved: a list, or icons of its size (a CSS variable, so resizing doesn't rebuild the rows). */
+  private applySize(): void {
+    const value = Number(this.slider.value);
+    if (this.grid !== this.list.classList.contains('assets-grid')) this.markDirty();
+    this.list.classList.toggle('assets-grid', this.grid);
+    if (value > 0) this.list.style.setProperty('--asset-icon', `${iconSize(value)}px`);
+    try {
+      localStorage.setItem(SIZE_KEY, String(value));
+    } catch {
+      // Private mode: the size just isn't remembered.
+    }
   }
 
   private render(): void {
     this.dirty = false;
     const pm = this.editor.project;
     const assets = [...pm.assets].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+    this.thumbnails.retain(assets);
     const rows: HTMLElement[] = [];
     let lastDir: string | null = null;
     for (const a of assets) {
@@ -105,13 +142,17 @@ export class AssetsPanel {
   private row(a: Asset, depth: number): HTMLElement {
     const kind = kindOf(a);
     const label = a.path ? fileName(a.path) : a.files[0]?.name ?? a.name;
+    const thumb = this.visible ? this.thumbnails.get(a) : null;
+    const icon = thumb
+      ? el('img', { class: 'asset-thumb-img', src: thumb, alt: '', draggable: 'false' })
+      : el('span', { class: 'asset-glyph', text: ICONS[kind] });
     const row = el('div', {
-      class: `asset-row asset-${kind}`,
+      class: `asset-row${this.grid ? ' asset-tile' : ''} asset-${kind}`,
       draggable: kind === 'other' ? undefined : 'true',
       title: `${a.path ? `${ASSETS_DIR}/${a.path}` : label}\n${HINTS[kind]}`,
       'data-asset': a.id,
-    }, [el('span', { class: `asset-icon icon-${kind}`, text: ICONS[kind] }), el('span', { class: 'asset-name', text: label })]);
-    row.style.paddingLeft = `${10 + depth * 12}px`;
+    }, [el('span', { class: `asset-icon icon-${kind}` }, [icon]), el('span', { class: 'asset-name', text: label })]);
+    if (!this.grid) row.style.paddingLeft = `${10 + depth * 12}px`;
     row.addEventListener('dragstart', (e) => {
       e.dataTransfer?.setData(ASSET_MIME, a.id);
       e.dataTransfer?.setData('text/plain', label);
@@ -168,6 +209,15 @@ export class AssetsPanel {
       },
     );
     return entries;
+  }
+}
+
+function readSize(): number {
+  try {
+    const v = Number(localStorage.getItem(SIZE_KEY) ?? DEFAULT_SIZE);
+    return Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : DEFAULT_SIZE;
+  } catch {
+    return DEFAULT_SIZE;
   }
 }
 

@@ -17,11 +17,15 @@
     "generate:materials-glb": "node scripts/generate-material-glb.mjs",
     "generate:materials": "node scripts/generate-material-lab.mjs",
     "generate:heist": "node scripts/generate-twilight-heist.mjs",
+    "generate:aquarium": "node scripts/generate-aquarium.mjs",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.54",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-simd-compat": "^0.21.0"
   }
 }

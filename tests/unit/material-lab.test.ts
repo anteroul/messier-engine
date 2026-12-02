@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { check, eq } from './harness';
 import { nodeFolder } from './nodeFolder';
-import { TYPES_PATH, listFiles, loadProjectFolder, writeProjectFolder, writeTypeFiles } from '@root/src/engine/projectFolder.ts';
+import { listFiles, loadProjectFolder, writeProjectFolder, writeTypeFiles } from '@root/src/engine/projectFolder.ts';
 import { Script, ScriptAsset, ScriptLibrary } from '@root/src/engine/scripting.ts';
 import { TEXTURE_SLOTS } from '@root/src/engine/material.ts';
 import type { Scene } from '@root/src/engine/scene.ts';
@@ -148,7 +148,7 @@ if (!existsSync(`${root}/examples/MaterialLab`)) {
   const projectFiles = (await listFiles(saved)).filter((f) => f !== 'README.md' && f !== 'LICENSE');
   eq('examples/MaterialLab has the same files (else run `npm run generate:materials` in the repo root)', projectFiles, files);
   const stale: string[] = [];
-  for (const f of [...files, TYPES_PATH]) {
+  for (const f of files) {
     const a = await fresh.read(f);
     const b = await saved.read(f).catch(() => new Uint8Array());
     if (Buffer.compare(a, b) !== 0) stale.push(f);
