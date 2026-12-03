@@ -45,6 +45,13 @@ Add a line under **Unreleased** with every user-visible change.
   world: `fixed`, `hinge`, `ball`, `slider` or `spring`, with limits and a motor for hinges and sliders. The editor
   draws the selected joint's anchor and axis.
 
+- Character controller: a `CharacterController` component (**+ Add… → Character Controller**) moves an upright
+  capsule by `move(delta)` from a script, sliding along walls, walking up steps (`stepHeight`) and slopes
+  (`slopeLimit`), snapping to the ground and pushing dynamic bodies; `isGrounded`, `velocity` and `hits` tell the
+  script how it went. Rigid bodies collide with it and triggers notice it. Built on Rapier's character controller.
+- Physics ray casts: `scene.physics.raycast(origin, direction, { maxDistance, mask, ignore })` returns the first body
+  or character along a ray.
+
 ### Changed
 
 - **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of

@@ -169,6 +169,21 @@ await page.keyboard.press('KeyZ');
 await page.keyboard.up('Control');
 check('undo add joint', (await state(() => window.editor.selected.components.some((c) => 'motorForce' in c))) === false);
 await state(() => { window.editor.selected.rigidBody.isTrigger = false; });
+await page.select('#inspector select.add-behaviour', 'character');
+await sleep(50);
+const characterAdded = await state(() => {
+  const cc = window.editor.selected.components.find((c) => 'stepHeight' in c);
+  return { radius: cc?.radius, height: cc?.height, warns: document.querySelector('#inspector')?.innerText.includes('will fight') };
+});
+check('add a character controller, fitted to the mesh (and warned about the rigid body)', characterAdded.radius === 0.5 && characterAdded.height === 1 && characterAdded.warns, JSON.stringify(characterAdded));
+await page.evaluate(() => [...document.querySelectorAll('#inspector .section-header')].find((h) => h.textContent.startsWith('Character'))?.scrollIntoView());
+await sleep(50);
+await page.screenshot({ path: `${OUT}/ui-character.png` });
+await page.$eval('#gpu-canvas', (e) => e.focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
+check('undo add character controller', (await state(() => window.editor.selected.components.some((c) => 'stepHeight' in c))) === false);
 
 // --- Scripts: create from the inspector, edit in the Scripts tab, attach
 await page.click('.add-menu summary');

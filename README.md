@@ -41,7 +41,8 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   `RigidBody` component with box, sphere, capsule, convex hull and triangle
   mesh colliders, triggers, collision layers, collision and trigger events
   for scripts, joints (fixed, hinge, ball, slider, spring, with limits and
-  motors), dynamic / static /
+  motors), a character controller (walls, steps, slopes, pushing), ray
+  casts, dynamic / static /
   kinematic bodies, friction, restitution, damping and sleeping, with a BVH
   broad phase, at a fixed step.
 - **Skies**: a gradient sky with a sun that follows the scene's directional
@@ -327,6 +328,8 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   with* choose what it meets. Add a *Joint* from the inspector's **+ Add…**
   menu: it connects the body to another object's (*Connected to*, a path) or
   to the world, and the selected object's anchor and axis are drawn in orange.
+  A *Character Controller* (also from **+ Add…**) is for players and NPCs:
+  scripts move it with `move()` instead of it being simulated.
   - **Dynamic** bodies fall and collide.
   - **Static** bodies never move.
   - **Kinematic** bodies follow their transform, for example when driven by a

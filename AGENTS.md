@@ -102,7 +102,12 @@ Engine.step(dt)                         src/engine/engine.ts
   the bodies, anchored at the bodies' current poses (a joint to the world gets a fixed anchor body); a change of type,
   bodies or anchors rebuilds one, limits and motors update in place. Rapier measures the second body against the
   first, so motor speeds and limits are mirrored, and a motor is only configured when it has force (a zero-velocity
-  motor with no force cap locks the joint). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
+  motor with no force cap locks the joint). A `CharacterController` (`characterController.ts`) is a kinematic body with
+  an upright capsule and a Rapier `KinematicCharacterController`; `move()` runs between steps
+  (`PhysicsWorld.moveCharacter()`), moving the body and the object at once, so it works from `update`. Rapier's scene
+  queries (controller moves, `raycast()`) see the broad phase of the last step: `prepare()` brings the world up to date
+  without stepping (`h = 0`, which leaves forces for the step) when a character moves before the first step. Pairs
+  and events treat a character like a non-trigger body (`Collision.rigidBody` is null). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
   scene with rigid bodies without an Engine (tests) must await it first, or `step()` throws. A `PhysicsWorld` keeps a
   Rapier world (created on the first step, freed by `dispose()`, which `Scene.setRunning(false)` and `reset()` call)
   with a body and a collider per live `RigidBody`. It's stepped once per fixed step by `Scene.fixedUpdate` (after

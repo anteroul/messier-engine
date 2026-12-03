@@ -1,5 +1,6 @@
 import * as RAPIER from '@dimforge/rapier3d-simd-compat';
 import { Behaviour } from './behaviours';
+import { CharacterController, type ControllerHit } from './characterController';
 import { Component } from './component';
 import { Joint } from './joint';
 import { resolvePath } from './skin';
@@ -9,7 +10,7 @@ import type { GameObject, Scene } from './scene';
 
 // Rigid body dynamics on Rapier (rapier.rs, WebAssembly): box, sphere, capsule, convex hull and triangle mesh colliders,
 // friction, restitution and sleeping, triggers and collision layers, collision and trigger events for behaviours,
-// and joints (joint.ts). The RigidBody component is the API; each scene's PhysicsWorld keeps a Rapier world that mirrors the live
+// joints (joint.ts), character controllers (characterController.ts) and ray casts. The RigidBody component is the API; each scene's PhysicsWorld keeps a Rapier world that mirrors the live
 // bodies and is synced every fixed step: poses are read from the GameObject transforms (a pose changed outside the
 // simulation teleports the body) and written back, so gizmo edits and behaviours (for kinematic bodies) act on the
 // simulation directly. Rapier is loaded once, asynchronously (initPhysics()).
@@ -29,13 +30,34 @@ export const ALL_LAYERS = (1 << LAYER_COUNT) - 1;
 export interface Collision {
   /** The other object. */
   gameObject: GameObject;
-  rigidBody: RigidBody;
+  /** Its rigid body, or null for a character controller. */
+  rigidBody: RigidBody | null;
   /** A contact point in world space (on enter; the other body's position on exit). */
   point: Vec3;
   /** Unit normal at the contact, pointing from the other body toward this one (zero on exit). */
   normal: Vec3;
   /** This body's velocity minus the other's, at the time (m/s). */
   relativeVelocity: Vec3;
+}
+
+/** What `PhysicsWorld.raycast()` hit. */
+export interface PhysicsHit {
+  gameObject: GameObject;
+  /** Its rigid body, or null for a character controller. */
+  rigidBody: RigidBody | null;
+  point: Vec3;
+  /** The surface's normal at the point. */
+  normal: Vec3;
+  distance: number;
+}
+
+export interface PhysicsRaycastOptions {
+  /** How far to look (default: no limit). */
+  maxDistance?: number;
+  /** Layers to hit (default: all). */
+  mask?: number;
+  /** Skip this object's colliders (and its descendants'): a character looking down from inside itself. */
+  ignore?: GameObject | null;
 }
 
 /** Flat meshes (planes) get a slab this thick (half extent) below the surface so things can rest on them. */
@@ -222,7 +244,7 @@ function readPose(obj: GameObject): Pose {
 }
 
 /** Capsule radius and half segment length after scaling (the segment never goes negative). */
-function capsuleSize(rb: RigidBody, s: Readonly<Vec3>): { radius: number; halfHeight: number } {
+function capsuleSize(rb: { radius: number; height: number }, s: Readonly<Vec3>): { radius: number; halfHeight: number } {
   const radius = Math.max(rb.radius * Math.max(s[0], s[2]), 1e-4);
   return { radius, halfHeight: Math.max(0, (rb.height * s[1]) / 2 - radius) };
 }
@@ -246,6 +268,22 @@ function buildCollider(rb: RigidBody, pose: Pose, mesh: Mesh | null): WorldColli
 /** The object's collider in world space, or null without a rigid body. Uses fresh (not cached) transforms. */
 export function worldCollider(obj: GameObject): WorldCollider | null {
   return obj.rigidBody ? buildCollider(obj.rigidBody, readPose(obj), obj.mesh) : null;
+}
+
+/** A character controller's capsule in world space (it stands along world Y, whatever the object's rotation). */
+export function characterCollider(obj: GameObject): WorldCollider | null {
+  const cc = obj.getComponent(CharacterController);
+  if (!cc) return null;
+  const pose = readPose(obj);
+  const { radius, halfHeight } = capsuleSize(cc, pose.scale);
+  return {
+    shape: 'capsule',
+    center: vec3.add(pose.position, vec3.mul(cc.center, pose.scale)),
+    axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    half: [radius, halfHeight + radius, radius],
+    radius,
+    halfHeight,
+  };
 }
 
 /**
@@ -330,10 +368,25 @@ interface JointLink {
   motor: string;
 }
 
+/** What takes part in contacts: a rigid body or a character controller (which reads like a non-trigger body). */
+type Body = RigidBody | CharacterController;
+
+/** What the world holds for one CharacterController: a kinematic body moved by Rapier's character controller. */
+interface CharacterLink {
+  body: RAPIER.RigidBody;
+  collider: RAPIER.Collider | null;
+  controller: RAPIER.KinematicCharacterController;
+  /** The capsule's settings and world scale it was built with; the controller's settings. A change rebuilds or updates. */
+  shapeKey: string;
+  settings: string;
+  /** Where the last step left it, for its velocity. */
+  last: Vec3;
+}
+
 /** Two bodies touching or overlapping, between their enter and exit events. */
 interface Pair {
-  a: RigidBody;
-  b: RigidBody;
+  a: Body;
+  b: Body;
   /** Their objects, kept: a body that left may be detached by the time its partner hears of it. */
   objA: GameObject;
   objB: GameObject;
@@ -344,7 +397,7 @@ interface PhysicsEvent {
   enter: boolean;
   pair: Pair;
   /** Only this side is told (the other left the simulation). */
-  only: RigidBody | null;
+  only: Body | null;
   /** a's velocity minus b's going into the step (collision enters); otherwise taken when dispatched. */
   velocity?: Vec3;
   /** For a collision enter: the contact (normal from b toward a). */
@@ -365,8 +418,9 @@ export class PhysicsWorld {
   private _events: RAPIER.EventQueue | null = null;
   private readonly _links = new Map<RigidBody, BodyLink>();
   private readonly _joints = new Map<Joint, JointLink>();
-  /** Collider handle → its body, to read Rapier's events. */
-  private readonly _byCollider = new Map<number, RigidBody>();
+  private readonly _characters = new Map<CharacterController, CharacterLink>();
+  /** Collider handle → its body, to read Rapier's events and query results. */
+  private readonly _byCollider = new Map<number, Body>();
   /** Touching / overlapping pairs by `pairKey()`. */
   private readonly _pairs = new Map<string, Pair>();
   private readonly _pending: PhysicsEvent[] = [];
@@ -379,12 +433,14 @@ export class PhysicsWorld {
 
   /** Frees the simulation (it holds WebAssembly memory). The next step builds it again. */
   dispose(): void {
+    for (const link of this._characters.values()) this._world?.removeCharacterController(link.controller);
     this._world?.free();
     this._events?.free();
     this._world = null;
     this._events = null;
     this._links.clear();
     this._joints.clear();
+    this._characters.clear();
     this._byCollider.clear();
     this._pairs.clear();
     this._pending.length = 0;
@@ -393,34 +449,16 @@ export class PhysicsWorld {
 
   /** Advances the simulation by one fixed step of `h` seconds (Scene.fixedUpdate calls it). */
   step(scene: Scene, h: number): void {
-    const live = scene.query(RigidBody);
-    if (!live.length && !this._world) return;
-    if (!rapierReady) throw new Error('Physics is not loaded: await initPhysics() before stepping a scene with rigid bodies');
-    const world = (this._world ??= new RAPIER.World(vec(this.gravity)));
-    const events = (this._events ??= new RAPIER.EventQueue(true));
-    world.gravity = vec(this.gravity);
-    world.timestep = h;
-    world.numSolverIterations = Math.max(1, Math.round(this.iterations));
-
-    // Bodies that left the scene (destroyed, hidden, component removed) leave the world; Rapier wakes what they touched
-    // and removes their joints. What they touched gets its exit events.
-    const seen = new Set<RigidBody>(live);
-    for (const [rb, link] of this._links) {
-      if (seen.has(rb)) continue;
-      this.forget(rb, link, false);
-      world.removeRigidBody(link.body);
-      this._links.delete(rb);
-    }
-    let sceneryMoved = false;
-    for (const rb of live) sceneryMoved = this.sync(world, rb, h) || sceneryMoved;
-    // Moving a static body doesn't wake what rests on it in Rapier; wake everything, as anything may have lost support.
-    if (sceneryMoved) for (const link of this._links.values()) if (link.type === 'dynamic') link.body.wakeUp();
-    this.syncJoints(world, scene);
+    const world = this.prepare(scene, h);
+    if (!world) return;
+    const events = this._events!;
     // Velocities going into the step, for the impact speed of the collisions it finds.
-    const before = new Map<RigidBody, Vec3>();
+    const before = new Map<Body, Vec3>();
     for (const [rb, link] of this._links) if (link.type !== 'static') before.set(rb, vec3.clone(rb.velocity));
+    for (const cc of this._characters.keys()) before.set(cc, vec3.clone(cc.velocity));
 
     world.step(events);
+
 
     let pairs = 0;
     for (const [rb, link] of this._links) {
@@ -443,6 +481,12 @@ export class PhysicsWorld {
       world.contactPairsWith(link.collider, () => pairs++);
     }
     this.contactCount = pairs / 2;
+    for (const [cc, link] of this._characters) {
+      const t = link.body.translation();
+      const position: Vec3 = [t.x, t.y, t.z];
+      cc.velocity = vec3.scale(vec3.sub(position, link.last), 1 / h);
+      link.last = position;
+    }
 
     events.drainCollisionEvents((h1, h2, started) => {
       const a = this._byCollider.get(h1), b = this._byCollider.get(h2);
@@ -455,7 +499,7 @@ export class PhysicsWorld {
         this._pairs.set(key, pair);
         let point: Vec3 | null = null, normal: Vec3 | null = null;
         if (!pair.trigger) {
-          world.contactPair(this._links.get(a)!.collider, this._links.get(b)!.collider, (m, flipped) => {
+          world.contactPair(this.colliderOf(a)!, this.colliderOf(b)!, (m, flipped) => {
             if (normal) return;
             // Rapier's normal points from the first collider toward the second.
             const n = m.normal();
@@ -473,6 +517,166 @@ export class PhysicsWorld {
     this.dispatch();
   }
 
+  /**
+   * Brings the Rapier world up to date with the scene (bodies, characters, joints) without stepping it; null when
+   * there's nothing to simulate. `h` is the coming step (0: none, from moveCharacter(); forces wait for the step).
+   */
+  private prepare(scene: Scene, h: number): RAPIER.World | null {
+    const live = scene.query(RigidBody);
+    const characters = scene.query(CharacterController);
+    if (!live.length && !characters.length && !this._world) return null;
+    if (!rapierReady) throw new Error('Physics is not loaded: await initPhysics() before stepping a scene with rigid bodies');
+    const world = (this._world ??= new RAPIER.World(vec(this.gravity)));
+    this._events ??= new RAPIER.EventQueue(true);
+    world.gravity = vec(this.gravity);
+    if (h > 0) world.timestep = h;
+    world.numSolverIterations = Math.max(1, Math.round(this.iterations));
+
+    // Bodies that left the scene (destroyed, hidden, component removed) leave the world; Rapier wakes what they touched
+    // and removes their joints. What they touched gets its exit events.
+    const seen = new Set<RigidBody>(live);
+    for (const [rb, link] of this._links) {
+      if (seen.has(rb)) continue;
+      this.forget(rb, link.collider?.handle ?? null, false);
+      world.removeRigidBody(link.body);
+      this._links.delete(rb);
+    }
+    let sceneryMoved = false;
+    for (const rb of live) sceneryMoved = this.sync(world, rb, h) || sceneryMoved;
+    // Moving a static body doesn't wake what rests on it in Rapier; wake everything, as anything may have lost support.
+    if (sceneryMoved) for (const link of this._links.values()) if (link.type === 'dynamic') link.body.wakeUp();
+    this.syncCharacters(world, characters);
+    this.syncJoints(world, scene);
+    return world;
+  }
+
+  /** The collider a body has in the world. */
+  private colliderOf(b: Body): RAPIER.Collider | null {
+    return (b instanceof RigidBody ? this._links.get(b)?.collider : this._characters.get(b)?.collider) ?? null;
+  }
+
+  /**
+   * Moves a character controller by `delta`, sliding along what it hits (CharacterController.move() calls it), and
+   * returns the movement made. Its body and the object move at once, so later moves and queries this frame see it.
+   */
+  moveCharacter(scene: Scene, cc: CharacterController, delta: Readonly<Vec3>): Vec3 {
+    if (rapierReady && (!this._world || !this._characters.has(cc))) this.prepare(scene, 0);
+    const link = this._characters.get(cc);
+    if (!this._world || !link?.collider) {
+      cc.gameObject.setWorldPosition(vec3.add(cc.gameObject.worldPosition(), delta));
+      return vec3.clone(delta);
+    }
+    const ctl = link.controller;
+    ctl.computeColliderMovement(link.collider, vec(delta), RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, collisionGroups(cc));
+    const m = ctl.computedMovement();
+    const t = link.body.translation();
+    const position: Vec3 = [t.x + m.x, t.y + m.y, t.z + m.z];
+    link.body.setTranslation(vec(position), true);
+    link.body.setNextKinematicTranslation(vec(position));
+    this._world.propagateModifiedBodyPositionsToColliders();
+    cc.isGrounded = ctl.computedGrounded();
+    const hits: ControllerHit[] = [];
+    for (let i = 0; i < ctl.numComputedCollisions(); i++) {
+      const c = ctl.computedCollision(i);
+      const other = c?.collider ? this._byCollider.get(c.collider.handle) : undefined;
+      if (!c || !other) continue;
+      hits.push({ gameObject: other.gameObject, point: [c.witness1.x, c.witness1.y, c.witness1.z], normal: [c.normal1.x, c.normal1.y, c.normal1.z] });
+    }
+    cc.hits = hits;
+    cc.gameObject.setWorldPosition(position);
+    return [m.x, m.y, m.z];
+  }
+
+  /**
+   * The first collider along a ray from `origin` in `direction` (triggers don't count), or null. Only while the
+   * simulation runs (Play); it sees bodies where the last physics step (or character move) left them.
+   */
+  raycast(origin: Readonly<Vec3>, direction: Readonly<Vec3>, options: PhysicsRaycastOptions = {}): PhysicsHit | null {
+    const world = this._world;
+    if (!world || vec3.length(direction) < 1e-9) return null;
+    const dir = vec3.normalize(direction);
+    const ignore = options.ignore ?? null;
+    const skip = ignore
+      ? (c: RAPIER.Collider) => {
+          for (let o: GameObject | null = this._byCollider.get(c.handle)?.gameObject ?? null; o; o = o.parent) if (o === ignore) return false;
+          return true;
+        }
+      : undefined;
+    const groups = ((ALL_LAYERS << 16) | ((options.mask ?? ALL_LAYERS) & ALL_LAYERS)) >>> 0;
+    const ray = new RAPIER.Ray(vec(origin), vec(dir));
+    const hit = world.castRayAndGetNormal(ray, options.maxDistance ?? 1e9, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups, undefined, undefined, skip);
+    const body = hit ? this._byCollider.get(hit.collider.handle) : undefined;
+    if (!hit || !body) return null;
+    return {
+      gameObject: body.gameObject,
+      rigidBody: body instanceof RigidBody ? body : null,
+      point: vec3.addScaled(origin, dir, hit.timeOfImpact),
+      normal: [hit.normal.x, hit.normal.y, hit.normal.z],
+      distance: hit.timeOfImpact,
+    };
+  }
+
+  /** Builds, moves and drops the kinematic bodies of the scene's live character controllers. */
+  private syncCharacters(world: RAPIER.World, live: readonly CharacterController[]): void {
+    const seen = new Set(live);
+    for (const [cc, link] of this._characters) {
+      if (seen.has(cc)) continue;
+      this.forget(cc, link.collider?.handle ?? null, false);
+      world.removeCharacterController(link.controller);
+      world.removeRigidBody(link.body);
+      this._characters.delete(cc);
+    }
+    for (const cc of live) {
+      const pose = readPose(cc.gameObject);
+      let link = this._characters.get(cc);
+      if (!link) {
+        const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(pose.position[0], pose.position[1], pose.position[2]));
+        link = { body, collider: null, controller: world.createCharacterController(cc.skinWidth), shapeKey: '', settings: '', last: vec3.clone(pose.position) };
+        this._characters.set(cc, link);
+      } else {
+        // Moved by something other than move() (the inspector, a script setting the position): a teleport.
+        const t = link.body.translation();
+        if (vec3.distance(pose.position, [t.x, t.y, t.z]) > 1e-4) {
+          link.body.setTranslation(vec(pose.position), true);
+          link.body.setNextKinematicTranslation(vec(pose.position));
+          link.last = vec3.clone(pose.position);
+        }
+      }
+      const s = pose.scale.map((x) => Number(x.toPrecision(5))) as Vec3;
+      const shapeKey = [...cc.center, cc.radius, cc.height, ...s, cc.layer, cc.collidesWith].join();
+      if (shapeKey !== link.shapeKey) {
+        if (link.collider) {
+          this.forget(cc, link.collider.handle, true);
+          world.removeCollider(link.collider, true);
+        }
+        const { radius, halfHeight } = capsuleSize(cc, s);
+        const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius).setTranslation(cc.center[0] * s[0], cc.center[1] * s[1], cc.center[2] * s[2]);
+        desc.setCollisionGroups(collisionGroups(cc));
+        desc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+        link.collider = world.createCollider(desc, link.body);
+        link.shapeKey = shapeKey;
+        this._byCollider.set(link.collider.handle, cc);
+        world.propagateModifiedBodyPositionsToColliders();
+      }
+      const settings = [cc.skinWidth, cc.stepHeight, cc.slopeLimit, cc.snapToGround, cc.pushBodies, cc.mass, cc.radius].join();
+      if (settings !== link.settings) {
+        const ctl = link.controller;
+        ctl.setOffset(Math.max(1e-3, cc.skinWidth));
+        ctl.setSlideEnabled(true);
+        if (cc.stepHeight > 0) ctl.enableAutostep(cc.stepHeight, Math.max(0.05, cc.radius * 0.5), false);
+        else ctl.disableAutostep();
+        const slope = Math.min(89, Math.max(0, cc.slopeLimit)) * DEG2RAD;
+        ctl.setMaxSlopeClimbAngle(slope);
+        ctl.setMinSlopeSlideAngle(slope);
+        if (cc.snapToGround > 0) ctl.enableSnapToGround(cc.snapToGround);
+        else ctl.disableSnapToGround();
+        ctl.setApplyImpulsesToDynamicBodies(cc.pushBodies);
+        ctl.setCharacterMass(Math.max(1e-3, cc.mass));
+        link.settings = settings;
+      }
+    }
+  }
+
   /** Calls the behaviours' collision and trigger hooks for this step's events, on both objects of each pair. */
   private dispatch(): void {
     const list = this._pending.splice(0);
@@ -486,7 +690,7 @@ export class PhysicsWorld {
         }
         const collision: Collision = {
           gameObject: otherObj,
-          rigidBody: other,
+          rigidBody: other instanceof RigidBody ? other : null,
           point: e.point ? vec3.clone(e.point) : otherObj.worldPosition(),
           normal: e.normal ? (flip ? vec3.scale(e.normal, -1) : vec3.clone(e.normal)) : [0, 0, 0],
           relativeVelocity: e.velocity ? (flip ? vec3.scale(e.velocity, -1) : vec3.clone(e.velocity)) : vec3.sub(self.velocity, other.velocity),
@@ -560,8 +764,8 @@ export class PhysicsWorld {
    * Ends a body's pairs, as exits for the bodies still there (and for it too when it's still in the scene: a rebuilt
    * collider starts its contacts over). Drops its collider's handle.
    */
-  private forget(rb: RigidBody, link: BodyLink, selfToo: boolean): void {
-    if (link.collider) this._byCollider.delete(link.collider.handle);
+  private forget(rb: Body, handle: number | null, selfToo: boolean): void {
+    if (handle !== null) this._byCollider.delete(handle);
     for (const [key, pair] of this._pairs) {
       if (pair.a !== rb && pair.b !== rb) continue;
       this._pairs.delete(key);
@@ -574,7 +778,7 @@ export class PhysicsWorld {
     const pose = readPose(rb.gameObject);
     let link = this._links.get(rb);
     if (link && link.type !== rb.type) {
-      this.forget(rb, link, true);
+      this.forget(rb, link.collider?.handle ?? null, true);
       world.removeRigidBody(link.body);
       this._links.delete(rb);
       link = undefined;
@@ -625,7 +829,7 @@ export class PhysicsWorld {
     ].join();
     if (key !== link.shapeKey) {
       if (link.collider) {
-        this.forget(rb, link, true);
+        this.forget(rb, link.collider.handle, true);
         world.removeCollider(link.collider, true);
       }
       const col = colliderDesc(rb, s, mesh);
@@ -650,12 +854,15 @@ export class PhysicsWorld {
       // Velocities a script or the inspector set (addImpulse included) since the last step.
       if (!vec3.equals(rb.velocity, link.v)) body.setLinvel(vec(rb.velocity), true);
       if (!vec3.equals(rb.angularVelocity, link.w)) body.setAngvel(vec(rb.angularVelocity), true);
-      if (!vec3.equals(rb.force, ZERO)) body.applyImpulse(vec(vec3.scale(rb.force, h)), true);
-      if (!vec3.equals(rb.torque, ZERO)) body.applyTorqueImpulse(vec(vec3.scale(rb.torque, h)), true);
+      if (h > 0 && !vec3.equals(rb.force, ZERO)) body.applyImpulse(vec(vec3.scale(rb.force, h)), true);
+      if (h > 0 && !vec3.equals(rb.torque, ZERO)) body.applyTorqueImpulse(vec(vec3.scale(rb.torque, h)), true);
       if (!rb.sleeping && body.isSleeping()) body.wakeUp();
     }
-    rb.force = [0, 0, 0];
-    rb.torque = [0, 0, 0];
+    // Forces last one step; without one (h = 0, a character moved first) they wait for it.
+    if (h > 0) {
+      rb.force = [0, 0, 0];
+      rb.torque = [0, 0, 0];
+    }
     if (rb.type !== 'dynamic') {
       rb.lastPosition = pose.position;
       rb.lastRotation = pose.rotation;
@@ -751,7 +958,7 @@ function buildJoint(world: RAPIER.World, j: Joint, a: RAPIER.RigidBody, b: RAPIE
 }
 
 /** Rapier's interaction groups for a body: its layer's bit (high 16 bits) and the layers it takes (low 16). */
-function collisionGroups(rb: RigidBody): number {
+function collisionGroups(rb: { layer: number; collidesWith: number }): number {
   const layer = Math.min(LAYER_COUNT - 1, Math.max(0, Math.round(rb.layer)));
   return (((1 << layer) << 16) | (rb.collidesWith & ALL_LAYERS)) >>> 0;
 }
@@ -772,10 +979,10 @@ function notify<K extends 'onCollisionEnter' | 'onCollisionExit' | 'onTriggerEnt
   }
 }
 
-const bodyIds = new WeakMap<RigidBody, number>();
+const bodyIds = new WeakMap<Body, number>();
 let nextBodyId = 1;
 /** The same key for (a, b) and (b, a). */
-function pairKey(a: RigidBody, b: RigidBody): string {
+function pairKey(a: Body, b: Body): string {
   let ia = bodyIds.get(a), ib = bodyIds.get(b);
   if (ia === undefined) bodyIds.set(a, (ia = nextBodyId++));
   if (ib === undefined) bodyIds.set(b, (ib = nextBodyId++));

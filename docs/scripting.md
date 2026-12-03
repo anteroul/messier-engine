@@ -89,7 +89,8 @@ GameObject.instantiate(prefab, parent?); // deep copy into the scene
 GameObject.destroy(obj);
 ```
 
-Built-in components: `MeshRenderer` (mesh, material, castShadows), `Light`, `CameraComponent`, `RigidBody`, `Joint`.
+Built-in components: `MeshRenderer` (mesh, material, castShadows), `Light`, `CameraComponent`, `RigidBody`, `Joint`,
+`CharacterController`.
 `obj.mesh`, `obj.material`, `obj.light`, `obj.camera` and `obj.rigidBody` are shortcuts for them.
 Objects also have `childAdded`, `childRemoved` and `destroyed` signals.
 
@@ -132,6 +133,32 @@ where its bodies are when it's built, so place them first.
 ```ts
 const door = scene.findByName('Door')!;
 door.addComponent(Joint, { type: 'hinge', target: '../Frame', anchor: [-0.5, 0, 0], axis: [0, 1, 0] });
+```
+
+A `CharacterController` moves a player or an NPC as an upright capsule that isn't simulated: it goes where the script
+says, but slides along walls, walks up steps (`stepHeight`) and slopes (`slopeLimit`, degrees), stays on the ground
+going down (`snapToGround`) and pushes dynamic bodies. Gravity and jumping are up to the script. Use it instead of a
+rigid body, not with one.
+
+```ts
+export default class Player extends Script {
+  speed = 4;
+  private _vy = 0;
+  update(dt: number) {
+    const cc = this.object.getComponent(CharacterController)!;
+    if (cc.isGrounded) this._vy = input.pressed('Space') ? 5 : -1; // a little down keeps it grounded
+    else this._vy -= 9.81 * dt;
+    const move = vec3.scale([input.axis('horizontal'), 0, -input.axis('vertical')], this.speed * dt);
+    cc.move([move[0], this._vy * dt, move[2]]); // also: cc.velocity, cc.hits (what this move ran into)
+  }
+}
+```
+
+`scene.physics.raycast(origin, direction, { maxDistance, mask, ignore })` returns the first body or character along a
+ray (triggers don't count) as `{ gameObject, rigidBody, point, normal, distance }`, or null. It works while playing.
+
+```ts
+const below = this.scene.physics.raycast(this.object.worldPosition(), [0, -1, 0], { maxDistance: 2, ignore: this.object });
 ```
 
 ## 2D shapes and text

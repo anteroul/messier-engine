@@ -12,6 +12,7 @@ import {
   type SfxPresetName,
   BEHAVIOURS,
   BODY_TYPES,
+  CharacterController,
   JOINT_TYPES,
   Joint,
   LAYER_COUNT,
@@ -98,6 +99,12 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     Bounciness: 'rigidBody.restitution', Mass: 'rigidBody.mass', 'Use gravity': 'rigidBody.useGravity', 'Linear damping': 'rigidBody.linearDamping',
     'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity', Trigger: 'rigidBody.isTrigger',
     Layer: 'rigidBody.layer', 'Collides with': 'rigidBody.collidesWith',
+  },
+  'Character Controller': {
+    Center: 'characterController.center', Radius: 'characterController.radius', Height: 'characterController.height',
+    'Step height': 'characterController.stepHeight', 'Slope limit °': 'characterController.slopeLimit', 'Snap to ground': 'characterController.snapToGround',
+    'Skin width': 'characterController.skinWidth', 'Push bodies': 'characterController.pushBodies', Mass: 'characterController.mass',
+    Layer: 'characterController.layer', 'Collides with': 'characterController.collidesWith',
   },
   Joint: {
     'Connected to': 'joint.target', Anchor: 'joint.anchor', Axis: 'joint.axis', Limits: 'joint.useLimits', Min: 'joint.limitMin',
@@ -538,16 +545,19 @@ export class InspectorPanel {
     out.push(this.buildRigidBody(obj));
     const joint = obj.getComponent(Joint);
     if (joint) out.push(this.buildJoint(obj, joint));
+    const character = obj.getComponent(CharacterController);
+    if (character) out.push(this.buildCharacter(obj, character));
 
     // --- Behaviours
     const scripts = ed.scene.scripts.scripts;
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source && joint
+      source && joint && character
         ? null
         : el('optgroup', { label: 'Components' }, [
             source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
             joint ? null : el('option', { value: 'joint', text: 'Joint' }),
+            character ? null : el('option', { value: 'character', text: 'Character Controller' }),
           ]),
       el('optgroup', { label: 'Built-in' }, Object.keys(BEHAVIOURS).map((k) => el('option', { value: `builtin:${k}`, text: k }))),
       el('optgroup', { label: 'Scripts' }, [
@@ -560,6 +570,7 @@ export class InspectorPanel {
       addSelect.value = '';
       if (v === 'audio-source') ed.setAudioSource(obj, true);
       else if (v === 'joint') ed.setJoint(obj, true);
+      else if (v === 'character') ed.setCharacterController(obj, true);
       else if (v.startsWith('builtin:')) ed.addBehaviour(obj, createBehaviour(v.slice(8)));
       else if (v.startsWith('script:')) {
         const asset = scripts.find((sc) => `script:${sc.id}` === v);
@@ -977,6 +988,28 @@ export class InspectorPanel {
     });
     this.add({ sync: () => boxes.forEach((b, i) => (b.checked = (rb.collidesWith & (1 << i)) !== 0)) });
     return row('Collides with', el('div', { class: 'layer-mask' }, boxes));
+  }
+
+  private buildCharacter(obj: GameObject, cc: CharacterController): HTMLElement {
+    const ed = this.editor;
+    const s = section('Character Controller', button('✕', () => ed.setCharacterController(obj, false), 'btn btn-small'));
+    const center = vec3Row('Center', () => cc.center, (v) => (cc.center = v), { step: 0.05 });
+    const radius = numberRow('Radius', () => cc.radius, (v) => (cc.radius = v), { step: 0.05, min: 0.01 });
+    const height = numberRow('Height', () => cc.height, (v) => (cc.height = v), { step: 0.05, min: 0.02 });
+    const step = numberRow('Step height', () => cc.stepHeight, (v) => (cc.stepHeight = v), { step: 0.05, min: 0 });
+    const slope = numberRow('Slope limit °', () => cc.slopeLimit, (v) => (cc.slopeLimit = v), { step: 1, min: 0, max: 89 });
+    const snap = numberRow('Snap to ground', () => cc.snapToGround, (v) => (cc.snapToGround = v), { step: 0.05, min: 0 });
+    const skin = numberRow('Skin width', () => cc.skinWidth, (v) => (cc.skinWidth = v), { step: 0.005, min: 0.001 });
+    const push = checkboxRow('Push bodies', () => cc.pushBodies, (v) => (cc.pushBodies = v));
+    const mass = numberRow('Mass', () => cc.mass, (v) => (cc.mass = v), { step: 1, min: 0.01 });
+    const layer = numberRow('Layer', () => cc.layer, (v) => (cc.layer = Math.round(v)), { step: 1, min: 0, max: LAYER_COUNT - 1, precision: 0 });
+    s.body.append(center.row, radius.row, height.row, step.row, slope.row, snap.row, skin.row, push.row, mass.row, layer.row, this.layerMaskRow(cc));
+    this.add(center.bindings, radius.binding, height.binding, step.binding, slope.binding, snap.binding, skin.binding, push.binding, mass.binding, layer.binding);
+    const hint = obj.rigidBody
+      ? 'This object also has a rigid body: the two will fight. A character uses only the controller.'
+      : 'Scripts move it with move(delta) (it slides along walls, climbs steps and slopes) and read isGrounded.';
+    s.body.append(el('p', { class: 'hint', text: hint }));
+    return s.root;
   }
 
   private buildJoint(obj: GameObject, j: Joint): HTMLElement {

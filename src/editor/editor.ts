@@ -18,8 +18,10 @@ import {
   GameObject,
   Light,
   Material,
+  CharacterController,
   Joint,
   RigidBody,
+  characterCollider,
   resolvePath,
   ScriptAsset,
   Script,
@@ -524,6 +526,36 @@ export class Editor {
     };
     apply(on);
     const label = `${on ? 'Add joint to' : 'Remove joint from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /**
+   * Adds a character controller to `obj`, its capsule fitted around the object's mesh (standing on its base), or
+   * removes the one it has. Undoable.
+   */
+  setCharacterController(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(CharacterController);
+    if (on === !!existing) return;
+    let cc = existing;
+    if (!cc) {
+      cc = new CharacterController();
+      const mesh = obj.mesh;
+      if (mesh) {
+        const h = vec3.sub(mesh.boundsMax, mesh.boundsMin);
+        cc.radius = Math.max(0.05, Math.max(h[0], h[2]) / 2);
+        cc.height = Math.max(cc.radius * 2, h[1]);
+        cc.center = vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5);
+      }
+    }
+    const c = cc;
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !c.attached) obj.attachComponent(c, index);
+      else if (!attach && c.attached) obj.detachComponent(c);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add character controller to' : 'Remove character controller from'} ${obj.name}`;
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
   }
 
@@ -1479,6 +1511,8 @@ export class Editor {
     if (sel) {
       const col = worldCollider(sel);
       if (col) for (const line of colliderWireframe(col)) overlay.polyline(line, COLLIDER_COLOR, 1.5, true);
+      const capsule = characterCollider(sel);
+      if (capsule) for (const line of colliderWireframe(capsule)) overlay.polyline(line, COLLIDER_COLOR, 1.5, true);
       const joint = sel.getComponent(Joint);
       if (joint) this.drawJoint(overlay, sel, joint);
       if (!this.isScreenSpace(sel)) this.gizmo.draw(overlay, sel, vh);
