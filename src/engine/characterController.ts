@@ -58,7 +58,7 @@ export class CharacterController extends Component {
   layer = 0;
   collidesWith = 0xffff;
 
-  /** Whether it stood on the ground at the end of its last move. */
+  /** Whether it stood on the ground at the end of its last move. A move that goes up (a jump) leaves the ground. */
   isGrounded = false;
   /** Its velocity over the last physics step (m/s). */
   velocity: Vec3 = [0, 0, 0];

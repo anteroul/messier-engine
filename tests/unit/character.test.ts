@@ -126,6 +126,20 @@ function world() {
   o.transform.position = [-5, 0, -5];
   run(2 / 60);
   check('setting its position teleports it', vec3.distance(o.transform.position, [-5, 0, -5]) < 0.05 && cc.isGrounded, `${o.transform.position}`);
+  // Set from inside the physics step (a trigger event), then moved in the same frame: the move starts from there.
+  class Respawner extends Behaviour {
+    onTriggerEnter(other: GameObject): void {
+      if (other.name === 'Pit') this.gameObject.transform.position = [-5, 0, 5];
+    }
+  }
+  o.attachComponent(new Respawner());
+  const pit = solid('Pit', [10, 0.5, 10], [2, 1, 2]);
+  pit.rigidBody!.isTrigger = true;
+  o.transform.position = [10, 0, 10];
+  run(3 / 60);
+  check('a teleport from a trigger event survives the same frame\'s move()', vec3.distance(o.transform.position, [-5, 0, 5]) < 0.1, `${o.transform.position}`);
+  o.transform.position = [-5, 0, -5];
+  run(2 / 60);
 
   // Ray casts see bodies and characters, skip triggers, and take a mask and an object to ignore.
   const down = scene.physics.raycast([-5, 5, -5], [0, -1, 0]);
@@ -141,6 +155,69 @@ function world() {
   check('maxDistance limits it', scene.physics.raycast([-5, 5, -5], [0, -1, 0], { maxDistance: 2 }) === null);
   scene.setRunning(false);
   check('no world, no hits', scene.physics.raycast([0, 5, 0], [0, -1, 0]) === null);
+}
+
+// Jumping at a high frame rate: the first frame of a jump moves only a few centimeters, which Rapier still counts as
+// grounded; a move that goes up must leave the ground, or the script lands it at once.
+for (const hz of [60, 144, 240]) {
+  const { scene, character } = world();
+  class Jumper extends Behaviour {
+    jumpNow = false;
+    vy = 0;
+    update(dt: number): void {
+      const cc = this.gameObject.getComponent(CharacterController)!;
+      if (cc.isGrounded) this.vy = this.jumpNow ? 5 : -1;
+      else this.vy -= 16 * dt;
+      this.jumpNow = false;
+      cc.move([0, this.vy * dt, 0]);
+    }
+  }
+  const { o } = character([0, 0, 0]);
+  o.getComponent(Walker)!.enabled = false;
+  const jumper = o.attachComponent(new Jumper());
+  const step = (seconds: number) => {
+    for (let i = 0; i < Math.round(seconds * hz); i++) scene.update(1 / hz, 0, true);
+  };
+  step(0.5);
+  jumper.jumpNow = true;
+  let top = 0;
+  for (let i = 0; i < hz; i++) {
+    step(1 / hz);
+    top = Math.max(top, o.transform.position[1]);
+  }
+  check(`a jump at ${hz} Hz leaves the ground`, top > 0.6, `top ${top.toFixed(3)}`);
+  check(`…and lands again`, o.getComponent(CharacterController)!.isGrounded && Math.abs(o.transform.position[1]) < 0.05, `${o.transform.position}`);
+  scene.setRunning(false);
+}
+
+// Standing still, pressing down a little every frame as a script does to stay grounded, it neither sinks into the
+// floor nor hovers: on a thin slab or a thick block, at any frame rate, placed on the floor or dropped onto it.
+{
+  const bad: string[] = [];
+  for (const thick of [false, true]) for (const hz of [30, 60, 144, 240]) for (const start of [0, 0.03, 0.5]) {
+    const scene = new Scene();
+    const floor = scene.add(new GameObject('Floor'));
+    floor.mesh = thick ? createCube(1) : createPlane(1, 1);
+    floor.transform.position = thick ? [0, -2, 0] : [0, 0, 0];
+    floor.transform.scale = thick ? [60, 4, 60] : [60, 1, 60];
+    floor.rigidBody = new RigidBody('static');
+    fitCollider(floor.rigidBody, floor.mesh);
+    const o = scene.add(new GameObject('Stander'));
+    o.transform.position = [0, start, 0];
+    const cc = o.attachComponent(new CharacterController({ center: [0, 0.9, 0], radius: 0.4, height: 1.8 }));
+    let low = 1, high = -1;
+    for (let i = 0; i < hz * 3; i++) {
+      scene.update(1 / hz, 0, true);
+      cc.move([0, (cc.isGrounded ? -1 : -3) / hz, 0]);
+      if (i > hz) {
+        low = Math.min(low, o.transform.position[1]);
+        high = Math.max(high, o.transform.position[1]);
+      }
+    }
+    if (low < -0.002 || high > 0.03) bad.push(`${thick ? 'block' : 'slab'} ${hz} Hz from ${start}: ${low.toFixed(3)}…${high.toFixed(3)}`);
+    scene.setRunning(false);
+  }
+  eq('a standing character keeps its feet on the floor', bad, []);
 }
 
 // Outside Play it just moves the object.

@@ -12,8 +12,23 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- **Waterworks**, a new example project (`examples/Waterworks/`, `npm run generate:waterworks`): a physics platformer
+  where every obstacle shows a physics feature. The player is a character controller; a crate pushed onto a pressure
+  plate (a trigger) swings a hinged gate open; a laser fence stops crates but not the player (layers); a raft moored by
+  a spring carries the player across a canal on its current (water); a bridge of hinged planks sags under swinging
+  hammers that knock the player off (collision events); and a cannon's CCD balls ring a thin gong.
 - `GameObject.prefabMissing`: whether an instance's prefab failed to load (the object is a placeholder that saves
   the instance unchanged).
+
+### Fixed
+
+- A character controller moved by setting its position from inside the physics step (a respawn in `onTriggerEnter`)
+  jumped back when `move()` ran later in the same frame.
+- Character controllers couldn't jump on displays faster than 60 Hz: the first few centimeters of a jump still counted
+  as grounded. A move that goes up now leaves the ground.
+- Character controllers could sink slowly into the floor while standing (Rapier's snap to ground pushed the capsule
+  in). The engine now snaps to the ground itself, the capsule sits a skin width above the object's origin (so a
+  character placed on the floor rests on it), and `move()` waits for the first physics step.
 
 ## [0.11.0] - 2026-12-03
 
