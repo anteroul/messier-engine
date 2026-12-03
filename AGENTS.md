@@ -106,7 +106,12 @@ Engine.step(dt)                         src/engine/engine.ts
   an upright capsule and a Rapier `KinematicCharacterController`; `move()` runs between steps
   (`PhysicsWorld.moveCharacter()`), moving the body and the object at once, so it works from `update`. Rapier's scene
   queries (controller moves, `raycast()`) see the broad phase of the last step: `prepare()` brings the world up to date
-  without stepping (`h = 0`, which leaves forces for the step) when a character moves before the first step. Pairs
+  without stepping (`h = 0`, which leaves forces for the step) when a character moves before the first step, and
+  `move()` then holds still until that first step (`_stepped`), since the controller can't see colliders before it.
+  Rapier's snap-to-ground is off (it can push the capsule into the ground, which then sinks): `moveCharacter()`
+  snaps with a probe move down that it keeps only if it finds ground, without pushing bodies. A move that goes up
+  is never grounded (Rapier's tolerance would ground a 120 Hz jump's first frame). The capsule is lifted by the skin
+  width (`characterLift()`), so a character placed on the floor starts clear of it. Pairs
   and events treat a character like a non-trigger body (`Collision.rigidBody` is null). Before each step `applyWater()` turns the scene's
   `WaterVolume`s (`water.ts`) into impulses on awake dynamic bodies: buoyancy and drag at the centers of the eight
   parts of each collider's box (`floatShape()`), so floating bodies also turn level. `ccd` is Rapier's CCD; Rapier's
@@ -595,6 +600,15 @@ the manta join `big`); schools are found by their parent object. After changing 
 sample models, run `npm run generate:aquarium` and commit in `examples/Aquarium/`;
 `tests/unit/aquarium.test.ts` plays it for 32 seconds (it runs `updateAnimators` in its frame loop, unlike the other
 example tests) and checks every feature really drives its creature, and fails while the folder is stale.
+
+**Change the Waterworks example.** `buildWaterworksProject()` (`src/waterworks/`, engine-only, all primitives) builds
+`examples/Waterworks/` (its own git repository), a physics platformer where each obstacle is a physics feature: the
+player is a `CharacterController`, the pressure plate a trigger driving the gate's hinge motors, the laser fence a
+collision layer, the canal a `WaterVolume` with a raft moored by a spring joint, the bridge a chain of hinged planks
+under hammers on motor-driven hinges, the cannonballs CCD bodies, and the exit a slider joint. Layer numbers are the
+constants at the top of `scene.ts`. The player presses only lightly on moving bodies it rides (the raft), or it pushes
+them under. After changing the builder or its scripts, run `npm run generate:waterworks` and commit in
+`examples/Waterworks/`; `tests/unit/waterworks.test.ts` plays every obstacle and fails while the folder is stale.
 
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use

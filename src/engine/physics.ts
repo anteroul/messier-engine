@@ -278,6 +278,11 @@ export function worldCollider(obj: GameObject): WorldCollider | null {
   return obj.rigidBody ? buildCollider(obj.rigidBody, readPose(obj), obj.mesh) : null;
 }
 
+/** How far a character's capsule sits above its center (see syncCharacters). */
+function characterLift(cc: CharacterController): number {
+  return Math.max(1e-3, cc.skinWidth);
+}
+
 /** A character controller's capsule in world space (it stands along world Y, whatever the object's rotation). */
 export function characterCollider(obj: GameObject): WorldCollider | null {
   const cc = obj.getComponent(CharacterController);
@@ -286,7 +291,7 @@ export function characterCollider(obj: GameObject): WorldCollider | null {
   const { radius, halfHeight } = capsuleSize(cc, pose.scale);
   return {
     shape: 'capsule',
-    center: vec3.add(pose.position, vec3.mul(cc.center, pose.scale)),
+    center: vec3.add(pose.position, vec3.add(vec3.mul(cc.center, pose.scale), [0, characterLift(cc), 0])),
     axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     half: [radius, halfHeight + radius, radius],
     radius,
@@ -425,6 +430,8 @@ export class PhysicsWorld {
 
   private _world: RAPIER.World | null = null;
   private _events: RAPIER.EventQueue | null = null;
+  /** Whether the world has taken a step: Rapier's scene queries (character moves, ray casts) see colliders after one. */
+  private _stepped = false;
   private readonly _links = new Map<RigidBody, BodyLink>();
   private readonly _joints = new Map<Joint, JointLink>();
   private readonly _characters = new Map<CharacterController, CharacterLink>();
@@ -447,6 +454,7 @@ export class PhysicsWorld {
     this._events?.free();
     this._world = null;
     this._events = null;
+    this._stepped = false;
     this._links.clear();
     this._joints.clear();
     this._characters.clear();
@@ -468,7 +476,7 @@ export class PhysicsWorld {
     this.applyWater(scene, h);
 
     world.step(events);
-
+    this._stepped = true;
 
     let pairs = 0;
     for (const [rb, link] of this._links) {
@@ -621,25 +629,65 @@ export class PhysicsWorld {
       cc.gameObject.setWorldPosition(vec3.add(cc.gameObject.worldPosition(), delta));
       return vec3.clone(delta);
     }
+    // Before the first step the controller can't see any collider yet (Rapier fills its broad phase in a step), so a
+    // character moved now would pass into the floor. It waits: at a high frame rate, a frame or three into Play.
+    if (!this._stepped) return [0, 0, 0];
+    // Moved since the body last was (a respawn from a trigger event, earlier this frame): start from there.
+    const placed = readPose(cc.gameObject).position;
+    const was = link.body.translation();
+    if (vec3.distance(placed, [was.x, was.y, was.z]) > 1e-4) {
+      link.body.setTranslation(vec(placed), true);
+      link.body.setNextKinematicTranslation(vec(placed));
+      link.last = vec3.clone(placed);
+      this._world.propagateModifiedBodyPositionsToColliders();
+    }
     const ctl = link.controller;
-    ctl.computeColliderMovement(link.collider, vec(delta), RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, collisionGroups(cc));
-    const m = ctl.computedMovement();
-    const t = link.body.translation();
-    const position: Vec3 = [t.x + m.x, t.y + m.y, t.z + m.z];
-    link.body.setTranslation(vec(position), true);
-    link.body.setNextKinematicTranslation(vec(position));
-    this._world.propagateModifiedBodyPositionsToColliders();
-    cc.isGrounded = ctl.computedGrounded();
+    const world = this._world;
+    const groups = collisionGroups(cc);
     const hits: ControllerHit[] = [];
-    for (let i = 0; i < ctl.numComputedCollisions(); i++) {
-      const c = ctl.computedCollision(i);
-      const other = c?.collider ? this._byCollider.get(c.collider.handle) : undefined;
-      if (!c || !other) continue;
-      hits.push({ gameObject: other.gameObject, point: [c.witness1.x, c.witness1.y, c.witness1.z], normal: [c.normal1.x, c.normal1.y, c.normal1.z] });
+    /** Moves the body by what the controller allows of `d`; returns that movement. */
+    const step = (d: Readonly<Vec3>): Vec3 => {
+      ctl.computeColliderMovement(link.collider!, vec(d), RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups);
+      const m = ctl.computedMovement(), t = link.body.translation();
+      const p = { x: t.x + m.x, y: t.y + m.y, z: t.z + m.z };
+      link.body.setTranslation(p, true);
+      link.body.setNextKinematicTranslation(p);
+      world.propagateModifiedBodyPositionsToColliders();
+      for (let i = 0; i < ctl.numComputedCollisions(); i++) {
+        const c = ctl.computedCollision(i);
+        const other = c?.collider ? this._byCollider.get(c.collider.handle) : undefined;
+        if (c && other) hits.push({ gameObject: other.gameObject, point: [c.witness1.x, c.witness1.y, c.witness1.z], normal: [c.normal1.x, c.normal1.y, c.normal1.z] });
+      }
+      return [m.x, m.y, m.z];
+    };
+    const wasGrounded = cc.isGrounded;
+    // A move up (a jump) leaves the ground, whatever Rapier says: it counts ground within a small distance as under the
+    // character, so the first few centimeters of a jump (one frame's worth at 120 Hz and up) would still be "grounded".
+    const rising = delta[1] > 1e-6;
+    const moved = step(delta);
+    cc.isGrounded = !rising && ctl.computedGrounded();
+    // Snapping to the ground, done here rather than by Rapier's (which can push the capsule into the ground, and it
+    // then sinks): having left the ground without going up (down a step or a slope), a move straight down of up to
+    // snapToGround finds it, and is kept only if it does.
+    if (wasGrounded && !cc.isGrounded && !rising && cc.snapToGround > 0) {
+      const before = link.body.translation();
+      // A probe, not a push: what it brushes (a floating raft) mustn't be shoved down.
+      if (cc.pushBodies) ctl.setApplyImpulsesToDynamicBodies(false);
+      const down = step([0, -cc.snapToGround, 0]);
+      if (cc.pushBodies) ctl.setApplyImpulsesToDynamicBodies(true);
+      if (ctl.computedGrounded()) {
+        cc.isGrounded = true;
+        moved[1] += down[1];
+      } else {
+        link.body.setTranslation(before, true);
+        link.body.setNextKinematicTranslation(before);
+        world.propagateModifiedBodyPositionsToColliders();
+      }
     }
     cc.hits = hits;
-    cc.gameObject.setWorldPosition(position);
-    return [m.x, m.y, m.z];
+    const t = link.body.translation();
+    cc.gameObject.setWorldPosition([t.x, t.y, t.z]);
+    return moved;
   }
 
   /**
@@ -698,14 +746,18 @@ export class PhysicsWorld {
         }
       }
       const s = pose.scale.map((x) => Number(x.toPrecision(5))) as Vec3;
-      const shapeKey = [...cc.center, cc.radius, cc.height, ...s, cc.layer, cc.collidesWith].join();
+      const shapeKey = [...cc.center, cc.radius, cc.height, cc.skinWidth, ...s, cc.layer, cc.collidesWith].join();
       if (shapeKey !== link.shapeKey) {
         if (link.collider) {
           this.forget(cc, link.collider.handle, true);
           world.removeCollider(link.collider, true);
         }
         const { radius, halfHeight } = capsuleSize(cc, s);
-        const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius).setTranslation(cc.center[0] * s[0], cc.center[1] * s[1], cc.center[2] * s[2]);
+        // Raised by the skin width, the gap the controller keeps below it: a character placed with its feet on the
+        // floor then starts just clear of it (Rapier's controller lets a capsule that starts touching sink in), and
+        // rests with its feet on the ground.
+        const lift = characterLift(cc);
+        const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius).setTranslation(cc.center[0] * s[0], cc.center[1] * s[1] + lift, cc.center[2] * s[2]);
         desc.setCollisionGroups(collisionGroups(cc));
         desc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
         link.collider = world.createCollider(desc, link.body);
@@ -713,7 +765,7 @@ export class PhysicsWorld {
         this._byCollider.set(link.collider.handle, cc);
         world.propagateModifiedBodyPositionsToColliders();
       }
-      const settings = [cc.skinWidth, cc.stepHeight, cc.slopeLimit, cc.snapToGround, cc.pushBodies, cc.mass, cc.radius].join();
+      const settings = [cc.skinWidth, cc.stepHeight, cc.slopeLimit, cc.pushBodies, cc.mass, cc.radius].join();
       if (settings !== link.settings) {
         const ctl = link.controller;
         ctl.setOffset(Math.max(1e-3, cc.skinWidth));
@@ -723,8 +775,8 @@ export class PhysicsWorld {
         const slope = Math.min(89, Math.max(0, cc.slopeLimit)) * DEG2RAD;
         ctl.setMaxSlopeClimbAngle(slope);
         ctl.setMinSlopeSlideAngle(slope);
-        if (cc.snapToGround > 0) ctl.enableSnapToGround(cc.snapToGround);
-        else ctl.disableSnapToGround();
+        // Snapping to the ground is moveCharacter's own.
+        ctl.disableSnapToGround();
         ctl.setApplyImpulsesToDynamicBodies(cc.pushBodies);
         ctl.setCharacterMass(Math.max(1e-3, cc.mass));
         link.settings = settings;

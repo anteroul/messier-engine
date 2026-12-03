@@ -599,6 +599,8 @@ src/twilightHeist/      The Twilight Heist example project (a stealth game showi
 examples/TwilightHeist/ The Twilight Heist project folder, its own git repository (npm run generate:heist; ignored)
 src/aquarium/           The Aquarium example project (a reef whose creatures show off the animation system)
 examples/Aquarium/      The Aquarium project folder, its own git repository (npm run generate:aquarium; ignored)
+src/waterworks/         The Waterworks example project (a physics platformer: controller, joints, water, CCD…)
+examples/Waterworks/    The Waterworks project folder, its own git repository (npm run generate:waterworks; ignored)
 CHANGELOG.md            Changes per version; npm run release -- <patch|minor|major> cuts a version
 scripts/                messier-types.mjs + types-plugin.mjs (messier.d.ts for project folders),
                         generate-sample-glb.mjs (regenerates lantern.glb), generate-material-glb.mjs
