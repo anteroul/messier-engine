@@ -75,6 +75,7 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Fixed
 
+- The demo's Main scene: the panel behind the "Messier Engine" sign is wide enough for the title.
 - The hierarchy, inspector and other panels show their scrollbar when they hold more than fits, instead of hiding it
   until scrolled.
 
