@@ -10,6 +10,11 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- `GameObject.prefabMissing`: whether an instance's prefab failed to load (the object is a placeholder that saves
+  the instance unchanged).
+
 ## [0.11.0] - 2026-12-03
 
 ### Added

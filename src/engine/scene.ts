@@ -41,6 +41,11 @@ export class GameObject {
   /** An instance whose prefab didn't load: its saved data, written back as it was. */
   _prefabStash: Json | null = null;
 
+  /** An instance root whose prefab didn't load: a placeholder that saves the instance unchanged. */
+  get prefabMissing(): boolean {
+    return this._prefabStash !== null;
+  }
+
   // Cached hierarchy state, refreshed top-down whenever the parent or activeSelf changes.
   _scene: Scene | null = null;
   /** In a scene, active in the hierarchy and not destroyed: its enabled components are live. */
