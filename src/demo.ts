@@ -186,7 +186,7 @@ export function buildDemoScene(scene: Scene): void {
   const sign = new GameObject('Sign');
   sign.transform.position = [0, 3.9, -6.5];
   sign.attachComponent(new Shape2D({
-    width: 5.2, height: 1.4, cornerRadius: 0.3, fillColor: [0.05, 0.06, 0.09, 0.85], strokeWidth: 0.06, strokeColor: [0.13, 0.83, 0.93, 1],
+    width: 6.3, height: 1.4, cornerRadius: 0.3, fillColor: [0.05, 0.06, 0.09, 0.85], strokeWidth: 0.06, strokeColor: [0.13, 0.83, 0.93, 1],
   }));
   const title = new GameObject('Title');
   title.transform.position = [0, 0, 0.01];
