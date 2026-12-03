@@ -20,6 +20,7 @@ import {
   Material,
   CharacterController,
   Joint,
+  WaterVolume,
   RigidBody,
   characterCollider,
   resolvePath,
@@ -95,6 +96,7 @@ const SCROLL_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Arro
 const SELECTION_COLOR: Vec4 = [0.13, 0.83, 0.93, 0.9]; // --accent
 const COLLIDER_COLOR: Vec4 = [0.35, 1, 0.45, 0.85];
 const JOINT_COLOR: Vec4 = [1, 0.75, 0.25, 0.95];
+const WATER_COLOR: Vec4 = [0.3, 0.6, 1, 0.9];
 const CAMERA_COLOR: Vec4 = [0.8, 0.75, 1, 0.9];
 const LIGHT_ICON_PX = 7;
 /** Depth of the camera helper's frustum icon. */
@@ -556,6 +558,34 @@ export class Editor {
     };
     apply(on);
     const label = `${on ? 'Add character controller to' : 'Remove character controller from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /**
+   * Adds a water volume to `obj`, filling its mesh's bounds (a unit box without a mesh), or removes the one it has.
+   * Undoable.
+   */
+  setWaterVolume(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(WaterVolume);
+    if (on === !!existing) return;
+    let water = existing;
+    if (!water) {
+      water = new WaterVolume();
+      const mesh = obj.mesh;
+      if (mesh) {
+        water.center = vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5);
+        water.halfExtents = vec3.max(vec3.scale(vec3.sub(mesh.boundsMax, mesh.boundsMin), 0.5), [0.05, 0.05, 0.05]);
+      }
+    }
+    const w = water;
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !w.attached) obj.attachComponent(w, index);
+      else if (!attach && w.attached) obj.detachComponent(w);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add water volume to' : 'Remove water volume from'} ${obj.name}`;
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
   }
 
@@ -1515,6 +1545,12 @@ export class Editor {
       if (capsule) for (const line of colliderWireframe(capsule)) overlay.polyline(line, COLLIDER_COLOR, 1.5, true);
       const joint = sel.getComponent(Joint);
       if (joint) this.drawJoint(overlay, sel, joint);
+      const water = sel.getComponent(WaterVolume);
+      if (water) {
+        const m = sel.computeWorldMatrix();
+        const local = boxCorners(vec3.sub(water.center, water.halfExtents), vec3.add(water.center, water.halfExtents));
+        overlay.wireBox(local.map((p) => vec3.transformPoint(m, p)), WATER_COLOR, 1.5, true);
+      }
       if (!this.isScreenSpace(sel)) this.gizmo.draw(overlay, sel, vh);
     }
   }

@@ -184,6 +184,17 @@ await page.keyboard.down('Control');
 await page.keyboard.press('KeyZ');
 await page.keyboard.up('Control');
 check('undo add character controller', (await state(() => window.editor.selected.components.some((c) => 'stepHeight' in c))) === false);
+await page.select('#inspector select.add-behaviour', 'water');
+await sleep(50);
+const waterAdded = await state(() => {
+  const w = window.editor.selected.components.find((c) => 'flow' in c);
+  return { half: w?.halfExtents, rows: document.querySelector('#inspector')?.innerText.includes('Linear drag'), ccd: document.querySelector('#inspector')?.innerText.includes('Continuous (CCD)') };
+});
+check('add a water volume filling the mesh, and the CCD row shows', JSON.stringify(waterAdded.half) === '[0.5,0.5,0.5]' && waterAdded.rows && waterAdded.ccd, JSON.stringify(waterAdded));
+await page.$eval('#gpu-canvas', (e) => e.focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
 
 // --- Scripts: create from the inspector, edit in the Scripts tab, attach
 await page.click('.add-menu summary');

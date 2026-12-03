@@ -29,6 +29,7 @@ export * from './typescript';
 export * from './physics';
 export * from './joint';
 export * from './characterController';
+export * from './water';
 export * from './primitives';
 export * from './overlay';
 export * from './font';

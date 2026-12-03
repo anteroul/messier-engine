@@ -52,6 +52,12 @@ Add a line under **Unreleased** with every user-visible change.
 - Physics ray casts: `scene.physics.raycast(origin, direction, { maxDistance, mask, ignore })` returns the first body
   or character along a ray.
 
+- Continuous collision detection: a dynamic rigid body's *Continuous (CCD)* (`ccd`) sweeps its motion each step, for
+  small, fast bodies.
+- Water: a `WaterVolume` component (**+ Add… → Water Volume**) is a box of water that dynamic bodies float or sink
+  in by their mass for their size (`density`), slowed by drag and carried by its `flow`. Bodies float as eight parts,
+  so rafts and boats right themselves.
+
 ### Changed
 
 - **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of

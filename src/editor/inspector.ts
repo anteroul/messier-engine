@@ -14,6 +14,7 @@ import {
   BODY_TYPES,
   CharacterController,
   JOINT_TYPES,
+  WaterVolume,
   Joint,
   LAYER_COUNT,
   resolvePath,
@@ -98,7 +99,11 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     Center: 'rigidBody.center', Size: 'rigidBody.halfExtents', Radius: 'rigidBody.radius', Height: 'rigidBody.height', Friction: 'rigidBody.friction',
     Bounciness: 'rigidBody.restitution', Mass: 'rigidBody.mass', 'Use gravity': 'rigidBody.useGravity', 'Linear damping': 'rigidBody.linearDamping',
     'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity', Trigger: 'rigidBody.isTrigger',
-    Layer: 'rigidBody.layer', 'Collides with': 'rigidBody.collidesWith',
+    Layer: 'rigidBody.layer', 'Collides with': 'rigidBody.collidesWith', 'Continuous (CCD)': 'rigidBody.ccd',
+  },
+  'Water Volume': {
+    Center: 'waterVolume.center', Size: 'waterVolume.halfExtents', Density: 'waterVolume.density', 'Linear drag': 'waterVolume.linearDrag',
+    'Angular drag': 'waterVolume.angularDrag', Flow: 'waterVolume.flow',
   },
   'Character Controller': {
     Center: 'characterController.center', Radius: 'characterController.radius', Height: 'characterController.height',
@@ -547,17 +552,20 @@ export class InspectorPanel {
     if (joint) out.push(this.buildJoint(obj, joint));
     const character = obj.getComponent(CharacterController);
     if (character) out.push(this.buildCharacter(obj, character));
+    const water = obj.getComponent(WaterVolume);
+    if (water) out.push(this.buildWater(obj, water));
 
     // --- Behaviours
     const scripts = ed.scene.scripts.scripts;
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source && joint && character
+      source && joint && character && water
         ? null
         : el('optgroup', { label: 'Components' }, [
             source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
             joint ? null : el('option', { value: 'joint', text: 'Joint' }),
             character ? null : el('option', { value: 'character', text: 'Character Controller' }),
+            water ? null : el('option', { value: 'water', text: 'Water Volume' }),
           ]),
       el('optgroup', { label: 'Built-in' }, Object.keys(BEHAVIOURS).map((k) => el('option', { value: `builtin:${k}`, text: k }))),
       el('optgroup', { label: 'Scripts' }, [
@@ -571,6 +579,7 @@ export class InspectorPanel {
       if (v === 'audio-source') ed.setAudioSource(obj, true);
       else if (v === 'joint') ed.setJoint(obj, true);
       else if (v === 'character') ed.setCharacterController(obj, true);
+      else if (v === 'water') ed.setWaterVolume(obj, true);
       else if (v.startsWith('builtin:')) ed.addBehaviour(obj, createBehaviour(v.slice(8)));
       else if (v.startsWith('script:')) {
         const asset = scripts.find((sc) => `script:${sc.id}` === v);
@@ -990,6 +999,22 @@ export class InspectorPanel {
     return row('Collides with', el('div', { class: 'layer-mask' }, boxes));
   }
 
+  private buildWater(obj: GameObject, w: WaterVolume): HTMLElement {
+    const ed = this.editor;
+    const s = section('Water Volume', button('✕', () => ed.setWaterVolume(obj, false), 'btn btn-small'));
+    const center = vec3Row('Center', () => w.center, (v) => (w.center = v), { step: 0.05 });
+    const size = vec3Row('Size', () => vec3.scale(w.halfExtents, 2), (v) => (w.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3])), { step: 0.1 });
+    const density = numberRow('Density', () => w.density, (v) => (w.density = v), { step: 0.1, min: 0 });
+    density.row.title = 'Mass per cubic unit: a body floats when its mass is less than this times its volume';
+    const linDrag = numberRow('Linear drag', () => w.linearDrag, (v) => (w.linearDrag = v), { step: 0.1, min: 0 });
+    const angDrag = numberRow('Angular drag', () => w.angularDrag, (v) => (w.angularDrag = v), { step: 0.1, min: 0 });
+    const flow = vec3Row('Flow', () => w.flow, (v) => (w.flow = v), { step: 0.1 });
+    s.body.append(center.row, size.row, density.row, linDrag.row, angDrag.row, flow.row);
+    this.add(center.bindings, size.bindings, density.binding, linDrag.binding, angDrag.binding, flow.bindings);
+    s.body.append(el('p', { class: 'hint', text: 'Dynamic bodies in the box float or sink by their mass for their size, slowed by drag and carried by the flow. The surface is the top of the box.' }));
+    return s.root;
+  }
+
   private buildCharacter(obj: GameObject, cc: CharacterController): HTMLElement {
     const ed = this.editor;
     const s = section('Character Controller', button('✕', () => ed.setCharacterController(obj, false), 'btn btn-small'));
@@ -1163,6 +1188,8 @@ export class InspectorPanel {
       const gravity = checkboxRow('Use gravity', () => rb.useGravity, (v) => (rb.useGravity = v));
       const linDamp = numberRow('Linear damping', () => rb.linearDamping, (v) => (rb.linearDamping = v), { step: 0.01, min: 0, max: 100 });
       const angDamp = numberRow('Angular damping', () => rb.angularDamping, (v) => (rb.angularDamping = v), { step: 0.01, min: 0, max: 100 });
+      const ccd = checkboxRow('Continuous (CCD)', () => rb.ccd, (v) => (rb.ccd = v));
+      ccd.row.title = 'Sweeps its motion each step so it never passes through thin colliders: for small, fast bodies';
       const vel = vec3Row('Velocity', () => rb.velocity, (v) => {
         rb.velocity = v;
         rb.wake();
@@ -1171,8 +1198,8 @@ export class InspectorPanel {
         rb.angularVelocity = vec3.scale(v, DEG2RAD);
         rb.wake();
       }, { step: 5, precision: 1 });
-      s.body.append(mass.row, gravity.row, linDamp.row, angDamp.row, vel.row, angVel.row);
-      this.add(mass.binding, gravity.binding, linDamp.binding, angDamp.binding, vel.bindings, angVel.bindings);
+      s.body.append(mass.row, gravity.row, linDamp.row, angDamp.row, ccd.row, vel.row, angVel.row);
+      this.add(mass.binding, gravity.binding, linDamp.binding, angDamp.binding, ccd.binding, vel.bindings, angVel.bindings);
       const state = el('p', { class: 'hint' });
       this.add({
         sync: () => {

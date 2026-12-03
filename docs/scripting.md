@@ -90,7 +90,7 @@ GameObject.destroy(obj);
 ```
 
 Built-in components: `MeshRenderer` (mesh, material, castShadows), `Light`, `CameraComponent`, `RigidBody`, `Joint`,
-`CharacterController`.
+`CharacterController`, `WaterVolume`.
 `obj.mesh`, `obj.material`, `obj.light`, `obj.camera` and `obj.rigidBody` are shortcuts for them.
 Objects also have `childAdded`, `childRemoved` and `destroyed` signals.
 
@@ -153,6 +153,11 @@ export default class Player extends Script {
   }
 }
 ```
+
+A `WaterVolume` is a box of water (in its object's space; the surface is its top): dynamic bodies in it float or sink
+by their mass for their size against its `density` (default 2, so a 1 kg unit cube floats half under), are slowed by
+`linearDrag` and `angularDrag`, and carried by its `flow`. Set `ccd` on small, fast bodies (bullets, balls) to sweep
+their motion each step so they never skip through thin colliders.
 
 `scene.physics.raycast(origin, direction, { maxDistance, mask, ignore })` returns the first body or character along a
 ray (triggers don't count) as `{ gameObject, rigidBody, point, normal, distance }`, or null. It works while playing.

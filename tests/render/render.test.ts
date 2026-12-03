@@ -364,6 +364,8 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
   gold.material.roughness = 0.77;
   gold.transform.scale = [1, 2, 3];
   src.findByName('Torus').rigidBody = new engine.RigidBody('static', { shape: 'capsule', radius: 0.3, height: 1.7, isTrigger: true, layer: 2, collidesWith: 0b101 });
+  src.findByName('Floor').attachComponent(new engine.WaterVolume({ density: 3, flow: [0.5, 0, 0] }));
+  src.findByName('Gold Sphere').rigidBody = new engine.RigidBody('dynamic', { shape: 'sphere', ccd: true });
   src.findByName('Plastic Sphere').attachComponent(new engine.CharacterController({ radius: 0.3, stepHeight: 0.5, collidesWith: 0b11 }));
   src.findByName('Torus').attachComponent(new engine.Joint('slider', { target: '../Floor', axis: [0, 1, 0], useLimits: true, motorForce: 5 }));
   src.ambientIntensity = 0.5;
@@ -409,6 +411,9 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
     JSON.stringify(pill && [pill.shape, pill.radius, pill.height, pill.isTrigger, pill.layer, pill.collidesWith]));
   const hero = dst.findByName('Plastic Sphere').getComponent(engine.CharacterController);
   check('scene round-trip character controller', hero?.radius === 0.3 && hero.stepHeight === 0.5 && hero.collidesWith === 0b11, JSON.stringify(hero && [hero.radius, hero.stepHeight, hero.collidesWith]));
+  const pond = dst.findByName('Floor').getComponent(engine.WaterVolume);
+  check('scene round-trip water volume and CCD', pond?.density === 3 && pond.flow[0] === 0.5 && dst.findByName('Gold Sphere').rigidBody?.ccd === true,
+    JSON.stringify(pond && [pond.density, pond.flow, dst.findByName('Gold Sphere').rigidBody?.ccd]));
   const slider = dst.findByName('Torus').getComponent(engine.Joint);
   check('scene round-trip joint', slider?.type === 'slider' && slider.target === '../Floor' && slider.useLimits && slider.motorForce === 5 && slider.axis[1] === 1,
     JSON.stringify(slider && [slider.type, slider.target, slider.useLimits, slider.motorForce, slider.axis]));

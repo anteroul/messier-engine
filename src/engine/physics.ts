@@ -4,13 +4,15 @@ import { CharacterController, type ControllerHit } from './characterController';
 import { Component } from './component';
 import { Joint } from './joint';
 import { resolvePath } from './skin';
+import { WaterVolume } from './water';
 import { mat4, quat, vec3, type Quat, type Vec3 } from './math';
 import { VERTEX_STRIDE_FLOATS, type Mesh } from './mesh';
 import type { GameObject, Scene } from './scene';
 
 // Rigid body dynamics on Rapier (rapier.rs, WebAssembly): box, sphere, capsule, convex hull and triangle mesh colliders,
 // friction, restitution and sleeping, triggers and collision layers, collision and trigger events for behaviours,
-// joints (joint.ts), character controllers (characterController.ts) and ray casts. The RigidBody component is the API; each scene's PhysicsWorld keeps a Rapier world that mirrors the live
+// joints (joint.ts), character controllers (characterController.ts), ray casts, continuous collision detection and
+// buoyancy (water.ts). The RigidBody component is the API; each scene's PhysicsWorld keeps a Rapier world that mirrors the live
 // bodies and is synced every fixed step: poses are read from the GameObject transforms (a pose changed outside the
 // simulation teleports the body) and written back, so gizmo edits and behaviours (for kinematic bodies) act on the
 // simulation directly. Rapier is loaded once, asynchronously (initPhysics()).
@@ -64,7 +66,7 @@ export interface PhysicsRaycastOptions {
 const FLAT_HALF_EXTENT = 0.1;
 
 type RigidBodyOptions = Partial<
-  Pick<RigidBody, 'shape' | 'center' | 'halfExtents' | 'radius' | 'height' | 'isTrigger' | 'layer' | 'collidesWith' | 'mass' | 'friction' | 'restitution' | 'linearDamping' | 'angularDamping' | 'useGravity' | 'velocity' | 'angularVelocity'>
+  Pick<RigidBody, 'shape' | 'center' | 'halfExtents' | 'radius' | 'height' | 'isTrigger' | 'layer' | 'collidesWith' | 'ccd' | 'mass' | 'friction' | 'restitution' | 'linearDamping' | 'angularDamping' | 'useGravity' | 'velocity' | 'angularVelocity'>
 >;
 
 /**
@@ -75,7 +77,7 @@ type RigidBodyOptions = Partial<
 /** Settings saved with a scene (velocities are the initial ones set before Play). Keep in sync with clone(). */
 export const RIGID_BODY_FIELDS = [
   'type', 'shape', 'center', 'halfExtents', 'radius', 'height', 'isTrigger', 'layer', 'collidesWith', 'mass', 'friction', 'restitution',
-  'linearDamping', 'angularDamping', 'useGravity', 'velocity', 'angularVelocity',
+  'linearDamping', 'angularDamping', 'useGravity', 'velocity', 'angularVelocity', 'ccd',
 ] as const;
 
 export class RigidBody extends Component {
@@ -101,6 +103,11 @@ export class RigidBody extends Component {
   layer = 0;
   /** Bit mask of the layers this body collides with (and triggers on). Two bodies meet only if each takes the other's. */
   collidesWith = ALL_LAYERS;
+  /**
+   * Continuous collision detection: a fast dynamic body sweeps its path each step instead of jumping, so it can't pass
+   * through thin walls. Costs a little; for bullets, balls and anything else small and fast.
+   */
+  ccd = false;
   /** kg. Only used by dynamic bodies. */
   mass = 1;
   friction = 0.5;
@@ -167,6 +174,7 @@ export class RigidBody extends Component {
       isTrigger: this.isTrigger,
       layer: this.layer,
       collidesWith: this.collidesWith,
+      ccd: this.ccd,
       mass: this.mass,
       friction: this.friction,
       restitution: this.restitution,
@@ -355,6 +363,7 @@ interface BodyLink {
   /** The velocities last written to the component, to tell a script's change from the simulation's. */
   v: Vec3;
   w: Vec3;
+  ccd: boolean;
 }
 
 /** What the world holds for one Joint. */
@@ -456,6 +465,7 @@ export class PhysicsWorld {
     const before = new Map<Body, Vec3>();
     for (const [rb, link] of this._links) if (link.type !== 'static') before.set(rb, vec3.clone(rb.velocity));
     for (const cc of this._characters.keys()) before.set(cc, vec3.clone(cc.velocity));
+    this.applyWater(scene, h);
 
     world.step(events);
 
@@ -548,6 +558,51 @@ export class PhysicsWorld {
     this.syncCharacters(world, characters);
     this.syncJoints(world, scene);
     return world;
+  }
+
+  /**
+   * Buoyancy and drag from the scene's water volumes, as impulses for the coming step. Each dynamic body is split into
+   * 2×2×2 parts of its collider's box; each part is pushed up by the water it displaces, at its own center, so the
+   * body also turns toward floating level. Sleeping bodies are left alone: they're at rest.
+   */
+  private applyWater(scene: Scene, h: number): void {
+    const volumes = scene.query(WaterVolume);
+    const g = vec3.length(this.gravity);
+    if (!volumes.length || g < 1e-6) return;
+    const up = vec3.scale(this.gravity, -1 / g);
+    const waters = volumes.map((w) => ({ w, ...waterBounds(w) }));
+    for (const [rb, link] of this._links) {
+      const body = link.body;
+      if (link.type !== 'dynamic' || body.isSleeping()) continue;
+      const c = buildCollider(rb, readPose(rb.gameObject), rb.gameObject.mesh);
+      const { half, volume } = floatShape(c);
+      // Half the vertical extent of one part (a quarter of the body's).
+      const cell = (Math.abs(c.axes[0][1]) * half[0] + Math.abs(c.axes[1][1]) * half[1] + Math.abs(c.axes[2][1]) * half[2]) / 2;
+      const lv = body.linvel(), av = body.angvel();
+      const v: Vec3 = [lv.x, lv.y, lv.z], w: Vec3 = [av.x, av.y, av.z]; // (angular drag is applied once, below)
+      let under = 0;
+      for (let i = 0; i < 8; i++) {
+        let p = c.center;
+        for (let k = 0; k < 3; k++) p = vec3.addScaled(p, c.axes[k], (i & (1 << k) ? 0.5 : -0.5) * half[k]);
+        for (const water of waters) {
+          if (p[0] < water.min[0] || p[0] > water.max[0] || p[2] < water.min[2] || p[2] > water.max[2]) continue;
+          const f = Math.min(1, Math.max(0, (water.max[1] - (p[1] - cell)) / (2 * cell))) * Math.min(1, Math.max(0, (p[1] + cell - water.min[1]) / (2 * cell)));
+          if (f <= 0) continue;
+          under += f / 8;
+          const lift = vec3.scale(up, water.w.density * g * (volume / 8) * f * h);
+          // The part's velocity through the water (the body's at that point, less the current).
+          const through = vec3.sub(vec3.add(v, vec3.cross(w, vec3.sub(p, c.center))), water.w.flow);
+          const drag = vec3.scale(through, -(rb.mass / 8) * f * Math.min(1, Math.max(0, water.w.linearDrag) * h));
+          body.applyImpulseAtPoint(vec(vec3.add(lift, drag)), vec(p), true);
+          break;
+        }
+      }
+      if (under > 0) {
+        const k = Math.min(1, Math.max(0, ...waters.map((x) => x.w.angularDrag)) * under * h);
+        const now = body.angvel();
+        body.setAngvel({ x: now.x * (1 - k), y: now.y * (1 - k), z: now.z * (1 - k) }, true);
+      }
+    }
   }
 
   /** The collider a body has in the world. */
@@ -796,7 +851,7 @@ export class PhysicsWorld {
         if (rb.sleeping) desc.setSleeping(true);
       }
       const body = world.createRigidBody(desc);
-      link = { body, collider: null!, type: rb.type, shapeKey: '', v: vec3.clone(rb.velocity), w: vec3.clone(rb.angularVelocity) };
+      link = { body, collider: null!, type: rb.type, shapeKey: '', v: vec3.clone(rb.velocity), w: vec3.clone(rb.angularVelocity), ccd: false };
       this._links.set(rb, link);
     } else if (rb.type === 'dynamic') {
       if (moved || !last) {
@@ -848,6 +903,7 @@ export class PhysicsWorld {
     }
 
     if (rb.type === 'dynamic') {
+      if (link.ccd !== rb.ccd) body.enableCcd((link.ccd = rb.ccd));
       body.setLinearDamping(Math.max(0, rb.linearDamping));
       body.setAngularDamping(Math.max(0, rb.angularDamping));
       body.setGravityScale(rb.useGravity ? 1 : 0, false);
@@ -955,6 +1011,32 @@ function buildJoint(world: RAPIER.World, j: Joint, a: RAPIER.RigidBody, b: RAPIE
   joint.setContactsEnabled(j.collideConnected);
   // Limits and the motor are set by syncJoints() (setLimits() works for every joint type; JointData's limits don't).
   return { joint, anchorBody, key: '', limits: '', motor: OFF };
+}
+
+/** A water volume's box in world space (an axis-aligned box around it: keep volumes level). */
+function waterBounds(w: WaterVolume): { min: Vec3; max: Vec3 } {
+  const m = w.gameObject.computeWorldMatrix();
+  const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < 8; i++) {
+    const local: Vec3 = [0, 1, 2].map((k) => w.center[k] + (i & (1 << k) ? 1 : -1) * w.halfExtents[k]) as Vec3;
+    const p = vec3.transformPoint(m, local);
+    for (let k = 0; k < 3; k++) {
+      min[k] = Math.min(min[k], p[k]);
+      max[k] = Math.max(max[k], p[k]);
+    }
+  }
+  return { min, max };
+}
+
+/** The box a collider floats as (its parts are eighths of it) and the volume it displaces when all under. */
+function floatShape(c: WorldCollider): { half: Vec3; volume: number } {
+  if (c.shape === 'sphere') return { half: [c.radius, c.radius, c.radius], volume: (4 / 3) * Math.PI * c.radius ** 3 };
+  if (c.shape === 'capsule') {
+    return { half: [c.radius, c.halfHeight + c.radius, c.radius], volume: Math.PI * c.radius ** 2 * (2 * c.halfHeight + (4 / 3) * c.radius) };
+  }
+  const box = 8 * c.half[0] * c.half[1] * c.half[2];
+  // A hull or a mesh fills part of its bounds; about half for typical shapes.
+  return { half: c.half, volume: c.shape === 'box' ? box : box * 0.5 };
 }
 
 /** Rapier's interaction groups for a body: its layer's bit (high 16 bits) and the layers it takes (low 16). */

@@ -107,7 +107,10 @@ Engine.step(dt)                         src/engine/engine.ts
   (`PhysicsWorld.moveCharacter()`), moving the body and the object at once, so it works from `update`. Rapier's scene
   queries (controller moves, `raycast()`) see the broad phase of the last step: `prepare()` brings the world up to date
   without stepping (`h = 0`, which leaves forces for the step) when a character moves before the first step. Pairs
-  and events treat a character like a non-trigger body (`Collision.rigidBody` is null). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
+  and events treat a character like a non-trigger body (`Collision.rigidBody` is null). Before each step `applyWater()` turns the scene's
+  `WaterVolume`s (`water.ts`) into impulses on awake dynamic bodies: buoyancy and drag at the centers of the eight
+  parts of each collider's box (`floatShape()`), so floating bodies also turn level. `ccd` is Rapier's CCD; Rapier's
+  speculative contacts already stop most straight-line tunneling without it. Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
   scene with rigid bodies without an Engine (tests) must await it first, or `step()` throws. A `PhysicsWorld` keeps a
   Rapier world (created on the first step, freed by `dispose()`, which `Scene.setRunning(false)` and `reset()` call)
   with a body and a collider per live `RigidBody`. It's stepped once per fixed step by `Scene.fixedUpdate` (after

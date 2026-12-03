@@ -42,7 +42,8 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   mesh colliders, triggers, collision layers, collision and trigger events
   for scripts, joints (fixed, hinge, ball, slider, spring, with limits and
   motors), a character controller (walls, steps, slopes, pushing), ray
-  casts, dynamic / static /
+  casts, continuous collision detection and water volumes (buoyancy, drag
+  and currents), dynamic / static /
   kinematic bodies, friction, restitution, damping and sleeping, with a BVH
   broad phase, at a fixed step.
 - **Skies**: a gradient sky with a sun that follows the scene's directional
@@ -329,7 +330,9 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   menu: it connects the body to another object's (*Connected to*, a path) or
   to the world, and the selected object's anchor and axis are drawn in orange.
   A *Character Controller* (also from **+ Add…**) is for players and NPCs:
-  scripts move it with `move()` instead of it being simulated.
+  scripts move it with `move()` instead of it being simulated. A *Water
+  Volume* makes a box of water that dynamic bodies float in, and *Continuous
+  (CCD)* keeps small, fast bodies from passing through thin walls.
   - **Dynamic** bodies fall and collide.
   - **Static** bodies never move.
   - **Kinematic** bodies follow their transform, for example when driven by a
@@ -668,8 +671,8 @@ The tests need a working Vulkan driver. On NixOS that means
   and don't collide. Text outlines reach about 0.15 × the font size.
 - **Physics:** one collider per body (no compound colliders), and a moving
   body's mesh collider is its convex hull. Only objects with a rigid body collide; use a static body for
-  scenery. There's no continuous collision detection, so very fast, small
-  bodies can tunnel through thin colliders. A slider joint's two bodies must
+  scenery. Water volumes are level boxes, and bodies float as eight parts of
+  their collider's box (a sphere or a hull floats roughly). A slider joint's two bodies must
   start turned the same way. Rapier's WebAssembly adds about 4.5 MB (1.8 MB
   gzipped) to the editor and to every built game.
 - **Skies:** panoramas are 8-bit images (no `.hdr`/`.exr`), so *Brightness*

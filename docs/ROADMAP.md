@@ -44,7 +44,7 @@ item to its design doc in `docs/design/` when it has one.
 - [x] Capsule, convex and mesh colliders
 - [x] Triggers, collision layers, joints
 - [x] Character controller
-- [ ] Continuous collision detection + buoyancy
+- [x] Continuous collision detection + buoyancy
 
 ## Phase 4: Game systems
 
