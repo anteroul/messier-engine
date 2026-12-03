@@ -139,6 +139,37 @@ await page.keyboard.up('Control');
 check('redo add rigid body', (await state(() => !!window.editor.selected.rigidBody)));
 await state(() => { window.editor.selected.transform.position[1] = 3; });
 
+// --- Joint and trigger: add a joint from the inspector, switch it to a slider, mark the body a trigger
+await page.select('#inspector select.add-behaviour', 'joint');
+await sleep(50);
+const jointSection = () => page.$$eval('#inspector .section-header', (els) => els.map((e) => e.textContent).includes('Joint✕'));
+check('add a joint from the inspector', (await state(() => window.editor.selected.components.find((c) => 'motorForce' in c)?.type)) === 'hinge' && (await jointSection()));
+await page.evaluate(() => {
+  const select = [...document.querySelectorAll('#inspector .row')].find((r) => r.querySelector('.row-label')?.textContent === 'Type' && r.closest('.section')?.textContent.startsWith('Joint'))?.querySelector('select');
+  select.value = 'slider';
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await page.evaluate(() => {
+  const box = [...document.querySelectorAll('#inspector .row')].find((r) => r.querySelector('.row-label')?.textContent === 'Trigger')?.querySelector('input');
+  box.click();
+});
+await sleep(50);
+const jointState = await state(() => {
+  const o = window.editor.selected;
+  const j = o.components.find((c) => 'motorForce' in c);
+  return { type: j?.type, trigger: o.rigidBody?.isTrigger, limits: document.querySelector('#inspector')?.innerText.includes('Motor force') };
+});
+check('the joint becomes a slider with its rows, and the body a trigger', jointState.type === 'slider' && jointState.trigger === true && jointState.limits, JSON.stringify(jointState));
+await page.evaluate(() => [...document.querySelectorAll('#inspector .section-header')].find((h) => h.textContent.startsWith('Joint'))?.scrollIntoView());
+await sleep(50);
+await page.screenshot({ path: `${OUT}/ui-joint.png` });
+await page.$eval('#gpu-canvas', (e) => e.focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
+check('undo add joint', (await state(() => window.editor.selected.components.some((c) => 'motorForce' in c))) === false);
+await state(() => { window.editor.selected.rigidBody.isTrigger = false; });
+
 // --- Scripts: create from the inspector, edit in the Scripts tab, attach
 await page.click('.add-menu summary');
 await page.click('[data-action="add-empty"]');

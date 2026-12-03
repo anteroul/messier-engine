@@ -39,7 +39,9 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   records `.anim` clips in the editor.
 - **Rigid body physics** on [Rapier](https://rapier.rs) (WebAssembly): a
   `RigidBody` component with box, sphere, capsule, convex hull and triangle
-  mesh colliders, dynamic / static /
+  mesh colliders, triggers, collision layers, collision and trigger events
+  for scripts, joints (fixed, hinge, ball, slider, spring, with limits and
+  motors), dynamic / static /
   kinematic bodies, friction, restitution, damping and sleeping, with a BVH
   broad phase, at a fixed step.
 - **Skies**: a gradient sky with a sun that follows the scene's directional
@@ -320,7 +322,11 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   collider, flat meshes like planes become static slabs) and drawn in green.
   *Collider* switches the shape: a *capsule* (radius and height along Y), the
   mesh's *convex* hull, or its exact triangles (*mesh*, for static and
-  kinematic level geometry; moving bodies get the hull).
+  kinematic level geometry; moving bodies get the hull). *Trigger* makes it
+  report what passes through instead of pushing it, and *Layer* / *Collides
+  with* choose what it meets. Add a *Joint* from the inspector's **+ Add…**
+  menu: it connects the body to another object's (*Connected to*, a path) or
+  to the world, and the selected object's anchor and axis are drawn in orange.
   - **Dynamic** bodies fall and collide.
   - **Static** bodies never move.
   - **Kinematic** bodies follow their transform, for example when driven by a
@@ -660,8 +666,8 @@ The tests need a working Vulkan driver. On NixOS that means
 - **Physics:** one collider per body (no compound colliders), and a moving
   body's mesh collider is its convex hull. Only objects with a rigid body collide; use a static body for
   scenery. There's no continuous collision detection, so very fast, small
-  bodies can tunnel through thin colliders. Joints, triggers and collision
-  layers aren't exposed yet. Rapier's WebAssembly adds about 4.5 MB (1.8 MB
+  bodies can tunnel through thin colliders. A slider joint's two bodies must
+  start turned the same way. Rapier's WebAssembly adds about 4.5 MB (1.8 MB
   gzipped) to the editor and to every built game.
 - **Skies:** panoramas are 8-bit images (no `.hdr`/`.exr`), so *Brightness*
   stands in for real sky radiance. Sky reflections and ambient light use the

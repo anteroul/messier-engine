@@ -42,7 +42,7 @@ item to its design doc in `docs/design/` when it has one.
 - [x] Implement Rapier for more advanced physics.
 - [x] BVH broad phase (Rapier's)
 - [x] Capsule, convex and mesh colliders
-- [ ] Triggers, collision layers, joints
+- [x] Triggers, collision layers, joints
 - [ ] Character controller
 - [ ] Continuous collision detection + buoyancy
 

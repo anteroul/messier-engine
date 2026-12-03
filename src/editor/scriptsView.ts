@@ -279,6 +279,7 @@ function reference(): HTMLElement {
     item('speed = 2', 'Public number fields are inspector parameters (private, protected and _-prefixed fields are not).'),
     item('start()', 'Called when Play starts.'),
     item('update(dt, time)', 'Called every frame while playing. dt and time are in seconds.'),
+    item('onCollisionEnter(c) / onTriggerEnter(other)', 'Physics: the rigid body touched another (c.gameObject, c.normal…), or overlaps a trigger. Also …Exit.'),
     item('this.object', 'The GameObject: transform, mesh, material, light, rigidBody, children.'),
     item('this.scene', 'The Scene: findByName(), traverse(), activeCamera(), physics, background…'),
     item('this.find(name)', 'Another object in the scene by name.'),

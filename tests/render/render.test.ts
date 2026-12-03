@@ -363,7 +363,8 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
   const gold = src.findByName('Gold Sphere');
   gold.material.roughness = 0.77;
   gold.transform.scale = [1, 2, 3];
-  src.findByName('Torus').rigidBody = new engine.RigidBody('static', { shape: 'capsule', radius: 0.3, height: 1.7 });
+  src.findByName('Torus').rigidBody = new engine.RigidBody('static', { shape: 'capsule', radius: 0.3, height: 1.7, isTrigger: true, layer: 2, collidesWith: 0b101 });
+  src.findByName('Torus').attachComponent(new engine.Joint('slider', { target: '../Floor', axis: [0, 1, 0], useLimits: true, motorForce: 5 }));
   src.ambientIntensity = 0.5;
   src.physics.gravity = [0, -5, 0];
   const glow = src.findByName('Glow Orb');
@@ -403,7 +404,11 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
     dst.findByName('Main Camera').camera.fovDeg === 50 && cubes[0].mesh === cubes[1].mesh &&
     dst.findByName('Glow Orb').getComponent(AudioSource).clip.sfx.frequency === 900 && dst.findByName('Glow Orb').getComponent(AudioSource).maxDistance === 25);
   const pill = dst.findByName('Torus').rigidBody;
-  check('scene round-trip capsule collider', pill?.shape === 'capsule' && pill.radius === 0.3 && pill.height === 1.7, JSON.stringify(pill && [pill.shape, pill.radius, pill.height]));
+  check('scene round-trip capsule collider', pill?.shape === 'capsule' && pill.radius === 0.3 && pill.height === 1.7 && pill.isTrigger && pill.layer === 2 && pill.collidesWith === 0b101,
+    JSON.stringify(pill && [pill.shape, pill.radius, pill.height, pill.isTrigger, pill.layer, pill.collidesWith]));
+  const slider = dst.findByName('Torus').getComponent(engine.Joint);
+  check('scene round-trip joint', slider?.type === 'slider' && slider.target === '../Floor' && slider.useLimits && slider.motorForce === 5 && slider.axis[1] === 1,
+    JSON.stringify(slider && [slider.type, slider.target, slider.useLimits, slider.motorForce, slider.axis]));
   check('scene round-trip asset meshes', meshes === 4 && lights === 1, `${meshes} meshes, ${lights} lights`);
 
   // Problems are reported, not thrown.

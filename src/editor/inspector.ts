@@ -12,6 +12,11 @@ import {
   type SfxPresetName,
   BEHAVIOURS,
   BODY_TYPES,
+  JOINT_TYPES,
+  Joint,
+  LAYER_COUNT,
+  resolvePath,
+  type JointType,
   ANCHORS_2D,
   COLLIDER_SHAPES,
   MESH_SHAPES,
@@ -91,9 +96,17 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
   'Rigid Body': {
     Center: 'rigidBody.center', Size: 'rigidBody.halfExtents', Radius: 'rigidBody.radius', Height: 'rigidBody.height', Friction: 'rigidBody.friction',
     Bounciness: 'rigidBody.restitution', Mass: 'rigidBody.mass', 'Use gravity': 'rigidBody.useGravity', 'Linear damping': 'rigidBody.linearDamping',
-    'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity',
+    'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity', Trigger: 'rigidBody.isTrigger',
+    Layer: 'rigidBody.layer', 'Collides with': 'rigidBody.collidesWith',
+  },
+  Joint: {
+    'Connected to': 'joint.target', Anchor: 'joint.anchor', Axis: 'joint.axis', Limits: 'joint.useLimits', Min: 'joint.limitMin',
+    Max: 'joint.limitMax', 'Motor speed': 'joint.motorSpeed', 'Motor force': 'joint.motorForce', Distance: 'joint.distance',
+    Stiffness: 'joint.stiffness', Damping: 'joint.damping', 'Collide connected': 'joint.collideConnected',
   },
 };
+
+let jointListId = 0;
 
 /** How often the animated marks are worked out again (they change when clips or the selection's animator do). */
 const ANIMATED_REFRESH_MS = 250;
@@ -523,12 +536,19 @@ export class InspectorPanel {
     if (animator) out.push(this.buildAnimator(obj, animator));
 
     out.push(this.buildRigidBody(obj));
+    const joint = obj.getComponent(Joint);
+    if (joint) out.push(this.buildJoint(obj, joint));
 
     // --- Behaviours
     const scripts = ed.scene.scripts.scripts;
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source ? null : el('optgroup', { label: 'Components' }, [el('option', { value: 'audio-source', text: 'Audio Source' })]),
+      source && joint
+        ? null
+        : el('optgroup', { label: 'Components' }, [
+            source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
+            joint ? null : el('option', { value: 'joint', text: 'Joint' }),
+          ]),
       el('optgroup', { label: 'Built-in' }, Object.keys(BEHAVIOURS).map((k) => el('option', { value: `builtin:${k}`, text: k }))),
       el('optgroup', { label: 'Scripts' }, [
         ...scripts.map((sc) => el('option', { value: `script:${sc.id}`, text: `${sc.name}.ts` })),
@@ -539,6 +559,7 @@ export class InspectorPanel {
       const v = addSelect.value;
       addSelect.value = '';
       if (v === 'audio-source') ed.setAudioSource(obj, true);
+      else if (v === 'joint') ed.setJoint(obj, true);
       else if (v.startsWith('builtin:')) ed.addBehaviour(obj, createBehaviour(v.slice(8)));
       else if (v.startsWith('script:')) {
         const asset = scripts.find((sc) => `script:${sc.id}` === v);
@@ -947,6 +968,99 @@ export class InspectorPanel {
     this.previewVoice = audio.play(src.clip, { volume: src.volume, pitch: src.pitch });
   }
 
+  /** 'Collides with': a toggle per layer. */
+  private layerMaskRow(rb: { collidesWith: number }): HTMLElement {
+    const boxes = Array.from({ length: LAYER_COUNT }, (_, i) => {
+      const box = el('input', { type: 'checkbox', title: `Layer ${i}`, 'aria-label': `Collides with layer ${i}` });
+      box.addEventListener('change', () => (rb.collidesWith = box.checked ? rb.collidesWith | (1 << i) : rb.collidesWith & ~(1 << i)));
+      return box;
+    });
+    this.add({ sync: () => boxes.forEach((b, i) => (b.checked = (rb.collidesWith & (1 << i)) !== 0)) });
+    return row('Collides with', el('div', { class: 'layer-mask' }, boxes));
+  }
+
+  private buildJoint(obj: GameObject, j: Joint): HTMLElement {
+    const ed = this.editor;
+    const s = section('Joint', button('✕', () => ed.setJoint(obj, false), 'btn btn-small'));
+    const type = selectRow('Type', [...JOINT_TYPES], () => j.type, (v) => {
+      j.type = v as JointType;
+      this.refresh();
+    });
+    // Connected to: a path, picked from the objects with rigid bodies (or typed).
+    const paths: string[] = [];
+    ed.scene.traverse((o) => {
+      if (o === obj || !o.rigidBody) return;
+      const p = relativePath(obj, o);
+      if (p) paths.push(p);
+    });
+    const listId = `joint-targets-${++jointListId}`;
+    const target = el('input', { class: 'text', type: 'text', list: listId, placeholder: 'the world', spellcheck: 'false' });
+    target.addEventListener('change', () => {
+      j.target = target.value.trim();
+      this.refresh();
+    });
+    this.add({ sync: () => document.activeElement !== target && target.value !== j.target && (target.value = j.target) });
+    const connected = row('Connected to', target, el('datalist', { id: listId }, paths.map((p) => el('option', { value: p }))));
+    s.body.append(type.row, connected);
+    this.add(type.binding);
+    const status = !obj.rigidBody
+      ? 'Needs a rigid body on this object.'
+      : !j.target
+        ? 'Holds it to a fixed point in the world.'
+        : !resolvePath(obj, j.target)
+          ? `No object at "${j.target}".`
+          : !resolvePath(obj, j.target)!.rigidBody
+            ? `${resolvePath(obj, j.target)!.name} needs a rigid body.`
+            : '';
+    if (status) s.body.append(el('p', { class: 'hint', text: status }));
+
+    const anchor = vec3Row('Anchor', () => j.anchor, (v) => (j.anchor = v), { step: 0.05 });
+    s.body.append(anchor.row);
+    this.add(anchor.bindings);
+    if (j.type === 'hinge' || j.type === 'slider') {
+      const axis = vec3Row('Axis', () => j.axis, (v) => (j.axis = v), { step: 0.1 });
+      const limits = checkboxRow('Limits', () => j.useLimits, (v) => {
+        j.useLimits = v;
+        this.refresh();
+      });
+      s.body.append(axis.row, limits.row);
+      this.add(axis.bindings, limits.binding);
+      const unit = j.type === 'hinge' ? '°' : '';
+      if (j.useLimits) {
+        const min = numberRow(`Min${unit}`, () => j.limitMin, (v) => (j.limitMin = v), { step: j.type === 'hinge' ? 5 : 0.1 });
+        const max = numberRow(`Max${unit}`, () => j.limitMax, (v) => (j.limitMax = v), { step: j.type === 'hinge' ? 5 : 0.1 });
+        s.body.append(min.row, max.row);
+        this.add(min.binding, max.binding);
+      }
+      const speed = numberRow(j.type === 'hinge' ? 'Motor speed °/s' : 'Motor speed', () => j.motorSpeed, (v) => (j.motorSpeed = v), { step: j.type === 'hinge' ? 10 : 0.1 });
+      const force = numberRow('Motor force', () => j.motorForce, (v) => (j.motorForce = v), { step: 1, min: 0 });
+      force.row.title = 'The most force (torque for a hinge) the motor uses; 0 turns it off';
+      s.body.append(speed.row, force.row);
+      this.add(speed.binding, force.binding);
+    }
+    if (j.type === 'spring') {
+      const distance = numberRow('Distance', () => j.distance, (v) => (j.distance = v), { step: 0.1, min: 0 });
+      const stiffness = numberRow('Stiffness', () => j.stiffness, (v) => (j.stiffness = v), { step: 1, min: 0 });
+      const damping = numberRow('Damping', () => j.damping, (v) => (j.damping = v), { step: 0.1, min: 0 });
+      s.body.append(distance.row, stiffness.row, damping.row);
+      this.add(distance.binding, stiffness.binding, damping.binding);
+    }
+    if (j.target) {
+      const collide = checkboxRow('Collide connected', () => j.collideConnected, (v) => (j.collideConnected = v));
+      s.body.append(collide.row);
+      this.add(collide.binding);
+    }
+    const hints: Record<JointType, string> = {
+      fixed: 'Welds the two together as they are placed.',
+      hinge: 'Turns about the axis through the anchor, like a door or a wheel.',
+      ball: 'Turns any way about the anchor, like a pendulum.',
+      slider: 'Moves along the axis without turning. The connected body must start turned the same way.',
+      spring: "Pulls the anchor toward where the connected body's anchor point was, until they're Distance apart.",
+    };
+    s.body.append(el('p', { class: 'hint', text: hints[j.type] }));
+    return s.root;
+  }
+
   private buildRigidBody(obj: GameObject): HTMLElement {
     const ed = this.editor;
     const rb = obj.rigidBody;
@@ -1005,6 +1119,11 @@ export class InspectorPanel {
     const restitution = sliderRow('Bounciness', () => rb.restitution, (v) => (rb.restitution = v), 0, 1);
     s.body.append(friction.row, restitution.row);
     this.add(friction.binding, restitution.binding);
+    const trigger = checkboxRow('Trigger', () => rb.isTrigger, (v) => (rb.isTrigger = v));
+    trigger.row.title = "Reports what enters and leaves it (onTriggerEnter / onTriggerExit) and doesn't push anything";
+    const layer = numberRow('Layer', () => rb.layer, (v) => (rb.layer = Math.round(v)), { step: 1, min: 0, max: LAYER_COUNT - 1, precision: 0 });
+    s.body.append(trigger.row, layer.row, this.layerMaskRow(rb));
+    this.add(trigger.binding, layer.binding);
 
     if (rb.type === 'dynamic') {
       const mass = numberRow('Mass', () => rb.mass, (v) => (rb.mass = v), { step: 0.1, min: 0.01, max: 1e6 });

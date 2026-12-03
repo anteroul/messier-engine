@@ -95,7 +95,14 @@ Engine.step(dt)                         src/engine/engine.ts
   (`PhysicsWorld`), simulated by [Rapier](https://rapier.rs) (`@dimforge/rapier3d-simd-compat`, its WebAssembly
   inlined as base64). Colliders are a box, sphere or capsule from the body's own sizes, or the convex hull or
   triangles of the object's mesh (`MESH_SHAPES`; a dynamic body's `mesh` is its hull), built by `colliderDesc()`, and
-  the collider's cache key includes the mesh (`meshKey()`). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
+  the collider's cache key includes the mesh (`meshKey()`). Every collider reports collision events; after each step the
+  world turns them into `onCollisionEnter/Exit` and `onTriggerEnter/Exit` calls on both objects' behaviours, keeping
+  the touching pairs itself (`_pairs`, by body) so a body that leaves or gets a new collider ends its pairs with exits.
+  Layers are Rapier interaction groups (`collisionGroups()`). `Joint`s (`joint.ts`) are built in `syncJoints()` after
+  the bodies, anchored at the bodies' current poses (a joint to the world gets a fixed anchor body); a change of type,
+  bodies or anchors rebuilds one, limits and motors update in place. Rapier measures the second body against the
+  first, so motor speeds and limits are mirrored, and a motor is only configured when it has force (a zero-velocity
+  motor with no force cap locks the joint). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
   scene with rigid bodies without an Engine (tests) must await it first, or `step()` throws. A `PhysicsWorld` keeps a
   Rapier world (created on the first step, freed by `dispose()`, which `Scene.setRunning(false)` and `reset()` call)
   with a body and a collider per live `RigidBody`. It's stepped once per fixed step by `Scene.fixedUpdate` (after

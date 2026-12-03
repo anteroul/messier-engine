@@ -37,6 +37,14 @@ Add a line under **Unreleased** with every user-visible change.
   kinematic bodies; dynamic ones use the hull). Switching the shape in the inspector fits it to the mesh, and the
   editor outlines capsules as well.
 
+- Triggers, collision layers and collision events: a rigid body's *Trigger* (`isTrigger`) reports what passes
+  through it instead of pushing it; *Layer* (0–15) and *Collides with* (a mask) choose which bodies meet. Behaviours
+  get `onCollisionEnter` / `onCollisionExit` (with the other body, a contact point and normal, and the relative
+  velocity) and `onTriggerEnter` / `onTriggerExit`, on both objects, after each physics step.
+- Joints: a `Joint` component (**+ Add… → Joint**) connects a body to another object's body (a path) or to the
+  world: `fixed`, `hinge`, `ball`, `slider` or `spring`, with limits and a motor for hinges and sliders. The editor
+  draws the selected joint's anchor and axis.
+
 ### Changed
 
 - **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of

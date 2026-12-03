@@ -8,6 +8,7 @@ import { Script } from './scripting';
 import { ANCHORS_2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, Shape2D, SPACES_2D, Text2D, TEXT2D_FIELDS } from './shapes2d';
 import { TEXT_ALIGNS, TEXT_BASELINES } from './font';
 import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
+import { JOINT_FIELDS, JOINT_TYPES, Joint } from './joint';
 import { Sky, SKY_FIELDS, SKY_MODES } from './sky';
 import { ANTIALIASING_MODES, POST_FIELDS, PostProcessing } from './postProcessing';
 import type { AnimationClip } from './animation';
@@ -56,6 +57,7 @@ export interface ObjectData {
   light?: Json;
   camera?: Json;
   rigidBody?: Json;
+  joint?: Json;
   /** Shape2D fields plus `points` (flat x, y list). */
   shape2d?: Json;
   text2d?: Json;
@@ -384,6 +386,8 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (o.light) d.light = pickData(o.light, LIGHT_FIELDS);
   if (o.camera) d.camera = pickData(o.camera, CAMERA_FIELDS);
   if (o.rigidBody) d.rigidBody = pickData(o.rigidBody, RIGID_BODY_FIELDS);
+  const joint = o.getComponent(Joint);
+  if (joint) d.joint = pickData(joint, JOINT_FIELDS);
   const shape = o.getComponent(Shape2D);
   if (shape) {
     d.shape2d = pickData(shape, SHAPE2D_FIELDS);
@@ -528,6 +532,11 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     if (!BODY_TYPES.includes(rb.type)) rb.type = 'dynamic';
     if (!COLLIDER_SHAPES.includes(rb.shape)) rb.shape = 'box';
     o.rigidBody = rb;
+  }
+  if (isObject(d.joint)) {
+    const j = assignKnown(new Joint(), d.joint, JOINT_FIELDS);
+    if (!JOINT_TYPES.includes(j.type)) j.type = 'hinge';
+    o.attachComponent(j);
   }
   if (isObject(d.shape2d)) {
     const sh = assignKnown(new Shape2D(), d.shape2d, SHAPE2D_FIELDS);

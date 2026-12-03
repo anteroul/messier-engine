@@ -18,7 +18,9 @@ import {
   GameObject,
   Light,
   Material,
+  Joint,
   RigidBody,
+  resolvePath,
   ScriptAsset,
   Script,
   IDENTITY_TRS,
@@ -90,6 +92,7 @@ const SCROLL_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Arro
 
 const SELECTION_COLOR: Vec4 = [0.13, 0.83, 0.93, 0.9]; // --accent
 const COLLIDER_COLOR: Vec4 = [0.35, 1, 0.45, 0.85];
+const JOINT_COLOR: Vec4 = [1, 0.75, 0.25, 0.95];
 const CAMERA_COLOR: Vec4 = [0.8, 0.75, 1, 0.9];
 const LIGHT_ICON_PX = 7;
 /** Depth of the camera helper's frustum icon. */
@@ -503,6 +506,39 @@ export class Editor {
     apply(on);
     const label = `${on ? 'Add audio source to' : 'Remove audio source from'} ${obj.name}`;
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /**
+   * Adds a joint to `obj` (a hinge, to its parent's body when that has one, else to the world) or removes the one it
+   * has. Undoable.
+   */
+  setJoint(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(Joint);
+    if (on === !!existing) return;
+    const joint = existing ?? new Joint('hinge', { target: obj.parent?.rigidBody ? '..' : '' });
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !joint.attached) obj.attachComponent(joint, index);
+      else if (!attach && joint.attached) obj.detachComponent(joint);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add joint to' : 'Remove joint from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /** The selected object's joint: its anchor, its axis (hinge, slider) and a line to the connected object. */
+  private drawJoint(overlay: OverlayBuilder, obj: GameObject, joint: Joint): void {
+    const world = obj.computeWorldMatrix();
+    const anchor = vec3.transformPoint(world, joint.anchor);
+    const size = vec3.distance(this.camera.position, anchor) * 0.02;
+    overlay.diamond(anchor, size, JOINT_COLOR, true);
+    if ((joint.type === 'hinge' || joint.type === 'slider') && vec3.length(joint.axis) > 1e-6) {
+      const axis = vec3.scale(vec3.normalize(quat.rotateVec3(obj.worldRotation(), joint.axis)), size * 6);
+      overlay.line(vec3.sub(anchor, axis), vec3.add(anchor, axis), JOINT_COLOR, 2, true);
+    }
+    const target = joint.target ? resolvePath(obj, joint.target) : null;
+    if (target) overlay.line(anchor, target.worldPosition(), JOINT_COLOR, 1, true);
   }
 
   /** Attaches `animator` to `obj`, or with null removes the one it has. Undoable. */
@@ -1443,6 +1479,8 @@ export class Editor {
     if (sel) {
       const col = worldCollider(sel);
       if (col) for (const line of colliderWireframe(col)) overlay.polyline(line, COLLIDER_COLOR, 1.5, true);
+      const joint = sel.getComponent(Joint);
+      if (joint) this.drawJoint(overlay, sel, joint);
       if (!this.isScreenSpace(sel)) this.gizmo.draw(overlay, sel, vh);
     }
   }

@@ -60,6 +60,8 @@ Hooks run only while the scene runs (Play). Override the ones you need:
 | `update(dt, time)` | Every frame |
 | `lateUpdate(dt)` | Every frame, after all updates |
 | `onDestroy()` | Once, when the behaviour or its object is destroyed, or Play stops |
+| `onCollisionEnter(c)` / `onCollisionExit(c)` | The object's rigid body starts / stops touching another (see [Physics](#physics)) |
+| `onTriggerEnter(other)` / `onTriggerExit(other)` | It starts / stops overlapping a trigger, or, on a trigger, another body does |
 
 Each frame: fixed steps → `update` → `lateUpdate` → transform sync → render → deferred destroys.
 
@@ -87,12 +89,50 @@ GameObject.instantiate(prefab, parent?); // deep copy into the scene
 GameObject.destroy(obj);
 ```
 
-Built-in components: `MeshRenderer` (mesh, material, castShadows), `Light`, `CameraComponent`, `RigidBody`.
+Built-in components: `MeshRenderer` (mesh, material, castShadows), `Light`, `CameraComponent`, `RigidBody`, `Joint`.
 `obj.mesh`, `obj.material`, `obj.light`, `obj.camera` and `obj.rigidBody` are shortcuts for them.
 Objects also have `childAdded`, `childRemoved` and `destroyed` signals.
 
 A component class only needs to extend `Component` (data) or `Behaviour` (hooks). `clone()` copies public fields
 for `instantiate`; override it for deeper copies. Signal fields get a fresh signal in each copy.
+
+## Physics
+
+A `RigidBody` is `dynamic` (simulated), `static` (scenery) or `kinematic` (moved by you, pushing dynamic bodies).
+Its collider is a `box`, `sphere` or `capsule` sized by the body, or the `convex` hull or the triangles (`mesh`) of
+the object's mesh. Bodies only collide with other rigid bodies.
+
+```ts
+const body = this.object.rigidBody!;
+body.addImpulse([0, 5, 0]);  // also addForce(), addTorque(), velocity, angularVelocity
+body.layer = 2;               // collision layer, 0–15
+body.collidesWith = ~(1 << 2) & 0xffff; // layers it meets; two bodies collide only if each takes the other's
+```
+
+After each physics step, behaviours on both objects hear about contacts that started or ended:
+
+```ts
+onCollisionEnter(c: Collision) {
+  // c.gameObject, c.rigidBody: the other one; c.point, c.normal (from it toward us); c.relativeVelocity
+  if (vec3.length(c.relativeVelocity) > 8) this.object.find('Sparks')?.setActive(true);
+}
+```
+
+A body with `isTrigger` doesn't push anything: it reports what passes through it with `onTriggerEnter(other)` and
+`onTriggerExit(other)`, on the trigger's behaviours and on the other object's. Triggers notice dynamic, kinematic and
+static bodies, so a static trigger makes a pickup, a checkpoint or a kill zone. A body that's destroyed or deactivated
+ends its contacts: whatever it touched gets the exit.
+
+A `Joint` connects the object's body to the body of the object at `target` (a path like `../Frame`), or to a fixed
+point in the world when `target` is empty: `fixed`, `hinge` (about `axis`), `ball`, `slider` (along `axis`) or
+`spring` (pulls toward `distance` apart). Hinges and sliders take limits (`useLimits`, `limitMin`, `limitMax`, in
+degrees for hinges) and a motor (`motorSpeed`, up to `motorForce`), both changeable while playing. A joint anchors
+where its bodies are when it's built, so place them first.
+
+```ts
+const door = scene.findByName('Door')!;
+door.addComponent(Joint, { type: 'hinge', target: '../Frame', anchor: [-0.5, 0, 0], axis: [0, 1, 0] });
+```
 
 ## 2D shapes and text
 

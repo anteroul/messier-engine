@@ -1,11 +1,15 @@
 import * as RAPIER from '@dimforge/rapier3d-simd-compat';
+import { Behaviour } from './behaviours';
 import { Component } from './component';
+import { Joint } from './joint';
+import { resolvePath } from './skin';
 import { mat4, quat, vec3, type Quat, type Vec3 } from './math';
 import { VERTEX_STRIDE_FLOATS, type Mesh } from './mesh';
 import type { GameObject, Scene } from './scene';
 
 // Rigid body dynamics on Rapier (rapier.rs, WebAssembly): box, sphere, capsule, convex hull and triangle mesh colliders,
-// friction, restitution and sleeping. The RigidBody component is the API; each scene's PhysicsWorld keeps a Rapier world that mirrors the live
+// friction, restitution and sleeping, triggers and collision layers, collision and trigger events for behaviours,
+// and joints (joint.ts). The RigidBody component is the API; each scene's PhysicsWorld keeps a Rapier world that mirrors the live
 // bodies and is synced every fixed step: poses are read from the GameObject transforms (a pose changed outside the
 // simulation teleports the body) and written back, so gizmo edits and behaviours (for kinematic bodies) act on the
 // simulation directly. Rapier is loaded once, asynchronously (initPhysics()).
@@ -17,11 +21,28 @@ export const COLLIDER_SHAPES: readonly ColliderShape[] = ['box', 'sphere', 'caps
 /** Shapes made from the object's mesh (its MeshRenderer's) rather than from the body's own sizes. */
 export const MESH_SHAPES: readonly ColliderShape[] = ['convex', 'mesh'];
 
+/** Collision layers: a body is on one of these and collides with the layers in its mask (both ways). */
+export const LAYER_COUNT = 16;
+export const ALL_LAYERS = (1 << LAYER_COUNT) - 1;
+
+/** What a behaviour's `onCollisionEnter` / `onCollisionExit` gets: the other body and how they met. */
+export interface Collision {
+  /** The other object. */
+  gameObject: GameObject;
+  rigidBody: RigidBody;
+  /** A contact point in world space (on enter; the other body's position on exit). */
+  point: Vec3;
+  /** Unit normal at the contact, pointing from the other body toward this one (zero on exit). */
+  normal: Vec3;
+  /** This body's velocity minus the other's, at the time (m/s). */
+  relativeVelocity: Vec3;
+}
+
 /** Flat meshes (planes) get a slab this thick (half extent) below the surface so things can rest on them. */
 const FLAT_HALF_EXTENT = 0.1;
 
 type RigidBodyOptions = Partial<
-  Pick<RigidBody, 'shape' | 'center' | 'halfExtents' | 'radius' | 'height' | 'mass' | 'friction' | 'restitution' | 'linearDamping' | 'angularDamping' | 'useGravity' | 'velocity' | 'angularVelocity'>
+  Pick<RigidBody, 'shape' | 'center' | 'halfExtents' | 'radius' | 'height' | 'isTrigger' | 'layer' | 'collidesWith' | 'mass' | 'friction' | 'restitution' | 'linearDamping' | 'angularDamping' | 'useGravity' | 'velocity' | 'angularVelocity'>
 >;
 
 /**
@@ -31,7 +52,7 @@ type RigidBodyOptions = Partial<
  */
 /** Settings saved with a scene (velocities are the initial ones set before Play). Keep in sync with clone(). */
 export const RIGID_BODY_FIELDS = [
-  'type', 'shape', 'center', 'halfExtents', 'radius', 'height', 'mass', 'friction', 'restitution',
+  'type', 'shape', 'center', 'halfExtents', 'radius', 'height', 'isTrigger', 'layer', 'collidesWith', 'mass', 'friction', 'restitution',
   'linearDamping', 'angularDamping', 'useGravity', 'velocity', 'angularVelocity',
 ] as const;
 
@@ -49,6 +70,15 @@ export class RigidBody extends Component {
   radius = 0.5;
   /** Capsule height along local Y, caps included (scaled by the world Y scale). */
   height = 2;
+  /**
+   * A trigger doesn't push anything: it reports what enters and leaves it (`onTriggerEnter` / `onTriggerExit` on both
+   * objects' behaviours). Usually static or kinematic: a dynamic trigger falls through everything.
+   */
+  isTrigger = false;
+  /** Collision layer, 0–15. */
+  layer = 0;
+  /** Bit mask of the layers this body collides with (and triggers on). Two bodies meet only if each takes the other's. */
+  collidesWith = ALL_LAYERS;
   /** kg. Only used by dynamic bodies. */
   mass = 1;
   friction = 0.5;
@@ -112,6 +142,9 @@ export class RigidBody extends Component {
       halfExtents: vec3.clone(this.halfExtents),
       radius: this.radius,
       height: this.height,
+      isTrigger: this.isTrigger,
+      layer: this.layer,
+      collidesWith: this.collidesWith,
       mass: this.mass,
       friction: this.friction,
       restitution: this.restitution,
@@ -286,6 +319,39 @@ interface BodyLink {
   w: Vec3;
 }
 
+/** What the world holds for one Joint. */
+interface JointLink {
+  joint: RAPIER.ImpulseJoint;
+  /** The world anchor's fixed body, for joints to the world. */
+  anchorBody: RAPIER.RigidBody | null;
+  /** What the joint was built from (type, bodies, anchors…); a change rebuilds it. Limits and motor update in place. */
+  key: string;
+  limits: string;
+  motor: string;
+}
+
+/** Two bodies touching or overlapping, between their enter and exit events. */
+interface Pair {
+  a: RigidBody;
+  b: RigidBody;
+  /** Their objects, kept: a body that left may be detached by the time its partner hears of it. */
+  objA: GameObject;
+  objB: GameObject;
+  trigger: boolean;
+}
+
+interface PhysicsEvent {
+  enter: boolean;
+  pair: Pair;
+  /** Only this side is told (the other left the simulation). */
+  only: RigidBody | null;
+  /** a's velocity minus b's going into the step (collision enters); otherwise taken when dispatched. */
+  velocity?: Vec3;
+  /** For a collision enter: the contact (normal from b toward a). */
+  point: Vec3 | null;
+  normal: Vec3 | null;
+}
+
 const ZERO: Vec3 = [0, 0, 0];
 
 export class PhysicsWorld {
@@ -296,7 +362,14 @@ export class PhysicsWorld {
   contactCount = 0;
 
   private _world: RAPIER.World | null = null;
+  private _events: RAPIER.EventQueue | null = null;
   private readonly _links = new Map<RigidBody, BodyLink>();
+  private readonly _joints = new Map<Joint, JointLink>();
+  /** Collider handle → its body, to read Rapier's events. */
+  private readonly _byCollider = new Map<number, RigidBody>();
+  /** Touching / overlapping pairs by `pairKey()`. */
+  private readonly _pairs = new Map<string, Pair>();
+  private readonly _pending: PhysicsEvent[] = [];
 
   /** Starts over from the scene's transforms (Play, or a scene becoming active): every body is rebuilt, awake. */
   reset(scene: Scene): void {
@@ -307,8 +380,14 @@ export class PhysicsWorld {
   /** Frees the simulation (it holds WebAssembly memory). The next step builds it again. */
   dispose(): void {
     this._world?.free();
+    this._events?.free();
     this._world = null;
+    this._events = null;
     this._links.clear();
+    this._joints.clear();
+    this._byCollider.clear();
+    this._pairs.clear();
+    this._pending.length = 0;
     this.contactCount = 0;
   }
 
@@ -318,14 +397,17 @@ export class PhysicsWorld {
     if (!live.length && !this._world) return;
     if (!rapierReady) throw new Error('Physics is not loaded: await initPhysics() before stepping a scene with rigid bodies');
     const world = (this._world ??= new RAPIER.World(vec(this.gravity)));
+    const events = (this._events ??= new RAPIER.EventQueue(true));
     world.gravity = vec(this.gravity);
     world.timestep = h;
     world.numSolverIterations = Math.max(1, Math.round(this.iterations));
 
-    // Bodies that left the scene (destroyed, hidden, component removed) leave the world; Rapier wakes what they touched.
+    // Bodies that left the scene (destroyed, hidden, component removed) leave the world; Rapier wakes what they touched
+    // and removes their joints. What they touched gets its exit events.
     const seen = new Set<RigidBody>(live);
     for (const [rb, link] of this._links) {
       if (seen.has(rb)) continue;
+      this.forget(rb, link, false);
       world.removeRigidBody(link.body);
       this._links.delete(rb);
     }
@@ -333,8 +415,12 @@ export class PhysicsWorld {
     for (const rb of live) sceneryMoved = this.sync(world, rb, h) || sceneryMoved;
     // Moving a static body doesn't wake what rests on it in Rapier; wake everything, as anything may have lost support.
     if (sceneryMoved) for (const link of this._links.values()) if (link.type === 'dynamic') link.body.wakeUp();
+    this.syncJoints(world, scene);
+    // Velocities going into the step, for the impact speed of the collisions it finds.
+    const before = new Map<RigidBody, Vec3>();
+    for (const [rb, link] of this._links) if (link.type !== 'static') before.set(rb, vec3.clone(rb.velocity));
 
-    world.step();
+    world.step(events);
 
     let pairs = 0;
     for (const [rb, link] of this._links) {
@@ -357,13 +443,138 @@ export class PhysicsWorld {
       world.contactPairsWith(link.collider, () => pairs++);
     }
     this.contactCount = pairs / 2;
+
+    events.drainCollisionEvents((h1, h2, started) => {
+      const a = this._byCollider.get(h1), b = this._byCollider.get(h2);
+      if (!a || !b) return;
+      const key = pairKey(a, b);
+      const known = this._pairs.get(key);
+      if (started) {
+        if (known) return;
+        const pair: Pair = { a, b, objA: a.gameObject, objB: b.gameObject, trigger: a.isTrigger || b.isTrigger };
+        this._pairs.set(key, pair);
+        let point: Vec3 | null = null, normal: Vec3 | null = null;
+        if (!pair.trigger) {
+          world.contactPair(this._links.get(a)!.collider, this._links.get(b)!.collider, (m, flipped) => {
+            if (normal) return;
+            // Rapier's normal points from the first collider toward the second.
+            const n = m.normal();
+            normal = flipped ? [n.x, n.y, n.z] : [-n.x, -n.y, -n.z];
+            const p = m.numSolverContacts() > 0 ? m.solverContactPoint(0) : null;
+            if (p) point = [p.x, p.y, p.z];
+          });
+        }
+        this._pending.push({ enter: true, pair, only: null, point, normal, velocity: vec3.sub(before.get(a) ?? ZERO, before.get(b) ?? ZERO) });
+      } else if (known) {
+        this._pairs.delete(key);
+        this._pending.push({ enter: false, pair: known, only: null, point: null, normal: null });
+      }
+    });
+    this.dispatch();
   }
 
+  /** Calls the behaviours' collision and trigger hooks for this step's events, on both objects of each pair. */
+  private dispatch(): void {
+    const list = this._pending.splice(0);
+    for (const e of list) {
+      const { a, b, objA, objB, trigger } = e.pair;
+      for (const [self, other, selfObj, otherObj, flip] of [[a, b, objA, objB, false], [b, a, objB, objA, true]] as const) {
+        if (e.only && e.only !== self) continue;
+        if (trigger) {
+          notify(selfObj, e.enter ? 'onTriggerEnter' : 'onTriggerExit', otherObj);
+          continue;
+        }
+        const collision: Collision = {
+          gameObject: otherObj,
+          rigidBody: other,
+          point: e.point ? vec3.clone(e.point) : otherObj.worldPosition(),
+          normal: e.normal ? (flip ? vec3.scale(e.normal, -1) : vec3.clone(e.normal)) : [0, 0, 0],
+          relativeVelocity: e.velocity ? (flip ? vec3.scale(e.velocity, -1) : vec3.clone(e.velocity)) : vec3.sub(self.velocity, other.velocity),
+        };
+        notify(selfObj, e.enter ? 'onCollisionEnter' : 'onCollisionExit', collision);
+      }
+    }
+  }
+
+  /**
+   * Builds, rebuilds and drops the Rapier joints of the scene's live Joints. A joint needs its own body and, unless it
+   * connects to the world, its target's body in the simulation; otherwise it waits (and holds nothing).
+   */
+  private syncJoints(world: RAPIER.World, scene: Scene): void {
+    const live = new Set(scene.query(Joint));
+    for (const [j, link] of this._joints) if (!live.has(j)) this.dropJoint(world, j, link);
+    for (const j of live) {
+      const a = j.gameObject.rigidBody;
+      const la = a ? this._links.get(a) : undefined;
+      const target = j.target ? resolvePath(j.gameObject, j.target) : null;
+      const b = target?.rigidBody ?? null;
+      const lb = b && b !== a ? this._links.get(b) : undefined;
+      let link = this._joints.get(j);
+      if (!la || (j.target && !lb)) {
+        if (link) this.dropJoint(world, j, link);
+        continue;
+      }
+      const scale = readPose(j.gameObject).scale.map((x) => Number(x.toPrecision(5)));
+      const key = [
+        j.type, la.body.handle, lb ? lb.body.handle : 'world', ...j.anchor, ...j.axis, ...scale,
+        j.useLimits, j.distance, j.stiffness, j.damping, j.collideConnected,
+      ].join();
+      // A body rebuilt (its type changed) takes its joints with it in Rapier.
+      if (link && (link.key !== key || !link.joint.isValid())) {
+        this.dropJoint(world, j, link);
+        link = undefined;
+      }
+      if (!link) {
+        link = buildJoint(world, j, la.body, lb?.body ?? null, scale as Vec3);
+        link.key = key;
+        this._joints.set(j, link);
+      }
+      if (j.type === 'hinge' || j.type === 'slider') {
+        const unit = link.joint as RAPIER.UnitImpulseJoint;
+        const limits = j.useLimits ? [j.limitMin, j.limitMax].join() : '';
+        if (limits !== link.limits) {
+          if (j.useLimits) unit.setLimits(...jointLimits(j));
+          link.limits = limits;
+        }
+        const motor = j.motorForce > 0 ? [j.motorSpeed, j.motorForce].join() : OFF;
+        if (motor !== link.motor) {
+          // Rapier measures the other body against this one: a positive speed turns this body the other way.
+          // A motor with no force cap holds its joint at the speed even at 0, so an unused one gets a cap of 0.
+          unit.configureMotorVelocity(j.motorForce > 0 ? -j.motorSpeed * (j.type === 'hinge' ? DEG2RAD : 1) : 0, j.motorForce > 0 ? MOTOR_GAIN : 0);
+          unit.setMotorMaxForce(Math.max(0, j.motorForce));
+          link.motor = motor;
+          a!.wake();
+          la.body.wakeUp();
+        }
+      }
+    }
+  }
+
+  private dropJoint(world: RAPIER.World, j: Joint, link: JointLink): void {
+    if (link.joint.isValid()) world.removeImpulseJoint(link.joint, true);
+    if (link.anchorBody) world.removeRigidBody(link.anchorBody);
+    this._joints.delete(j);
+  }
+
+  /**
+   * Ends a body's pairs, as exits for the bodies still there (and for it too when it's still in the scene: a rebuilt
+   * collider starts its contacts over). Drops its collider's handle.
+   */
+  private forget(rb: RigidBody, link: BodyLink, selfToo: boolean): void {
+    if (link.collider) this._byCollider.delete(link.collider.handle);
+    for (const [key, pair] of this._pairs) {
+      if (pair.a !== rb && pair.b !== rb) continue;
+      this._pairs.delete(key);
+      // A body that left (gone, inactive, no rigid body) isn't told; its partner is.
+      this._pending.push({ enter: false, pair, only: selfToo ? null : pair.a === rb ? pair.b : pair.a, point: null, normal: null });
+    }
+  }
   /** Brings one body up to date with its component and transform. True when a static body was moved. */
   private sync(world: RAPIER.World, rb: RigidBody, h: number): boolean {
     const pose = readPose(rb.gameObject);
     let link = this._links.get(rb);
     if (link && link.type !== rb.type) {
+      this.forget(rb, link, true);
       world.removeRigidBody(link.body);
       this._links.delete(rb);
       link = undefined;
@@ -408,16 +619,28 @@ export class PhysicsWorld {
     // of float32 matrices and wobbles as it turns, so it's rounded: rebuilding the collider would drop its contacts.
     const s = pose.scale.map((x) => Number(x.toPrecision(5))) as Vec3;
     const mesh = MESH_SHAPES.includes(rb.shape) ? rb.gameObject.mesh : null;
-    const key = [rb.shape, rb.type, ...rb.center, ...rb.halfExtents, rb.radius, rb.height, ...s, rb.mass, rb.friction, rb.restitution, mesh ? meshKey(mesh) : ''].join();
+    const key = [
+      rb.shape, rb.type, ...rb.center, ...rb.halfExtents, rb.radius, rb.height, ...s, rb.mass, rb.friction, rb.restitution,
+      rb.isTrigger, rb.layer, rb.collidesWith, mesh ? meshKey(mesh) : '',
+    ].join();
     if (key !== link.shapeKey) {
-      if (link.collider) world.removeCollider(link.collider, true);
+      if (link.collider) {
+        this.forget(rb, link, true);
+        world.removeCollider(link.collider, true);
+      }
       const col = colliderDesc(rb, s, mesh);
+      col.setSensor(rb.isTrigger);
+      col.setCollisionGroups(collisionGroups(rb));
+      col.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+      // Triggers also notice kinematic and static bodies (moving platforms, character controllers, scenery).
+      if (rb.isTrigger) col.setActiveCollisionTypes(RAPIER.ActiveCollisionTypes.ALL);
       col.setMass(Math.max(rb.mass, 1e-3));
       col.setFriction(Math.max(0, rb.friction));
       col.setRestitution(Math.max(0, rb.restitution));
       col.setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max);
       link.collider = world.createCollider(col, body);
       link.shapeKey = key;
+      this._byCollider.set(link.collider.handle, rb);
     }
 
     if (rb.type === 'dynamic') {
@@ -465,6 +688,98 @@ function colliderDesc(rb: RigidBody, s: Readonly<Vec3>, mesh: Mesh | null): RAPI
     desc = RAPIER.ColliderDesc.capsule(halfHeight, radius);
   } else desc = RAPIER.ColliderDesc.cuboid(...(vec3.max(vec3.mul(rb.halfExtents, s), [1e-4, 1e-4, 1e-4]) as Vec3));
   return desc.setTranslation(rb.center[0] * s[0], rb.center[1] * s[1], rb.center[2] * s[2]);
+}
+
+const DEG2RAD = Math.PI / 180;
+/** How hard a joint motor pushes toward its speed (Rapier's velocity factor); `motorForce` caps it. */
+const MOTOR_GAIN = 1e4;
+/** A JointLink's `motor` while the motor is off (Rapier's default). */
+const OFF = 'off';
+
+/**
+ * A hinge's (radians) or slider's limits in Rapier's terms: Rapier measures the other body against this one, so the
+ * range is mirrored.
+ */
+function jointLimits(j: Joint): [number, number] {
+  const k = j.type === 'hinge' ? DEG2RAD : 1;
+  return [-Math.max(j.limitMin, j.limitMax) * k, -Math.min(j.limitMin, j.limitMax) * k];
+}
+
+/**
+ * Makes the Rapier joint for `j` between body `a` (its own) and `b` (its target's, or a fixed anchor body for the
+ * world), anchored where the bodies are now: the anchor's world point and this body's turn relative to the other's are
+ * what the joint keeps.
+ */
+function buildJoint(world: RAPIER.World, j: Joint, a: RAPIER.RigidBody, b: RAPIER.RigidBody | null, scale: Readonly<Vec3>): JointLink {
+  const pa = a.translation(), ra = a.rotation();
+  const posA: Vec3 = [pa.x, pa.y, pa.z], rotA: Quat = [ra.x, ra.y, ra.z, ra.w];
+  const anchor1 = vec3.mul(j.anchor, scale);
+  const point = vec3.add(posA, quat.rotateVec3(rotA, anchor1));
+  let anchorBody: RAPIER.RigidBody | null = null;
+  if (!b) {
+    // The world: a fixed body at the anchor, turned like this body, so a slider's axis lines up.
+    anchorBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(point[0], point[1], point[2]).setRotation(rot(rotA)));
+    b = anchorBody;
+  }
+  const pb = b.translation(), rb = b.rotation();
+  const rotB: Quat = [rb.x, rb.y, rb.z, rb.w];
+  const invB = quat.invert(rotB);
+  const anchor2 = quat.rotateVec3(invB, vec3.sub(point, [pb.x, pb.y, pb.z]));
+  const axis1 = vec3.length(j.axis) > 1e-6 ? vec3.normalize(j.axis) : ([1, 0, 0] as Vec3);
+  const relative = quat.multiply(invB, rotA);
+  let data: RAPIER.JointData;
+  switch (j.type) {
+    case 'fixed':
+      data = RAPIER.JointData.fixed(vec(anchor1), rot([0, 0, 0, 1]), vec(anchor2), rot(relative));
+      break;
+    case 'ball':
+      data = RAPIER.JointData.spherical(vec(anchor1), vec(anchor2));
+      break;
+    case 'slider':
+      data = RAPIER.JointData.prismatic(vec(anchor1), vec(anchor2), vec(axis1));
+      break;
+    case 'spring':
+      data = RAPIER.JointData.spring(Math.max(0, j.distance), Math.max(0, j.stiffness), Math.max(0, j.damping), vec(anchor1), vec(anchor2));
+      break;
+    default:
+      data = RAPIER.JointData.revoluteWithAxes(vec(anchor1), vec(anchor2), vec(axis1), vec(quat.rotateVec3(relative, axis1)));
+  }
+  const joint = world.createImpulseJoint(data, a, b, true);
+  joint.setContactsEnabled(j.collideConnected);
+  // Limits and the motor are set by syncJoints() (setLimits() works for every joint type; JointData's limits don't).
+  return { joint, anchorBody, key: '', limits: '', motor: OFF };
+}
+
+/** Rapier's interaction groups for a body: its layer's bit (high 16 bits) and the layers it takes (low 16). */
+function collisionGroups(rb: RigidBody): number {
+  const layer = Math.min(LAYER_COUNT - 1, Math.max(0, Math.round(rb.layer)));
+  return (((1 << layer) << 16) | (rb.collidesWith & ALL_LAYERS)) >>> 0;
+}
+
+/** Calls a physics hook on the object's live behaviours; one that throws is paused, as with any hook. */
+function notify<K extends 'onCollisionEnter' | 'onCollisionExit' | 'onTriggerEnter' | 'onTriggerExit'>(
+  obj: GameObject,
+  hook: K,
+  arg: Parameters<Behaviour[K]>[0],
+): void {
+  for (const b of obj.getComponents(Behaviour)) {
+    if (!b.isActiveAndEnabled || b._failed) continue;
+    try {
+      (b[hook] as (a: typeof arg) => void)(arg);
+    } catch (err) {
+      b._fail(err, hook);
+    }
+  }
+}
+
+const bodyIds = new WeakMap<RigidBody, number>();
+let nextBodyId = 1;
+/** The same key for (a, b) and (b, a). */
+function pairKey(a: RigidBody, b: RigidBody): string {
+  let ia = bodyIds.get(a), ib = bodyIds.get(b);
+  if (ia === undefined) bodyIds.set(a, (ia = nextBodyId++));
+  if (ib === undefined) bodyIds.set(b, (ib = nextBodyId++));
+  return ia < ib ? `${ia}:${ib}` : `${ib}:${ia}`;
 }
 
 /** The mesh's vertex positions times `s`, packed xyz. */
