@@ -1,0 +1,124 @@
+# Publishes a GitHub release for every version tag: the tag's section of CHANGELOG.md as the notes, and the built
+# editor as a .zip. Pushing a tag (npm run release, then git push --follow-tags) runs it; to make releases for tags
+# that already exist, run it from the Actions tab with their names. The GPU tests (render, UI) need a Vulkan GPU, which
+# GitHub's runners don't have, so they stay a local step before tagging; this runs the typecheck, build and unit tests.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: 'Existing tags to release, separated by spaces (e.g. "v0.9.0 v0.10.0"). Releases that exist are updated.'
+        required: true
+      tests:
+        description: Run the unit tests first
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  tags:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+      latest: ${{ steps.list.outputs.latest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: list
+        env:
+          INPUT: ${{ github.event_name == 'push' && github.ref_name || inputs.tags }}
+        run: |
+          # The tags to release as a JSON list, and the newest version tag (only it is marked "Latest").
+          # shellcheck disable=SC2086 # INPUT is split into its tags on purpose
+          echo "list=$(printf '%s\n' $INPUT | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+          echo "latest=$(git tag -l 'v*' --sort=-v:refname | head -1)" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tags
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.tags.outputs.list) }}
+    concurrency: release-${{ matrix.tag }}
+    env:
+      TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the tag matches package.json
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$version" != "$TAG" ]; then echo "::error::$TAG, but package.json says $version"; exit 1; fi
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Unit tests
+        if: github.event_name == 'push' || inputs.tests
+        working-directory: tests
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm ci && npm run test:unit
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${TAG#v}"
+          # The lines under "## [version] - date", up to the next version's heading.
+          awk -v v="$version" 'index($0, "## [" v "]") == 1 { on = 1; next } on && /^## \[/ { exit } on { print }' CHANGELOG.md \
+            | sed '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then echo "No changes recorded in CHANGELOG.md for $version." > notes.md; fi
+          cat >> notes.md <<EOF
+
+          ---
+
+          **messier-editor-$TAG.zip** is the editor, built. Serve the folder from the root of any web server (for
+          example \`npx serve\` or \`python3 -m http.server\` inside it) and open it in a browser with WebGPU (Chrome or
+          Edge 113+, Firefox 141+). Or run it from source: \`npm install && npm run dev\`.
+          EOF
+
+      - name: Package the editor
+        run: |
+          dir="messier-editor-$TAG"
+          cp -r dist "$dir"
+          find "$dir" -name '*.map' -delete
+          cp LICENSE* "$dir/"
+          cat > "$dir/README.txt" <<EOF
+          Messier Engine $TAG, the editor.
+
+          Serve this folder from the root of a web server, for example:
+            npx serve            (Node)
+            python3 -m http.server 8000
+          then open the address it prints in Chrome or Edge 113+ (or Firefox 141+). Opening index.html straight
+          from the disk doesn't work: browsers don't load JavaScript modules from file:// pages.
+
+          The engine's license is in LICENSE and LICENSE-EXCEPTIONS.md (when present).
+          Source and documentation: https://github.com/${{ github.repository }}
+          EOF
+          zip -qr "$dir.zip" "$dir"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ matrix.tag == needs.tags.outputs.latest }}
+        run: |
+          title="Messier ${TAG#v}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" --notes-file notes.md --latest="$LATEST"
+            gh release upload "$TAG" "messier-editor-$TAG.zip" --clobber
+          else
+            gh release create "$TAG" "messier-editor-$TAG.zip" --verify-tag --title "$title" --notes-file notes.md --latest="$LATEST"
+          fi
