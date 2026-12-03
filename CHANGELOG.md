@@ -32,6 +32,11 @@ Add a line under **Unreleased** with every user-visible change.
   jellyfish pulse, glow and rise through morph targets, a light channel and an event; and a treasure chest opens on a
   timeline clip. A camera tours them and explains each one.
 
+- Capsule, convex hull and triangle mesh colliders: a rigid body's *Collider* can be `capsule` (`radius`, and
+  `height` along local Y), `convex` (the hull of the object's mesh) or `mesh` (its triangles, for static and
+  kinematic bodies; dynamic ones use the hull). Switching the shape in the inspector fits it to the mesh, and the
+  editor outlines capsules as well.
+
 ### Changed
 
 - **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of

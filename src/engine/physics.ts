@@ -1,25 +1,27 @@
 import * as RAPIER from '@dimforge/rapier3d-simd-compat';
 import { Component } from './component';
 import { mat4, quat, vec3, type Quat, type Vec3 } from './math';
-import type { Mesh } from './mesh';
+import { VERTEX_STRIDE_FLOATS, type Mesh } from './mesh';
 import type { GameObject, Scene } from './scene';
 
-// Rigid body dynamics on Rapier (rapier.rs, WebAssembly): box and sphere colliders, friction, restitution and
-// sleeping. The RigidBody component is the API; each scene's PhysicsWorld keeps a Rapier world that mirrors the live
+// Rigid body dynamics on Rapier (rapier.rs, WebAssembly): box, sphere, capsule, convex hull and triangle mesh colliders,
+// friction, restitution and sleeping. The RigidBody component is the API; each scene's PhysicsWorld keeps a Rapier world that mirrors the live
 // bodies and is synced every fixed step: poses are read from the GameObject transforms (a pose changed outside the
 // simulation teleports the body) and written back, so gizmo edits and behaviours (for kinematic bodies) act on the
 // simulation directly. Rapier is loaded once, asynchronously (initPhysics()).
 
 export type BodyType = 'dynamic' | 'static' | 'kinematic';
-export type ColliderShape = 'box' | 'sphere';
+export type ColliderShape = 'box' | 'sphere' | 'capsule' | 'convex' | 'mesh';
 export const BODY_TYPES: readonly BodyType[] = ['dynamic', 'static', 'kinematic'];
-export const COLLIDER_SHAPES: readonly ColliderShape[] = ['box', 'sphere'];
+export const COLLIDER_SHAPES: readonly ColliderShape[] = ['box', 'sphere', 'capsule', 'convex', 'mesh'];
+/** Shapes made from the object's mesh (its MeshRenderer's) rather than from the body's own sizes. */
+export const MESH_SHAPES: readonly ColliderShape[] = ['convex', 'mesh'];
 
 /** Flat meshes (planes) get a slab this thick (half extent) below the surface so things can rest on them. */
 const FLAT_HALF_EXTENT = 0.1;
 
 type RigidBodyOptions = Partial<
-  Pick<RigidBody, 'shape' | 'center' | 'halfExtents' | 'radius' | 'mass' | 'friction' | 'restitution' | 'linearDamping' | 'angularDamping' | 'useGravity' | 'velocity' | 'angularVelocity'>
+  Pick<RigidBody, 'shape' | 'center' | 'halfExtents' | 'radius' | 'height' | 'mass' | 'friction' | 'restitution' | 'linearDamping' | 'angularDamping' | 'useGravity' | 'velocity' | 'angularVelocity'>
 >;
 
 /**
@@ -29,7 +31,7 @@ type RigidBodyOptions = Partial<
  */
 /** Settings saved with a scene (velocities are the initial ones set before Play). Keep in sync with clone(). */
 export const RIGID_BODY_FIELDS = [
-  'type', 'shape', 'center', 'halfExtents', 'radius', 'mass', 'friction', 'restitution',
+  'type', 'shape', 'center', 'halfExtents', 'radius', 'height', 'mass', 'friction', 'restitution',
   'linearDamping', 'angularDamping', 'useGravity', 'velocity', 'angularVelocity',
 ] as const;
 
@@ -40,8 +42,13 @@ export class RigidBody extends Component {
   center: Vec3 = [0, 0, 0];
   /** Box half extents in local space. */
   halfExtents: Vec3 = [0.5, 0.5, 0.5];
-  /** Sphere radius in local space (scaled by the largest world scale axis). */
+  /**
+   * Sphere radius (scaled by the largest world scale axis) or capsule radius (by the larger of x and z), in local
+   * space.
+   */
   radius = 0.5;
+  /** Capsule height along local Y, caps included (scaled by the world Y scale). */
+  height = 2;
   /** kg. Only used by dynamic bodies. */
   mass = 1;
   friction = 0.5;
@@ -104,6 +111,7 @@ export class RigidBody extends Component {
       center: vec3.clone(this.center),
       halfExtents: vec3.clone(this.halfExtents),
       radius: this.radius,
+      height: this.height,
       mass: this.mass,
       friction: this.friction,
       restitution: this.restitution,
@@ -118,17 +126,22 @@ export class RigidBody extends Component {
   }
 }
 
-/** Sizes the collider to the mesh's local bounds (unit box / sphere without a mesh). */
+/**
+ * Sizes the collider to the mesh's local bounds (unit box / sphere / capsule without a mesh). The sphere's radius
+ * reaches the bounds' largest extent, the capsule's the larger of x and z, and the capsule spans the full height.
+ */
 export function fitCollider(body: RigidBody, mesh: Mesh | null): void {
   if (!mesh) {
     body.center = [0, 0, 0];
     body.halfExtents = [0.5, 0.5, 0.5];
     body.radius = 0.5;
+    body.height = body.shape === 'capsule' ? 2 : 1;
     return;
   }
   const c = vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5);
   const h = vec3.scale(vec3.sub(mesh.boundsMax, mesh.boundsMin), 0.5);
-  body.radius = Math.max(h[0], h[1], h[2], 1e-3);
+  body.radius = body.shape === 'capsule' ? Math.max(h[0], h[2], 1e-3) : Math.max(h[0], h[1], h[2], 1e-3);
+  body.height = Math.max(h[1] * 2, body.radius * 2);
   for (let k = 0; k < 3; k++) {
     if (h[k] >= 1e-3) continue;
     // A plane: thicken it into a slab. Below the surface for Y (floors), symmetric otherwise.
@@ -146,13 +159,18 @@ export function isFlatMesh(mesh: Mesh | null): boolean {
   return Math.min(d[0], d[1], d[2]) < 2e-3;
 }
 
-/** A collider resolved to world space. `center` is also the center of mass. */
+/**
+ * A collider resolved to world space. `center` is also the center of mass. Convex and mesh colliders are described by
+ * their mesh's bounds (`half`), which is what the editor outlines.
+ */
 export interface WorldCollider {
   shape: ColliderShape;
   center: Vec3;
   axes: [Vec3, Vec3, Vec3];
   half: Vec3;
   radius: number;
+  /** Capsules: half the length of the segment between the caps' centers (along axes[1]). */
+  halfHeight: number;
 }
 
 interface Pose {
@@ -170,20 +188,60 @@ function readPose(obj: GameObject): Pose {
   return { position: vec3.transformPoint(parentWorld, local.position), rotation: obj.worldRotation(), scale: absVec(s) };
 }
 
-function buildCollider(rb: RigidBody, pose: Pose): WorldCollider {
+/** Capsule radius and half segment length after scaling (the segment never goes negative). */
+function capsuleSize(rb: RigidBody, s: Readonly<Vec3>): { radius: number; halfHeight: number } {
+  const radius = Math.max(rb.radius * Math.max(s[0], s[2]), 1e-4);
+  return { radius, halfHeight: Math.max(0, (rb.height * s[1]) / 2 - radius) };
+}
+
+function buildCollider(rb: RigidBody, pose: Pose, mesh: Mesh | null): WorldCollider {
   const q = pose.rotation, s = pose.scale;
+  const fromMesh = MESH_SHAPES.includes(rb.shape);
+  const local = fromMesh && mesh ? vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5) : rb.center;
+  const half = fromMesh && mesh ? vec3.scale(vec3.sub(mesh.boundsMax, mesh.boundsMin), 0.5) : rb.halfExtents;
+  const capsule = capsuleSize(rb, s);
   return {
     shape: rb.shape,
-    center: vec3.add(pose.position, quat.rotateVec3(q, vec3.mul(rb.center, s))),
+    center: vec3.add(pose.position, quat.rotateVec3(q, vec3.mul(local, s))),
     axes: [quat.rotateVec3(q, [1, 0, 0]), quat.rotateVec3(q, [0, 1, 0]), quat.rotateVec3(q, [0, 0, 1])],
-    half: vec3.max(vec3.mul(rb.halfExtents, s), [1e-4, 1e-4, 1e-4]),
-    radius: Math.max(rb.radius * Math.max(s[0], s[1], s[2]), 1e-4),
+    half: vec3.max(vec3.mul(half, s), [1e-4, 1e-4, 1e-4]),
+    radius: rb.shape === 'capsule' ? capsule.radius : Math.max(rb.radius * Math.max(s[0], s[1], s[2]), 1e-4),
+    halfHeight: capsule.halfHeight,
   };
 }
 
 /** The object's collider in world space, or null without a rigid body. Uses fresh (not cached) transforms. */
 export function worldCollider(obj: GameObject): WorldCollider | null {
-  return obj.rigidBody ? buildCollider(obj.rigidBody, readPose(obj)) : null;
+  return obj.rigidBody ? buildCollider(obj.rigidBody, readPose(obj), obj.mesh) : null;
+}
+
+/**
+ * Lines that outline a world collider, for editor overlays: a box's edges (also the bounds of convex and mesh
+ * colliders), a sphere's three great circles, a capsule's caps and sides. Each entry is an open polyline.
+ */
+export function colliderWireframe(c: WorldCollider, segments = 32): Vec3[][] {
+  const [ax, ay, az] = c.axes;
+  if (c.shape === 'sphere' || c.shape === 'capsule') {
+    const h = c.shape === 'capsule' ? c.halfHeight : 0;
+    const top = vec3.addScaled(c.center, ay, h), bottom = vec3.addScaled(c.center, ay, -h);
+    // `u`/`v` span a circle's plane; `from`..`to` are fractions of a turn.
+    const arc = (center: Vec3, u: Vec3, v: Vec3, from: number, to: number) => {
+      const n = Math.max(2, Math.ceil(segments * (to - from)));
+      return Array.from({ length: n + 1 }, (_, i) => {
+        const t = (from + ((to - from) * i) / n) * Math.PI * 2;
+        return vec3.add(center, vec3.add(vec3.scale(u, Math.cos(t) * c.radius), vec3.scale(v, Math.sin(t) * c.radius)));
+      });
+    };
+    if (h === 0) return [arc(c.center, ax, ay, 0, 1), arc(c.center, ay, az, 0, 1), arc(c.center, az, ax, 0, 1)];
+    const lines = [arc(top, ax, az, 0, 1), arc(bottom, ax, az, 0, 1), arc(top, ax, ay, 0, 0.5), arc(top, az, ay, 0, 0.5), arc(bottom, ax, ay, 0.5, 1), arc(bottom, az, ay, 0.5, 1)];
+    for (const side of [ax, vec3.scale(ax, -1), az, vec3.scale(az, -1)]) lines.push([vec3.addScaled(top, side, c.radius), vec3.addScaled(bottom, side, c.radius)]);
+    return lines;
+  }
+  const p = colliderCorners(c);
+  // Corner i has bit 4 for +x, 2 for +y, 1 for +z: edges join corners that differ in one bit.
+  const lines: Vec3[][] = [];
+  for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) lines.push([p[i], p[i | bit]]);
+  return lines;
 }
 
 /** World-space corners of a box collider, ordered like boxCorners(). */
@@ -349,13 +407,11 @@ export class PhysicsWorld {
     // The collider follows the component's settings and the object's world scale. A parented object's scale comes out
     // of float32 matrices and wobbles as it turns, so it's rounded: rebuilding the collider would drop its contacts.
     const s = pose.scale.map((x) => Number(x.toPrecision(5))) as Vec3;
-    const key = [rb.shape, ...rb.center, ...rb.halfExtents, rb.radius, ...s, rb.mass, rb.friction, rb.restitution].join();
+    const mesh = MESH_SHAPES.includes(rb.shape) ? rb.gameObject.mesh : null;
+    const key = [rb.shape, rb.type, ...rb.center, ...rb.halfExtents, rb.radius, rb.height, ...s, rb.mass, rb.friction, rb.restitution, mesh ? meshKey(mesh) : ''].join();
     if (key !== link.shapeKey) {
       if (link.collider) world.removeCollider(link.collider, true);
-      const col = rb.shape === 'sphere'
-        ? RAPIER.ColliderDesc.ball(Math.max(rb.radius * Math.max(s[0], s[1], s[2]), 1e-4))
-        : RAPIER.ColliderDesc.cuboid(...(vec3.max(vec3.mul(rb.halfExtents, s), [1e-4, 1e-4, 1e-4]) as Vec3));
-      col.setTranslation(rb.center[0] * s[0], rb.center[1] * s[1], rb.center[2] * s[2]);
+      const col = colliderDesc(rb, s, mesh);
       col.setMass(Math.max(rb.mass, 1e-3));
       col.setFriction(Math.max(0, rb.friction));
       col.setRestitution(Math.max(0, rb.restitution));
@@ -383,6 +439,50 @@ export class PhysicsWorld {
     }
     return sceneryMoved;
   }
+}
+
+/**
+ * The Rapier shape for a body: its own box, sphere or capsule (offset by `center`), or its mesh's convex hull or
+ * triangles, scaled. A moving body's `mesh` collider is its convex hull: triangle meshes have no inside, so they can't
+ * give a body mass or keep things out of it. Without a usable mesh, the bounds' box stands in.
+ */
+function colliderDesc(rb: RigidBody, s: Readonly<Vec3>, mesh: Mesh | null): RAPIER.ColliderDesc {
+  if (MESH_SHAPES.includes(rb.shape)) {
+    const points = mesh ? scaledPositions(mesh, s) : null;
+    let desc: RAPIER.ColliderDesc | null = null;
+    if (points && mesh && rb.shape === 'mesh' && rb.type !== 'dynamic') desc = RAPIER.ColliderDesc.trimesh(points, new Uint32Array(mesh.indices));
+    else if (points) desc = RAPIER.ColliderDesc.convexHull(points);
+    if (desc) return desc;
+    // No mesh, or a flat one (no hull): a box around it.
+    const c = mesh ? vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5) : [0, 0, 0];
+    const h = mesh ? vec3.scale(vec3.sub(mesh.boundsMax, mesh.boundsMin), 0.5) : [0.5, 0.5, 0.5];
+    return RAPIER.ColliderDesc.cuboid(...(vec3.max(vec3.mul(h as Vec3, s), [1e-3, 1e-3, 1e-3]) as Vec3)).setTranslation(c[0] * s[0], c[1] * s[1], c[2] * s[2]);
+  }
+  let desc: RAPIER.ColliderDesc;
+  if (rb.shape === 'sphere') desc = RAPIER.ColliderDesc.ball(Math.max(rb.radius * Math.max(s[0], s[1], s[2]), 1e-4));
+  else if (rb.shape === 'capsule') {
+    const { radius, halfHeight } = capsuleSize(rb, s);
+    desc = RAPIER.ColliderDesc.capsule(halfHeight, radius);
+  } else desc = RAPIER.ColliderDesc.cuboid(...(vec3.max(vec3.mul(rb.halfExtents, s), [1e-4, 1e-4, 1e-4]) as Vec3));
+  return desc.setTranslation(rb.center[0] * s[0], rb.center[1] * s[1], rb.center[2] * s[2]);
+}
+
+/** The mesh's vertex positions times `s`, packed xyz. */
+function scaledPositions(mesh: Mesh, s: Readonly<Vec3>): Float32Array | null {
+  const n = mesh.vertices.length / VERTEX_STRIDE_FLOATS;
+  if (n < 1) return null;
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = mesh.vertices[i * VERTEX_STRIDE_FLOATS + k] * s[k];
+  return out;
+}
+
+/** Identifies a mesh's current geometry for the collider cache: the mesh itself, and its size (edited meshes). */
+const meshIds = new WeakMap<Mesh, number>();
+let nextMeshId = 1;
+function meshKey(mesh: Mesh): string {
+  let id = meshIds.get(mesh);
+  if (id === undefined) meshIds.set(mesh, (id = nextMeshId++));
+  return `${id}:${mesh.vertices.length}:${mesh.indices.length}`;
 }
 
 function vec(v: Readonly<Vec3>): RAPIER.Vector {

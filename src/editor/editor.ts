@@ -23,7 +23,7 @@ import {
   Script,
   IDENTITY_TRS,
   type LocalTRS,
-  colliderCorners,
+  colliderWireframe,
   fitCollider,
   getPrimitive,
   input,
@@ -1442,8 +1442,7 @@ export class Editor {
     const sel = this.selected;
     if (sel) {
       const col = worldCollider(sel);
-      if (col?.shape === 'box') overlay.wireBox(colliderCorners(col), COLLIDER_COLOR, 1.5, true);
-      else if (col) for (const axis of col.axes) overlay.circle(col.center, axis, col.radius, COLLIDER_COLOR, 1.5, true, 48);
+      if (col) for (const line of colliderWireframe(col)) overlay.polyline(line, COLLIDER_COLOR, 1.5, true);
       if (!this.isScreenSpace(sel)) this.gizmo.draw(overlay, sel, vh);
     }
   }

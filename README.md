@@ -38,7 +38,8 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   events that call script methods. The **Timeline** panel previews, keys and
   records `.anim` clips in the editor.
 - **Rigid body physics** on [Rapier](https://rapier.rs) (WebAssembly): a
-  `RigidBody` component with box and sphere colliders, dynamic / static /
+  `RigidBody` component with box, sphere, capsule, convex hull and triangle
+  mesh colliders, dynamic / static /
   kinematic bodies, friction, restitution, damping and sleeping, with a BVH
   broad phase, at a fixed step.
 - **Skies**: a gradient sky with a sun that follows the scene's directional
@@ -317,6 +318,9 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 - **Physics:** select an object and click **Add** in the inspector's *Rigid
   Body* section. The collider is fitted to the mesh (spheres get a sphere
   collider, flat meshes like planes become static slabs) and drawn in green.
+  *Collider* switches the shape: a *capsule* (radius and height along Y), the
+  mesh's *convex* hull, or its exact triangles (*mesh*, for static and
+  kinematic level geometry; moving bodies get the hull).
   - **Dynamic** bodies fall and collide.
   - **Static** bodies never move.
   - **Kinematic** bodies follow their transform, for example when driven by a
@@ -653,8 +657,8 @@ The tests need a working Vulkan driver. On NixOS that means
 - **2D:** text uses the browser's fonts through an `OffscreenCanvas`, without
   kerning or right-to-left shaping. 2D shapes aren't lit, don't cast shadows
   and don't collide. Text outlines reach about 0.15 × the font size.
-- **Physics:** box and sphere colliders only (no mesh, capsule or compound
-  colliders yet). Only objects with a rigid body collide; use a static body for
+- **Physics:** one collider per body (no compound colliders), and a moving
+  body's mesh collider is its convex hull. Only objects with a rigid body collide; use a static body for
   scenery. There's no continuous collision detection, so very fast, small
   bodies can tunnel through thin colliders. Joints, triggers and collision
   layers aren't exposed yet. Rapier's WebAssembly adds about 4.5 MB (1.8 MB

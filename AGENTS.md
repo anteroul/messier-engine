@@ -93,7 +93,9 @@ Engine.step(dt)                         src/engine/engine.ts
   `Behaviour._sync()` manages; don't set them elsewhere.
 - **Physics** (`physics.ts`): the `RigidBody` component plus `scene.physics`
   (`PhysicsWorld`), simulated by [Rapier](https://rapier.rs) (`@dimforge/rapier3d-simd-compat`, its WebAssembly
-  inlined as base64). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
+  inlined as base64). Colliders are a box, sphere or capsule from the body's own sizes, or the convex hull or
+  triangles of the object's mesh (`MESH_SHAPES`; a dynamic body's `mesh` is its hull), built by `colliderDesc()`, and
+  the collider's cache key includes the mesh (`meshKey()`). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
   scene with rigid bodies without an Engine (tests) must await it first, or `step()` throws. A `PhysicsWorld` keeps a
   Rapier world (created on the first step, freed by `dispose()`, which `Scene.setRunning(false)` and `reset()` call)
   with a body and a collider per live `RigidBody`. It's stepped once per fixed step by `Scene.fixedUpdate` (after

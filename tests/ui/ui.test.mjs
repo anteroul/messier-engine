@@ -1131,7 +1131,11 @@ check('a changed image reloads on the objects using it', repainted.width === 64 
 await state(async () => {
   for (const f of ['icosahedron.obj', 'icosahedron.mtl']) await window.__fs.write(`assets/gem/${f}`, await (await fetch(`models/${f}`)).blob());
 });
-await until(() => window.editor.project.assets.some((a) => a.path === 'gem/icosahedron.obj'));
+// Folder sync can see the .obj before the .mtl: wait for both, and for the model to load.
+await until(() => {
+  const a = window.editor.project.assets.find((x) => x.path === 'gem/icosahedron.obj');
+  return a && a.files.length === 2 && window.editor.project.prefabs.model(a.id);
+});
 const dropped = await state(() => {
   const asset = window.editor.project.assets.find((a) => a.path === 'gem/icosahedron.obj');
   const canvas = document.getElementById('gpu-canvas');

@@ -1,7 +1,7 @@
 import { check, eq, near, throws } from './harness';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
-import { createCube, createPlane } from '@root/src/engine/primitives.ts';
-import { RigidBody, fitCollider, initPhysics, type BodyType } from '@root/src/engine/physics.ts';
+import { createCube, createCylinder, createPlane, createTorus } from '@root/src/engine/primitives.ts';
+import { RigidBody, colliderWireframe, fitCollider, initPhysics, worldCollider, type BodyType } from '@root/src/engine/physics.ts';
 import { vec3 } from '@root/src/engine/math.ts';
 
 // How the scene and the Rapier world stay in sync: loading, teleports, script velocities, kinematic pushes, bodies
@@ -143,5 +143,61 @@ check('initPhysics() can be called again', (await initPhysics()) === undefined);
   scene.setRunning(false);
   eq('stopping the scene frees the world', [scene.physics.contactCount], [0]);
   check('and the next run builds it again', (run(1 / 60), vec3.length(box.rigidBody!.velocity) < 1));
+  scene.setRunning(false);
+}
+
+// Capsule, convex and mesh colliders.
+{
+  const { scene, body, run } = world();
+  const pill = body('Pill', [0, 3, 0]);
+  pill.rigidBody!.shape = 'capsule';
+  fitCollider(pill.rigidBody!, pill.mesh);
+  eq('a capsule fits the mesh: radius from x/z, the full height', [pill.rigidBody!.radius, pill.rigidBody!.height], [0.5, 1]);
+  pill.rigidBody!.radius = 0.25;
+  pill.rigidBody!.height = 2;
+  pill.transform.setEulerDeg(0, 0, 90); // lying down: it can't stand back up on a rounded end
+  run(3);
+  near('a lying capsule rests on its side (radius above the floor)', pill.transform.position[1], 0.25, 0.03);
+  const col = worldCollider(pill)!;
+  near('its world segment runs along the object\'s Y axis', [col.radius, col.halfHeight], [0.25, 0.75]);
+  check('and outlines as caps and four sides', colliderWireframe(col).length === 10);
+
+  // A cylinder's convex hull rolls on its round side; standing on end, it's flat and stays.
+  const can = body('Can', [3, 2, 0]);
+  can.mesh = createCylinder(0.5, 1);
+  can.rigidBody!.shape = 'convex';
+  run(3);
+  near('a convex hull lands on its flat end', can.transform.position[1], 0.5, 0.03);
+
+  // Torus rings lying flat (raised) as static triangle meshes: a small ball drops through the hole, a big one sits in it.
+  const ring = (x: number) => {
+    const r = body(`Ring ${x}`, [x, 1, 0], 'static');
+    r.mesh = createTorus(1, 0.25); // lies flat
+    r.rigidBody!.shape = 'mesh';
+    return r;
+  };
+  ring(-4);
+  ring(-8);
+  const small = body('Small', [-4, 3, 0]);
+  small.rigidBody!.shape = 'sphere';
+  small.rigidBody!.radius = 0.3;
+  const big = body('Big', [-8, 3, 0]);
+  big.rigidBody!.shape = 'sphere';
+  big.rigidBody!.radius = 0.9;
+  run(2);
+  near('a mesh collider has holes where the mesh does', small.transform.position[1], 0.3, 0.03);
+  check('and is solid where its triangles are', big.transform.position[1] > 1.2, `${big.transform.position}`);
+
+  // A dynamic body with a mesh collider gets the hull: a cube's lands like a box.
+  const crate = body('Crate', [6, 2, 0]);
+  crate.rigidBody!.shape = 'mesh';
+  run(3);
+  near('a moving mesh collider uses its convex hull', crate.transform.position[1], 0.5, 0.03);
+  // A flat mesh has no hull: its bounds (a slab) stand in.
+  const tile = body('Tile', [9, 1, 0]);
+  tile.mesh = createPlane(1, 1);
+  tile.rigidBody!.shape = 'convex';
+  run(2);
+  check('a flat mesh falls back to its bounds', Math.abs(tile.transform.position[1]) < 0.1, `${tile.transform.position}`);
   scene.setRunning(false);
 }

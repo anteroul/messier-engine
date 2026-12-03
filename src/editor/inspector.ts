@@ -14,6 +14,7 @@ import {
   BODY_TYPES,
   ANCHORS_2D,
   COLLIDER_SHAPES,
+  MESH_SHAPES,
   SHAPE_KINDS_2D,
   SPACES_2D,
   Shape2D,
@@ -88,7 +89,7 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     Spatial: 'audioSource.spatial', 'Min distance': 'audioSource.minDistance', 'Max distance': 'audioSource.maxDistance',
   },
   'Rigid Body': {
-    Center: 'rigidBody.center', Size: 'rigidBody.halfExtents', Radius: 'rigidBody.radius', Friction: 'rigidBody.friction',
+    Center: 'rigidBody.center', Size: 'rigidBody.halfExtents', Radius: 'rigidBody.radius', Height: 'rigidBody.height', Friction: 'rigidBody.friction',
     Bounciness: 'rigidBody.restitution', Mass: 'rigidBody.mass', 'Use gravity': 'rigidBody.useGravity', 'Linear damping': 'rigidBody.linearDamping',
     'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity',
   },
@@ -962,23 +963,43 @@ export class InspectorPanel {
       this.refresh();
     });
     const shape = selectRow('Collider', [...COLLIDER_SHAPES], () => rb.shape, (v) => {
+      // A new shape starts out fitted to the mesh, like a new body.
       rb.shape = v as ColliderShape;
+      fitCollider(rb, obj.mesh);
       this.refresh();
     });
-    const fit = row('', button('Fit to mesh', () => fitCollider(rb, obj.mesh), 'btn btn-small'));
-    const center = vec3Row('Center', () => rb.center, (v) => (rb.center = v), { step: 0.05 });
-    s.body.append(type.row, shape.row, center.row);
-    this.add(type.binding, shape.binding, center.bindings);
-    if (rb.shape === 'box') {
-      const size = vec3Row('Size', () => vec3.scale(rb.halfExtents, 2), (v) => (rb.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3])), { step: 0.05 });
-      s.body.append(size.row);
-      this.add(size.bindings);
+    s.body.append(type.row, shape.row);
+    this.add(type.binding, shape.binding);
+    if (MESH_SHAPES.includes(rb.shape)) {
+      const text = !obj.mesh
+        ? 'No mesh to take the shape from: a unit box stands in.'
+        : rb.shape === 'convex'
+          ? "The mesh's convex hull: the tightest shape without dents around it. Fast, and fine for moving bodies."
+          : rb.type === 'dynamic'
+            ? 'Moving bodies use the convex hull instead: a triangle mesh has no inside. Make it static or kinematic for exact triangles.'
+            : "The mesh's triangles, exactly: for level geometry. Things collide with its surface from either side.";
+      s.body.append(el('p', { class: 'hint', text }));
     } else {
-      const radius = numberRow('Radius', () => rb.radius, (v) => (rb.radius = v), { step: 0.05, min: 1e-3 });
-      s.body.append(radius.row);
-      this.add(radius.binding);
+      const fit = row('', button('Fit to mesh', () => fitCollider(rb, obj.mesh), 'btn btn-small'));
+      const center = vec3Row('Center', () => rb.center, (v) => (rb.center = v), { step: 0.05 });
+      s.body.append(center.row);
+      this.add(center.bindings);
+      if (rb.shape === 'box') {
+        const size = vec3Row('Size', () => vec3.scale(rb.halfExtents, 2), (v) => (rb.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3])), { step: 0.05 });
+        s.body.append(size.row);
+        this.add(size.bindings);
+      } else {
+        const radius = numberRow('Radius', () => rb.radius, (v) => (rb.radius = v), { step: 0.05, min: 1e-3 });
+        s.body.append(radius.row);
+        this.add(radius.binding);
+      }
+      if (rb.shape === 'capsule') {
+        const height = numberRow('Height', () => rb.height, (v) => (rb.height = v), { step: 0.05, min: 1e-3 });
+        s.body.append(height.row);
+        this.add(height.binding);
+      }
+      s.body.append(fit);
     }
-    s.body.append(fit);
 
     const friction = sliderRow('Friction', () => rb.friction, (v) => (rb.friction = v), 0, 1);
     const restitution = sliderRow('Bounciness', () => rb.restitution, (v) => (rb.restitution = v), 0, 1);
