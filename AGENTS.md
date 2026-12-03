@@ -617,7 +617,11 @@ The Aquarium example builds on both, so run `npm run generate:aquarium` after ch
 Unreleased section, and refreshes `npmDepsHash` in `flake.nix` (the lockfile's version field is part of that hash). It refuses with uncommitted changes or an empty Unreleased section, and prints the commit and
 tag commands without running them. While 0.x, bump minor for features and breaking changes to saved files or the
 script API, patch for fixes. `SCENE_VERSION`/`PROJECT_VERSION` are separate file-format numbers; call out a bump in
-the change log. `tests/unit/version.test.ts` checks that it all agrees.
+the change log. `tests/unit/version.test.ts` checks that it all agrees. Pushing the tag runs
+`.github/workflows/release.yml`, which checks the tag against `package.json`, builds, runs the unit tests and publishes
+a GitHub release: that version's `CHANGELOG.md` section as the notes and the built editor as
+`messier-editor-v<version>.zip`. CI has no GPU, so run the render and UI tests before tagging. Run it by hand (Actions
+tab, a list of tags) to make or refresh releases for tags that already exist.
 
 ## Gotchas learned the hard way
 
