@@ -146,6 +146,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 | `Ctrl+S` / `Ctrl+Shift+S` | Save now / save to a new project folder (in the code editor, `Ctrl+S` also compiles now) |
 | `Ctrl+O` | Open a project folder |
 | `Ctrl+Shift+B` | Build settings: choose the game's scenes and download it as a `.zip` |
+| `Ctrl+,` | Preferences (also **☰ → Preferences…**): theme (dark, light or the system's), code font size, snap steps, viewport camera speeds, grid at start, mute, panel layout; kept in the browser, not the project |
 | `Ctrl+/` / `Tab` | In the code editor: toggle comment / indent (`Shift+Tab` outdents) |
 | `G` / `H` | Toggle grid / light and camera helpers |
 | `C` | Look through the scene camera (Play turns this on) |
@@ -565,7 +566,8 @@ src/editor/             Editor UI (plain DOM, no framework)
   project.ts            ProjectManager: folder and browser projects, scenes, saving, applying folder changes
   folderIO.ts folderSync.ts  Directory handles as FolderIO; watching a project folder for outside changes
   assets.ts             The Assets panel
-  thumbnails.ts         Asset previews (offscreen renders, scaled images, waveforms)
+  thumbnails.ts         Asset previews (offscreen renders, scaled images, waveforms, clip curves)
+  resize.ts             Drag handles on panel edges (sizes kept as CSS variables on #app)
   build.ts zip.ts       Build Settings dialog, exported page, .zip writer
   scriptsView.ts        Scripts tab: script list, problems, usages, reference
   codeEditor.ts         Textarea-over-highlight code editor (indent, comments, error markers)

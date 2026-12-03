@@ -7,7 +7,6 @@ import { el } from './ui';
 // through execCommand('insertText') where possible to keep the native undo stack.
 
 const INDENT = '  ';
-const LINE_HEIGHT = 20;
 const PAD_Y = 8;
 const PAD_X = 12;
 const OPEN_CLOSE: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
@@ -37,6 +36,8 @@ export class CodeEditor {
   private markers: CodeMarker[] = [];
   private lineCount = 0;
   private charWidth = 0;
+  /** Pixels per line: the CSS `--code-line`, which `setFontSize()` sets. */
+  private lineHeight = 20;
 
   constructor(text = '') {
     this.textarea = el('textarea', { class: 'code-input', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', wrap: 'off', 'aria-label': 'Script source' });
@@ -80,6 +81,18 @@ export class CodeEditor {
 
   focus(): void {
     this.textarea.focus({ preventScroll: true });
+  }
+
+  /** Font size in CSS pixels; lines are about 1.5 times as tall. */
+  setFontSize(px: number): void {
+    const lineHeight = Math.round(px * 1.54);
+    if (lineHeight === this.lineHeight && this.root.style.getPropertyValue('--code-size') === `${px}px`) return;
+    this.lineHeight = lineHeight;
+    this.root.style.setProperty('--code-size', `${px}px`);
+    this.root.style.setProperty('--code-line', `${lineHeight}px`);
+    this.charWidth = 0;
+    this.renderMarks();
+    this.caretLine.style.top = `${PAD_Y + (this.cursor().line - 1) * lineHeight}px`;
   }
 
   setMarkers(markers: CodeMarker[]): void {
@@ -138,7 +151,7 @@ export class CodeEditor {
     const shown = new Set<number>();
     for (const m of this.markers) {
       if (m.line < 1 || m.line > lines.length) continue;
-      const top = PAD_Y + (m.line - 1) * LINE_HEIGHT;
+      const top = PAD_Y + (m.line - 1) * this.lineHeight;
       const text = lines[m.line - 1];
       const col = Math.max(1, Math.min(m.column || 1, text.length + 1));
       // Underline the word at the error (or the single character there).
@@ -168,13 +181,13 @@ export class CodeEditor {
 
   private cursorMoved(center = false): void {
     const { line, column } = this.cursor();
-    this.caretLine.style.top = `${PAD_Y + (line - 1) * LINE_HEIGHT}px`;
+    this.caretLine.style.top = `${PAD_Y + (line - 1) * this.lineHeight}px`;
     // Keep the caret visible inside the outer scroll container.
     const s = this.scroller;
-    const y = PAD_Y + (line - 1) * LINE_HEIGHT;
-    if (center && (y < s.scrollTop || y + LINE_HEIGHT > s.scrollTop + s.clientHeight)) s.scrollTop = y - s.clientHeight / 2;
+    const y = PAD_Y + (line - 1) * this.lineHeight;
+    if (center && (y < s.scrollTop || y + this.lineHeight > s.scrollTop + s.clientHeight)) s.scrollTop = y - s.clientHeight / 2;
     else if (y < s.scrollTop) s.scrollTop = y - PAD_Y;
-    else if (y + LINE_HEIGHT + PAD_Y > s.scrollTop + s.clientHeight) s.scrollTop = y + LINE_HEIGHT + PAD_Y - s.clientHeight;
+    else if (y + this.lineHeight + PAD_Y > s.scrollTop + s.clientHeight) s.scrollTop = y + this.lineHeight + PAD_Y - s.clientHeight;
     const gutterW = this.gutter.offsetWidth;
     const x = PAD_X + (column - 1) * this.measureChar();
     const viewW = s.clientWidth - gutterW;

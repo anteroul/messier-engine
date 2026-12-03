@@ -736,6 +736,91 @@ await page.screenshot({ path: `${OUT}/ui-assets-dock.png` });
 check('the assets tab shows the assets in the dock, and the timeline tab takes its place',
   dockAssets.assets && !dockAssets.timeline && dockAssets.rows > 0 && !dockSwitched.assets && dockSwitched.timeline, JSON.stringify({ dockAssets, dockSwitched }));
 
+// --- Resizing panels by their edges, and scrolling long ones
+const layout = () =>
+  state(() => {
+    const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const handle = (sel) => {
+      const h = document.querySelector(sel).getBoundingClientRect();
+      return [h.left + h.width / 2, h.top + h.height / 2];
+    };
+    return {
+      hierarchy: box('#hierarchy-panel').width,
+      inspector: box('#inspector-panel').width,
+      dock: box('#assets-panel').height,
+      canvas: document.getElementById('gpu-canvas').clientWidth,
+      hierarchyHandle: handle('#hierarchy-panel .resize-right'),
+      inspectorHandle: handle('#inspector-panel .resize-left'),
+      dockHandle: handle('#assets-panel .resize-top'),
+      cursor: getComputedStyle(document.querySelector('#hierarchy-panel .resize-right')).cursor,
+      dockCursor: getComputedStyle(document.querySelector('#assets-panel .resize-top')).cursor,
+    };
+  });
+const drag = async ([x, y], dx, dy) => {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(x + (dx * i) / 8, y + (dy * i) / 8);
+  await page.mouse.up();
+  await sleep(150);
+};
+const unsized = await layout();
+await drag(unsized.hierarchyHandle, 60, 0);
+await drag(unsized.inspectorHandle, -50, 0);
+await drag(unsized.dockHandle, 0, -40);
+const resized = await layout();
+await page.screenshot({ path: `${OUT}/ui-resized.png` });
+check('panel edges resize the hierarchy, inspector and dock with resize cursors',
+  Math.abs(resized.hierarchy - unsized.hierarchy - 60) <= 2 && Math.abs(resized.inspector - unsized.inspector - 50) <= 2 &&
+    Math.abs(resized.dock - unsized.dock - 40) <= 2 && resized.canvas < unsized.canvas && unsized.cursor === 'ew-resize' && unsized.dockCursor === 'ns-resize',
+  JSON.stringify({ unsized, resized }));
+await page.mouse.click(...resized.hierarchyHandle, { clickCount: 2 });
+await sleep(150);
+const reset = await layout();
+check('double-clicking an edge resets its panel', Math.abs(reset.hierarchy - unsized.hierarchy) <= 1 && Math.abs(reset.inspector - resized.inspector) <= 1, JSON.stringify(reset));
+const scrolled = await state(() => {
+  const h = document.getElementById('hierarchy');
+  const rows = h.querySelectorAll('.tree-row');
+  const last = rows[rows.length - 1];
+  h.scrollTop = h.scrollHeight;
+  const panel = h.getBoundingClientRect(), row = last?.getBoundingClientRect();
+  return { overflows: h.scrollHeight > h.clientHeight, scrollTop: h.scrollTop, lastVisible: !!row && row.bottom <= panel.bottom + 1 && row.top >= panel.top };
+});
+check('a full hierarchy scrolls to its last object', scrolled.overflows && scrolled.scrollTop > 0 && scrolled.lastVisible, JSON.stringify(scrolled));
+await state(() => (document.getElementById('hierarchy').scrollTop = 0));
+// The Scripts tab: the script list, the side panel and the problems in it.
+await state(() => window.editor.setView('scripts'));
+await sleep(200);
+const scriptLayout = () =>
+  state(() => {
+    const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const handle = (sel) => {
+      const h = document.querySelector(sel).getBoundingClientRect();
+      return [h.left + h.width / 2, h.top + h.height / 2];
+    };
+    return {
+      list: box('.script-list-panel').width,
+      info: box('.script-info').width,
+      problems: box('.script-problems-pane').height,
+      listHandle: handle('.script-list-panel .resize-right'),
+      infoHandle: handle('.script-info > .resize-left'),
+      problemsHandle: handle('.script-problems-pane .resize-bottom'),
+      cursor: getComputedStyle(document.querySelector('.script-problems-pane .resize-bottom')).cursor,
+      restScrolls: getComputedStyle(document.querySelector('.script-info-rest')).overflowY,
+    };
+  });
+const scriptsBefore = await scriptLayout();
+await drag(scriptsBefore.listHandle, 40, 0);
+await drag(scriptsBefore.infoHandle, -40, 0);
+await drag(scriptsBefore.problemsHandle, 0, 50);
+const scriptsAfter = await scriptLayout();
+await page.screenshot({ path: `${OUT}/ui-scripts-resized.png` });
+check('the Scripts tab resizes its script list, side panel and problems',
+  Math.abs(scriptsAfter.list - scriptsBefore.list - 40) <= 2 && Math.abs(scriptsAfter.info - scriptsBefore.info - 40) <= 2 &&
+    Math.abs(scriptsAfter.problems - scriptsBefore.problems - 50) <= 2 && scriptsBefore.cursor === 'ns-resize' && scriptsBefore.restScrolls === 'auto',
+  JSON.stringify({ scriptsBefore, scriptsAfter }));
+await state(() => window.editor.setView('scene'));
+await sleep(200);
+
 // --- Projects: autosave survives a reload, scenes, Save (download fallback) and Open
 page.on('dialog', (d) => void d.accept()); // "Discard unsaved changes?"
 await state(() => {
@@ -1243,6 +1328,87 @@ await page.click('.btn[data-action="build-settings"]');
 check('the toolbar Build button opens build settings', await page.$eval('#build-dialog', (e) => !e.hidden));
 await page.keyboard.press('Escape');
 check('build settings are saved with the project', (await state(() => window.editor.project.project.manifest().build.scenes.map((s) => s.enabled).join())) === 'true,true,true,true,true,true,false');
+
+// ---- Preferences: ☰ → Preferences…, kept in localStorage, applied at once
+await page.click('details.file-menu > summary');
+await page.click('[data-action="preferences"]');
+await sleep(50);
+check('☰ → Preferences… opens the preferences', await page.$eval('#preferences-dialog', (e) => !e.hidden));
+const setPreference = (label, value) =>
+  page.evaluate(
+    ({ label, value }) => {
+      const row = [...document.querySelectorAll('#preferences-dialog .row')].find((r) => r.querySelector('.row-label')?.textContent === label);
+      const input = row.querySelector('input, select');
+      if (input.type === 'checkbox') input.checked = value;
+      else input.value = String(value);
+      input.dispatchEvent(new Event(input.type === 'checkbox' ? 'change' : 'input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    { label, value },
+  );
+await setPreference('Move step', 1);
+await setPreference('Fly speed', 12);
+await setPreference('Mute audio', true);
+await page.screenshot({ path: `${OUT}/ui-preferences.png` });
+const prefsApplied = await state(() => ({
+  step: window.editor.gizmo.translateStep,
+  fly: window.editor.controls.flySpeed,
+  stored: JSON.parse(localStorage.getItem('messier.preferences')),
+  mute: document.querySelector('[data-action="mute"]')?.classList.contains('active'),
+}));
+check(
+  'preferences apply at once and are stored',
+  prefsApplied.step === 1 && prefsApplied.fly === 12 && prefsApplied.stored.translateStep === 1 && prefsApplied.stored.muted === true && prefsApplied.mute === true,
+  JSON.stringify(prefsApplied),
+);
+await page.keyboard.press('Escape');
+check('Esc closes the preferences', await page.$eval('#preferences-dialog', (e) => e.hidden));
+await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('Comma');
+await page.keyboard.up('Control');
+await sleep(50);
+check('Ctrl+, opens the preferences', await page.$eval('#preferences-dialog', (e) => !e.hidden));
+const waveform = () =>
+  state(() => [...document.querySelectorAll('.asset-tile')].find((t) => t.querySelector('.asset-name')?.textContent === 'beep.wav')?.querySelector('img')?.src ?? null);
+const darkWaveform = await waveform();
+await setPreference('Theme', 'light');
+await setPreference('Code font size', 16);
+check('the light theme applies at once', (await state(() => document.documentElement.dataset.theme)) === 'light');
+await page.screenshot({ path: `${OUT}/ui-preferences-light.png` });
+await page.keyboard.press('Escape');
+await page.click('[data-action="view-scripts"]');
+await sleep(300);
+const codeLine = await state(() => document.querySelector('.code-editor')?.style.getPropertyValue('--code-line'));
+check('the code font size reaches the code editor', codeLine === '25px', codeLine);
+await page.screenshot({ path: `${OUT}/ui-light-scripts.png` });
+await page.click('[data-action="view-scene"]');
+await sleep(300);
+await page.waitForFunction((dark) => {
+  const tile = [...document.querySelectorAll('.asset-tile')].find((t) => t.querySelector('.asset-name')?.textContent === 'beep.wav');
+  return tile?.querySelector('img')?.src !== dark;
+}, { timeout: 3000 }, darkWaveform).catch(() => {});
+const lightWaveform = await waveform();
+check('sound thumbnails are redrawn in the light theme', !!darkWaveform && !!lightWaveform && lightWaveform !== darkWaveform, `${!!darkWaveform} ${!!lightWaveform}`);
+await page.screenshot({ path: `${OUT}/ui-light.png` });
+await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('Comma');
+await page.keyboard.up('Control');
+await sleep(50);
+await page.click('#preferences-dialog .preferences-reset');
+const prefsReset = await state(() => ({
+  step: window.editor.gizmo.translateStep,
+  muted: JSON.parse(localStorage.getItem('messier.preferences')).muted,
+  theme: document.documentElement.dataset.theme,
+  codeLine: document.querySelector('.code-editor')?.style.getPropertyValue('--code-line'),
+}));
+check(
+  'Restore defaults',
+  prefsReset.step === 0.25 && prefsReset.muted === false && prefsReset.theme === 'dark' && prefsReset.codeLine === '20px',
+  JSON.stringify(prefsReset),
+);
+await page.keyboard.press('Escape');
 
 if (entries['index.html']) {
   mkdirSync(`${OUT}/game`, { recursive: true });

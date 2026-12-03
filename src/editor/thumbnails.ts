@@ -1,4 +1,19 @@
-import { Camera, GameObject, Light, Scene, instantiatePrefab, quat, vec3, worldBounds, type Asset, type AudioClip, type Texture } from '../engine';
+import {
+  Camera,
+  GameObject,
+  Light,
+  Scene,
+  channelWidth,
+  instantiatePrefab,
+  quat,
+  sampleChannel,
+  vec3,
+  worldBounds,
+  type AnimationClip,
+  type Asset,
+  type AudioClip,
+  type Texture,
+} from '../engine';
 import type { Editor } from './editor';
 import { kindOf } from './project';
 
@@ -12,30 +27,45 @@ interface Entry {
   /** What the thumbnail was made from (the loaded model, texture, clip or prefab file): a new one makes it stale. */
   source: object;
   url: string | null;
+  /** The theme a drawing (waveform, curves) was made in; null for renders and images, which look the same in any. */
+  theme: string | null;
+}
+
+/** Sounds and animation clips are drawn in the theme's colors, so they're redrawn when it changes. */
+const THEMED: ReadonlySet<string> = new Set(['sound', 'animation']);
+const currentTheme = () => document.documentElement.dataset.theme ?? 'dark';
+
+/** A color from the editor's palette (editor.css), as the current theme sets it. */
+function themeColor(variable: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(variable).trim() || '#888';
 }
 
 /**
  * Preview images of assets for the Assets panel: models and prefabs rendered by the engine's renderer (offscreen, on a
- * transparent background), images scaled down, sounds as their waveform. Made one at a time between frames and kept
- * until what they show is reloaded. Animations and other files have none (the panel shows their glyph).
+ * transparent background), images scaled down, sounds as their waveform, animation clips as their curves. Made one at
+ * a time between frames and kept until what they show is reloaded. Other files have none (the panel shows a glyph).
  */
 export class Thumbnails {
   private readonly entries = new Map<string, Entry>();
-  private readonly queue: { asset: Asset; source: object }[] = [];
+  private readonly queue: { asset: Asset; source: object; theme: string | null }[] = [];
   private busy = false;
   /** Called when a thumbnail is ready (or failed), to redraw the panel. */
   onChange: (() => void) | null = null;
 
-  constructor(private readonly editor: Editor) {}
+  constructor(private readonly editor: Editor) {
+    // The theme changed (Preferences, or the system's when following it): the panel asks again and gets redrawings.
+    new MutationObserver(() => this.onChange?.()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
 
   /** The thumbnail's URL, or null while it's being made, when there is none, or before the asset has loaded. */
   get(asset: Asset): string | null {
     const source = this.sourceOf(asset);
     if (!source) return null;
     const e = this.entries.get(asset.id);
-    if (e && e.source === source) return e.url;
-    if (!this.queue.some((q) => q.asset.id === asset.id && q.source === source)) {
-      this.queue.push({ asset, source });
+    const theme = THEMED.has(kindOf(asset)) ? currentTheme() : null;
+    if (e && e.source === source && e.theme === theme) return e.url;
+    if (!this.queue.some((q) => q.asset.id === asset.id && q.source === source && q.theme === theme)) {
+      this.queue.push({ asset, source, theme });
       this.pump();
     }
     return e?.url ?? null;
@@ -58,6 +88,8 @@ export class Thumbnails {
         return pm.texture(asset.id);
       case 'sound':
         return pm.audioClip(asset.id);
+      case 'animation':
+        return pm.animationClip(asset.id);
       default:
         return null;
     }
@@ -68,7 +100,7 @@ export class Thumbnails {
     this.busy = true;
     // Between frames, so a thumbnail never lands in the middle of the editor's own.
     requestAnimationFrame(async () => {
-      const { asset, source } = this.queue.shift()!;
+      const { asset, source, theme } = this.queue.shift()!;
       let url: string | null = null;
       try {
         url = await this.make(asset, source);
@@ -76,7 +108,7 @@ export class Thumbnails {
         console.warn(`No thumbnail for ${asset.name}: ${(err as Error).message}`);
       }
       // A prefab whose models haven't loaded yet renders empty: try again when the panel next asks.
-      if (url || kindOf(asset) !== 'prefab') this.entries.set(asset.id, { source, url });
+      if (url || kindOf(asset) !== 'prefab') this.entries.set(asset.id, { source, url, theme });
       this.busy = false;
       this.onChange?.();
       this.pump();
@@ -93,6 +125,8 @@ export class Thumbnails {
         return imageThumbnail(source as Texture);
       case 'sound':
         return waveformThumbnail(source as AudioClip);
+      case 'animation':
+        return curvesThumbnail(source as AnimationClip);
       default:
         return null;
     }
@@ -173,7 +207,7 @@ function waveformThumbnail(clip: AudioClip): string | null {
   const w = SIZE, h = Math.round(SIZE / 2);
   const samples = clip.channels[0];
   return canvasURL(w, h, (ctx) => {
-    ctx.fillStyle = '#9fd8a8';
+    ctx.fillStyle = themeColor('--icon-sound');
     const per = Math.max(1, Math.floor(samples.length / w));
     for (let x = 0; x < w; x++) {
       let peak = 0;
@@ -182,6 +216,66 @@ function waveformThumbnail(clip: AudioClip): string | null {
       }
       const bar = Math.max(1, Math.min(1, peak) * (h - 2));
       ctx.fillRect(x, (h - bar) / 2, 1, bar);
+    }
+  });
+}
+
+/** Curve colors by component: x, y, z as the editor's axes, then w. */
+const CURVE_COLORS = ['--x', '--y', '--z', '--icon-image'];
+/** More curves than this are a tangle at thumbnail size. */
+const MAX_CURVES = 16;
+
+/**
+ * Every animated value of the clip over its length, each scaled to the height on its own (so small motions show),
+ * with the clip's events as ticks along the top. Values that never change are left out.
+ */
+function curvesThumbnail(clip: AnimationClip): string | null {
+  const w = SIZE, h = Math.round(SIZE * 0.75), pad = 10;
+  const samples = w - pad * 2;
+  const curves: { color: string; values: Float32Array }[] = [];
+  for (const channel of clip.channels) {
+    const n = channelWidth(channel);
+    const series = Array.from({ length: n }, () => new Float32Array(samples));
+    const out = new Array<number>(n).fill(0);
+    for (let i = 0; i < samples; i++) {
+      sampleChannel(channel, (clip.duration * i) / Math.max(1, samples - 1), out);
+      for (let c = 0; c < n; c++) series[c][i] = out[c];
+    }
+    series.forEach((values, c) => {
+      if (curves.length < MAX_CURVES && Math.max(...values) - Math.min(...values) > 1e-4) {
+        curves.push({ color: themeColor(CURVE_COLORS[c % CURVE_COLORS.length]), values });
+      }
+    });
+  }
+  if (!curves.length && !clip.events.length) return null;
+  return canvasURL(w, h, (ctx) => {
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = 0.9;
+    for (const { color, values } of curves) {
+      let min = Infinity, max = -Infinity;
+      for (const v of values) {
+        min = Math.min(min, v);
+        max = Math.max(max, v);
+      }
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      values.forEach((v, i) => {
+        const y = h - pad - ((v - min) / (max - min)) * (h - pad * 2);
+        if (i === 0) ctx.moveTo(pad + i, y);
+        else ctx.lineTo(pad + i, y);
+      });
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = themeColor('--anim');
+    for (const e of clip.events) {
+      const x = pad + (clip.duration > 0 ? (e.time / clip.duration) * (samples - 1) : 0);
+      ctx.beginPath();
+      ctx.moveTo(x - 4, 0);
+      ctx.lineTo(x + 4, 0);
+      ctx.lineTo(x, 6);
+      ctx.fill();
     }
   });
 }

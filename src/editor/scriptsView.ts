@@ -1,5 +1,7 @@
 import { Script, type GameObject, type ScriptAsset } from '../engine';
 import { CodeEditor } from './codeEditor';
+import { addResizeHandle, widthBeside } from './resize';
+import { preferences } from './preferences';
 import { button, el } from './ui';
 import type { Editor } from './editor';
 
@@ -29,6 +31,9 @@ export class ScriptsView {
     private readonly editor: Editor,
     root: HTMLElement,
   ) {
+    preferences.onChange((s) => {
+      for (const ed of this.editors.values()) ed.setFontSize(s.codeFontSize);
+    });
     this.list = el('div', { class: 'panel-body script-list' });
     const listPanel = el('aside', { class: 'panel script-list-panel' }, [
       el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Scripts' }), button('＋ New', () => this.createScript(), 'btn btn-small new-script')]),
@@ -66,15 +71,45 @@ export class ScriptsView {
 
     this.problems = el('div', { class: 'script-problems' });
     this.usages = el('div', { class: 'script-usages' });
+    // Problems keep a height of their own (resizable by its bottom edge); what's under them scrolls on its own.
+    const problemsPane = el('div', { class: 'script-problems-pane' }, [el('div', { class: 'panel-title', text: 'Problems' }), this.problems]);
     const info = el('aside', { class: 'panel script-info' }, [
-      el('div', { class: 'panel-title', text: 'Problems' }),
-      this.problems,
-      el('div', { class: 'panel-title', text: 'Used by' }),
-      this.usages,
-      el('div', { class: 'panel-title', text: 'Reference' }),
-      reference(),
+      problemsPane,
+      el('div', { class: 'script-info-rest' }, [
+        el('div', { class: 'panel-title', text: 'Used by' }),
+        this.usages,
+        el('div', { class: 'panel-title', text: 'Reference' }),
+        reference(),
+      ]),
     ]);
     root.append(listPanel, this.main, this.empty, info);
+    addResizeHandle({
+      panel: listPanel,
+      side: 'right',
+      host: root,
+      variable: '--script-list-width',
+      min: 140,
+      max: () => widthBeside(root, info),
+      label: 'Resize the script list',
+    });
+    addResizeHandle({
+      panel: info,
+      side: 'left',
+      host: root,
+      variable: '--script-info-width',
+      min: 220,
+      max: () => widthBeside(root, listPanel),
+      label: 'Resize the problems and reference',
+    });
+    addResizeHandle({
+      panel: problemsPane,
+      side: 'bottom',
+      host: root,
+      variable: '--script-problems-height',
+      min: 60,
+      max: () => info.clientHeight - 80,
+      label: 'Resize the problems',
+    });
     this.showScript(null);
   }
 
@@ -144,6 +179,7 @@ export class ScriptsView {
     let ed = this.editors.get(script);
     if (!ed) {
       ed = new CodeEditor(script.source);
+      ed.setFontSize(preferences.get().codeFontSize);
       const e = ed;
       ed.onChange = (text) => {
         script.source = text;

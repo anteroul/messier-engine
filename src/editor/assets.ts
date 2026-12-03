@@ -2,6 +2,7 @@ import { ASSETS_DIR, dirName, fileName, type Asset } from '../engine';
 import type { Editor } from './editor';
 import { ContextMenu, type MenuEntry } from './contextMenu';
 import { kindOf } from './project';
+import { preferences } from './preferences';
 import { Thumbnails } from './thumbnails';
 import { button, el } from './ui';
 
@@ -11,6 +12,11 @@ export const ASSET_MIME = 'application/x-messier-asset';
 export const OBJECT_MIME = 'application/x-messier-object';
 
 const ICONS = { model: '◆', image: '▣', sound: '♪', prefab: '⬢', animation: '◷', other: '·' } as const;
+/** A clapper board: an animation clip's icon in the list, and the badge on its thumbnail in the grid. */
+const CLAPPER =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="18" height="11" rx="1.5" fill="currentColor"/>' +
+  '<path d="M2.6 6.8 19.8 3.2 20.5 6.6 3.3 10.2Z" fill="currentColor"/>' +
+  '<path d="M6.6 6 8.4 9.2M11.6 4.9 13.4 8.1M16.6 3.9 18.4 7.1M6.5 10l2 3M11.5 10l2 3M16.5 10l2 3" stroke="#000" stroke-opacity=".55" stroke-width="1.7"/></svg>';
 const HINTS = {
   model: 'Drag into the viewport or onto an object in the hierarchy',
   prefab: 'A prefab: drag into the viewport or the hierarchy to add an instance',
@@ -20,9 +26,7 @@ const HINTS = {
   other: 'Used by a model next to it',
 } as const;
 
-/** The size slider's value (0…100) is kept per browser; 0 is the list, anything above a grid of icons. */
-const DEFAULT_SIZE = 30;
-const SIZE_KEY = 'messier.assetIconSize';
+/** The size slider's value (0…100) is an editor setting; 0 is the list, anything above a grid of icons. */
 const MIN_ICON = 40;
 const MAX_ICON = 128;
 const iconSize = (value: number) => Math.round(MIN_ICON + ((MAX_ICON - MIN_ICON) * (value - 1)) / 99);
@@ -44,9 +48,17 @@ export class AssetsPanel {
     this.thumbnails.onChange = () => this.markDirty();
     this.slider = el('input', { type: 'range', class: 'assets-size', min: 0, max: 100, step: 1, 'aria-label': 'Icon size' });
     this.slider.title = 'Icon size (all the way left: list)';
-    this.slider.value = String(readSize());
-    this.slider.addEventListener('input', () => this.applySize());
+    this.slider.value = String(Math.round(preferences.get().assetIconSize));
+    this.slider.addEventListener('input', () => {
+      this.applySize();
+      preferences.set({ assetIconSize: Number(this.slider.value) });
+    });
     this.applySize();
+    preferences.onChange((s) => {
+      if (Number(this.slider.value) === Math.round(s.assetIconSize)) return;
+      this.slider.value = String(Math.round(s.assetIconSize));
+      this.applySize();
+    });
     const importBtn = button('＋ Import', () => this.editor.pickFiles(), 'btn btn-small');
     importBtn.title = 'Import files into the project';
     const close = button('✕', () => this.editor.toggleAssets(false), 'btn btn-small');
@@ -108,11 +120,6 @@ export class AssetsPanel {
     if (this.grid !== this.list.classList.contains('assets-grid')) this.markDirty();
     this.list.classList.toggle('assets-grid', this.grid);
     if (value > 0) this.list.style.setProperty('--asset-icon', `${iconSize(value)}px`);
-    try {
-      localStorage.setItem(SIZE_KEY, String(value));
-    } catch {
-      // Private mode: the size just isn't remembered.
-    }
   }
 
   private render(): void {
@@ -142,16 +149,20 @@ export class AssetsPanel {
   private row(a: Asset, depth: number): HTMLElement {
     const kind = kindOf(a);
     const label = a.path ? fileName(a.path) : a.files[0]?.name ?? a.name;
-    const thumb = this.visible ? this.thumbnails.get(a) : null;
+    // A clip's curves are unreadable at list size: there it's the clapper, which the grid puts on the curves.
+    const thumb = this.visible && (this.grid || kind !== 'animation') ? this.thumbnails.get(a) : null;
     const icon = thumb
       ? el('img', { class: 'asset-thumb-img', src: thumb, alt: '', draggable: 'false' })
-      : el('span', { class: 'asset-glyph', text: ICONS[kind] });
+      : kind === 'animation'
+        ? clapper('asset-glyph asset-clapper')
+        : el('span', { class: 'asset-glyph', text: ICONS[kind] });
+    const badge = thumb && kind === 'animation' ? clapper('asset-badge') : null;
     const row = el('div', {
       class: `asset-row${this.grid ? ' asset-tile' : ''} asset-${kind}`,
       draggable: kind === 'other' ? undefined : 'true',
       title: `${a.path ? `${ASSETS_DIR}/${a.path}` : label}\n${HINTS[kind]}`,
       'data-asset': a.id,
-    }, [el('span', { class: `asset-icon icon-${kind}` }, [icon]), el('span', { class: 'asset-name', text: label })]);
+    }, [el('span', { class: `asset-icon icon-${kind}` }, [icon, badge]), el('span', { class: 'asset-name', text: label })]);
     if (!this.grid) row.style.paddingLeft = `${10 + depth * 12}px`;
     row.addEventListener('dragstart', (e) => {
       e.dataTransfer?.setData(ASSET_MIME, a.id);
@@ -212,13 +223,10 @@ export class AssetsPanel {
   }
 }
 
-function readSize(): number {
-  try {
-    const v = Number(localStorage.getItem(SIZE_KEY) ?? DEFAULT_SIZE);
-    return Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : DEFAULT_SIZE;
-  } catch {
-    return DEFAULT_SIZE;
-  }
+function clapper(className: string): HTMLElement {
+  const span = el('span', { class: className });
+  span.innerHTML = CLAPPER;
+  return span;
 }
 
 function sortKey(a: Asset): string {

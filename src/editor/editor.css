@@ -18,9 +18,103 @@
   --hover: #202224;
   --prefab: #8ab4ff;
   --shadow: 0 8px 24px #0008;
+  /* Beyond the base palette: surfaces, faint tints of the text color, text on colored backgrounds. */
+  --field: #0b0c0d;
+  --section-bg: #18191b;
+  --btn-hover: #232527;
+  --btn-hover-border: #3c3f42;
+  --tint: #ffffff08;
+  --scrollbar: #ffffff30;
+  --on-accent: #04161a;
+  --on-ok: #c4f7dc;
+  --warn: #ffc861;
+  --error-text: #ff8a8a;
+  --anim: #d7a6f0;
+  --key: #c9cdd6;
+  /* Icon colors by kind. */
+  --icon-model: #6fd3e8;
+  --icon-image: #f0c46a;
+  --icon-sound: #9fd8a8;
+  --icon-light: #ffd166;
+  --icon-2d: #f0a8d8;
+  --icon-camera: #c4b5fd;
+  --icon-mesh: #67e8f9;
+  /* Code editor and syntax colors. */
+  --code-bg: #0b0c0d;
+  --code-text: #d4d7de;
+  --code-gutter: #4b5054;
+  --code-gutter-border: #1e1f21;
+  --code-selection: #22d3ee40;
+  --tk-kw: #c792ea;
+  --tk-lit: #ff9f6b;
+  --tk-str: #a5d68a;
+  --tk-num: #f8b26a;
+  --tk-re: #f07178;
+  --tk-com: #636b7c;
+  --tk-fn: #82aaff;
+  --tk-type: #5fd3c4;
+  --tk-priv: #e6a5c3;
   color-scheme: dark;
   font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 13px;
+}
+
+/* Preferences → Theme (preferences.ts) sets data-theme on <html>. Overlays on the 3D view (stats, profiler, toasts) and
+   dialog backdrops stay dark in both. */
+:root[data-theme='light'] {
+  --bg: #eceef1;
+  --panel: #f8f9fa;
+  --panel-2: #f0f2f4;
+  --border: #d3d7dc;
+  --text: #1d2125;
+  --muted: #61686f;
+  --accent: #0891b2;
+  --accent-dim: #0891b224;
+  --accent-text: #0b6a82;
+  --accent-2: #16a34a;
+  --accent-2-dim: #16a34a24;
+  --danger: #d92d2d;
+  --ok: #15803d;
+  --x: #d62f3a;
+  --y: #3a8f1c;
+  --z: #2f6fe0;
+  --hover: #e4e7ea;
+  --prefab: #3567d6;
+  --shadow: 0 8px 24px #0003;
+  --field: #ffffff;
+  --section-bg: #eef0f2;
+  --btn-hover: #e2e5e8;
+  --btn-hover-border: #b9bec4;
+  --tint: #0000000a;
+  --scrollbar: #00000030;
+  --on-accent: #ffffff;
+  --on-ok: #0f5c2e;
+  --warn: #a86400;
+  --error-text: #c42222;
+  --anim: #8e44ad;
+  --key: #6b7280;
+  --icon-model: #0e8aa5;
+  --icon-image: #a86d00;
+  --icon-sound: #2f8a46;
+  --icon-light: #b07c00;
+  --icon-2d: #b03a85;
+  --icon-camera: #6d4fd6;
+  --icon-mesh: #0e8aa5;
+  --code-bg: #ffffff;
+  --code-text: #24292f;
+  --code-gutter: #9aa0a6;
+  --code-gutter-border: #e5e7ea;
+  --code-selection: #0891b233;
+  --tk-kw: #8250df;
+  --tk-lit: #b35900;
+  --tk-str: #2a7d1e;
+  --tk-num: #a15c00;
+  --tk-re: #c62a2a;
+  --tk-com: #8a919c;
+  --tk-fn: #1f5fd1;
+  --tk-type: #0e7f72;
+  --tk-priv: #b0408a;
+  color-scheme: light;
 }
 
 * {
@@ -38,13 +132,75 @@ body {
 
 #app {
   display: grid;
-  grid-template-columns: 240px 1fr 300px;
-  grid-template-rows: 42px 1fr auto;
+  /* Panel sizes come from the resize handles (resize.ts), capped so a size saved in a bigger window still fits. */
+  grid-template-columns: min(var(--hierarchy-width, 240px), 40vw) minmax(0, 1fr) min(var(--inspector-width, 300px), 40vw);
+  grid-template-rows: 42px minmax(0, 1fr) auto;
   grid-template-areas:
     'toolbar toolbar toolbar'
     'hierarchy viewport inspector'
     'hierarchy dock inspector';
   height: 100vh;
+}
+
+/* Scrollbars that always show (not overlay ones that hide until scrolled), so a long panel says it has more. */
+.panel-body,
+.assets-list,
+#scripts-view * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+/* Drag handles on panel edges (resize.ts), inside the panel so they never cover the viewport. */
+.resize-handle {
+  position: absolute;
+  z-index: 15;
+  touch-action: none;
+}
+.resize-left,
+.resize-right {
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+.resize-left {
+  left: -1px;
+}
+.resize-right {
+  right: -1px;
+}
+.resize-bottom {
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.resize-top {
+  top: -1px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.resize-handle:hover,
+.resize-handle:focus-visible,
+body.resizing-columns .resize-handle:is(.resize-left, .resize-right):active,
+body.resizing-rows .resize-top:active,
+body.resizing-rows .resize-bottom:active {
+  background: var(--accent-dim, #3ee08f40);
+  outline: none;
+}
+/* While dragging, the cursor stays a resize arrow and nothing gets selected or hovered under it. */
+body.resizing-columns,
+body.resizing-columns * {
+  cursor: ew-resize !important;
+  user-select: none;
+}
+body.resizing-rows,
+body.resizing-rows * {
+  cursor: ns-resize !important;
+  user-select: none;
 }
 
 /* ---------------- Toolbar ---------------- */
@@ -92,8 +248,8 @@ body {
   display: none;
 }
 .btn:hover:not(:disabled) {
-  border-color: #3c3f42;
-  background: #232527;
+  border-color: var(--btn-hover-border);
+  background: var(--btn-hover);
 }
 .btn.active {
   background: var(--accent-dim);
@@ -107,7 +263,7 @@ body {
 .btn.play.active {
   background: var(--accent-2-dim);
   border-color: var(--ok);
-  color: #c4f7dc;
+  color: var(--on-ok);
 }
 .btn svg.icon {
   width: 13px;
@@ -310,6 +466,7 @@ body.view-scripts #inspector-panel {
 }
 #hierarchy-panel {
   grid-area: hierarchy;
+  position: relative;
   border-right: 1px solid var(--border);
 }
 
@@ -318,7 +475,8 @@ body.view-scripts #inspector-panel {
   grid-area: dock;
   display: flex;
   flex-direction: column;
-  height: 220px;
+  position: relative;
+  height: min(var(--dock-height, 220px), 60vh);
   min-width: 0;
   background: var(--panel);
   border-top: 1px solid var(--border);
@@ -336,7 +494,7 @@ body.view-scripts .assets-panel {
   columns: 240px;
   column-fill: auto;
   column-gap: 0;
-  column-rule: 1px solid #ffffff08;
+  column-rule: 1px solid var(--tint);
   overflow-y: hidden;
 }
 .asset-dir,
@@ -421,11 +579,42 @@ body.view-scripts .assets-panel {
   width: var(--asset-icon, 64px);
   height: var(--asset-icon, 64px);
   border-radius: 3px;
-  background: #ffffff08;
+  background: var(--tint);
 }
 .asset-tile .asset-glyph {
   font-size: calc(var(--asset-icon, 64px) * 0.45);
   line-height: 1;
+}
+.asset-icon {
+  position: relative;
+}
+.asset-clapper {
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+.asset-tile .asset-clapper {
+  width: 45%;
+  height: 45%;
+}
+.asset-clapper svg,
+.asset-badge svg {
+  width: 100%;
+  height: 100%;
+}
+/* Marks a thumbnail as an animation clip, in its lower right corner. */
+.asset-badge {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  display: flex;
+  width: max(14px, 24%);
+  height: max(14px, 24%);
+  padding: 2px;
+  border-radius: 3px;
+  background: #000a;
+  color: #d7a6f0;
+  pointer-events: none;
 }
 .asset-tile .asset-name {
   width: 100%;
@@ -434,19 +623,19 @@ body.view-scripts .assets-panel {
   white-space: nowrap;
 }
 .icon-model {
-  color: #6fd3e8;
+  color: var(--icon-model);
 }
 .icon-image {
-  color: #f0c46a;
+  color: var(--icon-image);
 }
 .icon-prefab {
   color: var(--prefab);
 }
 .icon-sound {
-  color: #9fd8a8;
+  color: var(--icon-sound);
 }
 .icon-animation {
-  color: #d7a6f0;
+  color: var(--anim);
 }
 .assets-empty {
   padding: 8px 10px;
@@ -454,10 +643,11 @@ body.view-scripts .assets-panel {
 .btn.btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #04161a;
+  color: var(--on-accent);
 }
 #inspector-panel {
   grid-area: inspector;
+  position: relative;
   border-left: 1px solid var(--border);
 }
 .panel-title {
@@ -536,21 +726,21 @@ body.view-scripts .assets-panel {
   font-size: 11px;
 }
 .icon-light {
-  color: #ffd166;
+  color: var(--icon-light);
 }
 .icon-2d {
-  color: #f0a8d8;
+  color: var(--icon-2d);
   font-weight: 600;
 }
 
 .icon-audio {
-  color: #9fd8a8;
+  color: var(--icon-sound);
 }
 .icon-camera {
-  color: #c4b5fd;
+  color: var(--icon-camera);
 }
 .icon-mesh {
-  color: #67e8f9;
+  color: var(--icon-mesh);
 }
 .icon-empty {
   color: var(--muted);
@@ -574,7 +764,7 @@ body.view-scripts .assets-panel {
   align-items: center;
   padding: 7px 10px;
   font-weight: 600;
-  background: #18191b;
+  background: var(--section-bg);
 }
 .section-body {
   padding: 6px 10px 10px;
@@ -599,10 +789,10 @@ body.view-scripts .assets-panel {
   /* The bar sits in the section's padding, so the controls stay lined up with the other rows. */
   margin-left: -6px;
   padding-left: 6px;
-  box-shadow: inset 2px 0 0 #d7a6f0;
+  box-shadow: inset 2px 0 0 var(--anim);
 }
 .row.animated .row-label {
-  color: #d7a6f0;
+  color: var(--anim);
 }
 .row.animated.recording {
   box-shadow: inset 2px 0 0 var(--danger);
@@ -629,7 +819,7 @@ input.text,
 select {
   width: 100%;
   min-width: 0;
-  background: #0b0c0d;
+  background: var(--field);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -862,7 +1052,8 @@ body.playing .viewport-tabs {
   grid-area: dock;
   display: flex;
   flex-direction: column;
-  height: 220px;
+  position: relative;
+  height: min(var(--dock-height, 220px), 60vh);
   min-width: 0;
   background: var(--panel);
   border-top: 1px solid var(--border);
@@ -936,7 +1127,7 @@ body.timeline-recording:not(.playing) #viewport {
   display: flex;
   min-width: max-content;
   height: 22px;
-  border-bottom: 1px solid #ffffff08;
+  border-bottom: 1px solid var(--tint);
 }
 .tl-row-ruler {
   position: sticky;
@@ -1009,7 +1200,7 @@ body.timeline-recording:not(.playing) #viewport {
   height: 9px;
   margin: -5px 0 0 -5px;
   transform: rotate(45deg);
-  background: #c9cdd6;
+  background: var(--key);
   border: 1px solid #0008;
   cursor: grab;
 }
@@ -1041,8 +1232,8 @@ body.timeline-recording:not(.playing) #viewport {
 }
 .tl-event {
   top: 4px;
-  border-left-color: #d7a6f0;
-  background: #d7a6f02b;
+  border-left-color: var(--anim);
+  background: color-mix(in srgb, var(--anim) 17%, transparent);
 }
 .tl-marker.tl-warn {
   border-left-color: var(--danger);
@@ -1152,7 +1343,8 @@ body.timeline-recording:not(.playing) #viewport {
   display: none;
   grid-row: 2 / -1;
   grid-column: 1 / -1;
-  grid-template-columns: 220px minmax(0, 1fr) 300px;
+  /* Like #app's columns: sizes from the resize handles (resize.ts), capped for smaller windows. */
+  grid-template-columns: min(var(--script-list-width, 220px), 40vw) minmax(0, 1fr) min(var(--script-info-width, 300px), 40vw);
   min-height: 0;
   background: var(--bg);
 }
@@ -1160,10 +1352,32 @@ body.view-scripts #scripts-view {
   display: grid;
 }
 .script-list-panel {
+  position: relative;
   border-right: 1px solid var(--border);
 }
 .script-info {
+  position: relative;
   border-left: 1px solid var(--border);
+}
+/* Fits its problems up to a limit until resized, then keeps the size it was given; both parts scroll. */
+.script-problems-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  height: var(--script-problems-height, auto);
+  max-height: var(--script-problems-height, 40%);
+  min-height: 0;
+  border-bottom: 1px solid var(--border);
+}
+.script-problems-pane .script-problems {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.script-info-rest {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 .panel-title-row {
@@ -1196,7 +1410,7 @@ body.view-scripts #scripts-view {
   border-left: 2px solid transparent;
 }
 .script-row:hover {
-  background: #202224;
+  background: var(--hover);
 }
 .script-row.selected {
   background: var(--accent-dim);
@@ -1291,10 +1505,10 @@ input.script-name {
   color: var(--ok);
 }
 .status-error {
-  color: #ff8a8a;
+  color: var(--error-text);
 }
 .status-warning {
-  color: #ffc861;
+  color: var(--warn);
 }
 .status-pending {
   color: var(--muted);
@@ -1322,7 +1536,7 @@ input.script-name {
 }
 .problem:hover,
 .usage:hover {
-  background: #202224;
+  background: var(--hover);
 }
 .problem-loc {
   flex: none;
@@ -1333,10 +1547,10 @@ input.script-name {
   padding-top: 1px;
 }
 .problem-compile .problem-msg {
-  color: #ff8a8a;
+  color: var(--error-text);
 }
 .problem-runtime .problem-msg {
-  color: #ffc861;
+  color: var(--warn);
 }
 .ref-item {
   display: flex;
@@ -1364,8 +1578,11 @@ input.script-name {
   min-width: 0;
   min-height: 0;
   display: flex;
-  background: #0b0c0d;
-  --code-font: 13px/20px ui-monospace, 'JetBrains Mono', 'Cascadia Code', Menlo, Consolas, monospace;
+  background: var(--code-bg);
+  /* ScriptsView sets the size from Preferences; CodeEditor positions marks with the same line height. */
+  --code-size: 13px;
+  --code-line: 20px;
+  --code-font: var(--code-size) / var(--code-line) ui-monospace, 'JetBrains Mono', 'Cascadia Code', Menlo, Consolas, monospace;
 }
 .code-scroll {
   flex: 1;
@@ -1384,17 +1601,17 @@ input.script-name {
   min-width: 52px;
   text-align: right;
   font: var(--code-font);
-  color: #4b5054;
-  background: #0b0c0d;
-  border-right: 1px solid #1e1f21;
+  color: var(--code-gutter);
+  background: var(--code-bg);
+  border-right: 1px solid var(--code-gutter-border);
   user-select: none;
 }
 .ln-error {
-  color: #ff6b6b;
-  background: radial-gradient(circle, #ff6b6b 3px, transparent 3.5px) no-repeat 0 50% / 8px 8px;
+  color: var(--error-text);
+  background: radial-gradient(circle, var(--error-text) 3px, transparent 3.5px) no-repeat 0 50% / 8px 8px;
 }
 .ln-warning {
-  color: #ffc861;
+  color: var(--warn);
 }
 .code-sizer {
   position: relative;
@@ -1418,7 +1635,7 @@ input.script-name {
   position: relative;
   z-index: 1;
   min-width: max-content;
-  color: #d4d7de;
+  color: var(--code-text);
   pointer-events: none;
 }
 /* The UA sheet gives <code> `font-family: monospace`; without this the highlight
@@ -1440,7 +1657,7 @@ input.script-name {
   outline: none;
 }
 .code-input::selection {
-  background: #22d3ee40;
+  background: var(--code-selection);
   color: transparent;
 }
 .code-marks {
@@ -1453,10 +1670,10 @@ input.script-name {
   position: absolute;
   left: 0;
   right: 0;
-  height: 20px;
+  height: var(--code-line);
 }
 .code-caret-line {
-  background: #ffffff07;
+  background: var(--tint);
 }
 .code-sizer:not(:focus-within) .code-caret-line {
   display: none;
@@ -1477,7 +1694,7 @@ input.script-name {
   text-underline-offset: 3px;
 }
 .code-squiggle-warning {
-  text-decoration-color: #ffc861;
+  text-decoration-color: var(--warn);
 }
 .code-lens {
   position: absolute;
@@ -1488,38 +1705,38 @@ input.script-name {
   opacity: 0.9;
 }
 .code-lens-error {
-  color: #ff8a8a;
+  color: var(--error-text);
 }
 .code-lens-warning {
-  color: #ffc861;
+  color: var(--warn);
 }
 .tk-kw {
-  color: #c792ea;
+  color: var(--tk-kw);
 }
 .tk-lit {
-  color: #ff9f6b;
+  color: var(--tk-lit);
 }
 .tk-str {
-  color: #a5d68a;
+  color: var(--tk-str);
 }
 .tk-num {
-  color: #f8b26a;
+  color: var(--tk-num);
 }
 .tk-re {
-  color: #f07178;
+  color: var(--tk-re);
 }
 .tk-com {
-  color: #636b7c;
+  color: var(--tk-com);
   font-style: italic;
 }
 .tk-fn {
-  color: #82aaff;
+  color: var(--tk-fn);
 }
 .tk-type {
-  color: #5fd3c4;
+  color: var(--tk-type);
 }
 .tk-priv {
-  color: #e6a5c3;
+  color: var(--tk-priv);
 }
 
 /* ---------------- Context menu (contextMenu.ts) ---------------- */
@@ -1604,6 +1821,15 @@ input.script-name {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+.preferences-card .row {
+  grid-template-columns: 150px 1fr;
+}
+.preferences-card .num {
+  width: 90px;
+}
+.btn.preferences-reset {
+  margin-right: auto;
 }
 .build-header h2 {
   margin: 0;

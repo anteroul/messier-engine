@@ -6,6 +6,8 @@ export class OrbitControls {
   pitch = 0;
   distance = 10;
   orbitSpeed = 0.005;
+  /** Zoom per wheel delta unit, exponential. */
+  zoomSpeed = 0.0012;
   flySpeed = 6;
 
   private goalTarget: Vec3 | null = null;
@@ -48,7 +50,7 @@ export class OrbitControls {
   }
 
   zoom(wheelDelta: number): void {
-    this.distance = clamp(this.distance * Math.exp(wheelDelta * 0.0012), 0.2, 400);
+    this.distance = clamp(this.distance * Math.exp(wheelDelta * this.zoomSpeed), 0.2, 400);
     this.goalDistance = null;
     this.apply();
   }
