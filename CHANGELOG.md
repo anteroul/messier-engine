@@ -12,9 +12,18 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
-- The Assets panel shows previews: models and prefabs rendered on a transparent background, images scaled down and
-  sounds as their waveform. A size slider in its title bar resizes them, from a list (all the way left) to large icons.
+- The Assets panel shows previews: models and prefabs rendered on a transparent background, images scaled down,
+  sounds as their waveform and animation clips as their curves (with their events as ticks), marked with a clapper
+  board. A size slider in its title bar resizes them, from a list (all the way left) to large icons.
   `Renderer.renderToPixels()` renders a scene into an image offscreen, and `RenderOptions.target` into any texture.
+- Panels resize by their edges: drag the hierarchy's right edge, the inspector's left edge or the top of the assets
+  and timeline dock; in the Scripts tab, the script list, the side panel and the bottom of its Problems section (a
+  resize cursor shows over them; double-click resets, arrow keys work once focused). Sizes are remembered.
+- Preferences (**☰ → Preferences…**, `Ctrl+,`): a light theme (or one that follows the system), the code editor's
+  font size, gizmo snap steps, viewport orbit and zoom sensitivity, fly speed, whether the grid shows at start, mute,
+  and a button that resets the panel layout. They're kept in the browser (with the panel sizes, the asset icon size
+  and mute, which carry over), not in the project.
+
 - **Aquarium**, a new example project (`examples/Aquarium/`, `npm run generate:aquarium`): a reef under water whose
   creatures show off the animation system. Squids with skinned tentacle arms jet through state machines whose clips
   fire events; neon tetras and angelfish share one set of `.anim` clips (a Swim / Dart blend tree with root motion and
@@ -36,6 +45,11 @@ Add a line under **Unreleased** with every user-visible change.
   updates no longer change every project's files.
 - Scripting API: `RigidBody.sleepTime` is gone (Rapier decides when bodies sleep). Code that steps scenes with rigid
   bodies outside an `Engine` must `await initPhysics()` first; `Engine.create()` does it.
+
+### Fixed
+
+- The hierarchy, inspector and other panels show their scrollbar when they hold more than fits, instead of hiding it
+  until scrolled.
 
 ## [0.10.0] - 2026-12-02
 

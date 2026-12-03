@@ -1,4 +1,19 @@
-import { Camera, GameObject, Light, Scene, instantiatePrefab, quat, vec3, worldBounds, type Asset, type AudioClip, type Texture } from '../engine';
+import {
+  Camera,
+  GameObject,
+  Light,
+  Scene,
+  channelWidth,
+  instantiatePrefab,
+  quat,
+  sampleChannel,
+  vec3,
+  worldBounds,
+  type AnimationClip,
+  type Asset,
+  type AudioClip,
+  type Texture,
+} from '../engine';
 import type { Editor } from './editor';
 import { kindOf } from './project';
 
@@ -16,8 +31,8 @@ interface Entry {
 
 /**
  * Preview images of assets for the Assets panel: models and prefabs rendered by the engine's renderer (offscreen, on a
- * transparent background), images scaled down, sounds as their waveform. Made one at a time between frames and kept
- * until what they show is reloaded. Animations and other files have none (the panel shows their glyph).
+ * transparent background), images scaled down, sounds as their waveform, animation clips as their curves. Made one at
+ * a time between frames and kept until what they show is reloaded. Other files have none (the panel shows a glyph).
  */
 export class Thumbnails {
   private readonly entries = new Map<string, Entry>();
@@ -58,6 +73,8 @@ export class Thumbnails {
         return pm.texture(asset.id);
       case 'sound':
         return pm.audioClip(asset.id);
+      case 'animation':
+        return pm.animationClip(asset.id);
       default:
         return null;
     }
@@ -93,6 +110,8 @@ export class Thumbnails {
         return imageThumbnail(source as Texture);
       case 'sound':
         return waveformThumbnail(source as AudioClip);
+      case 'animation':
+        return curvesThumbnail(source as AnimationClip);
       default:
         return null;
     }
@@ -182,6 +201,66 @@ function waveformThumbnail(clip: AudioClip): string | null {
       }
       const bar = Math.max(1, Math.min(1, peak) * (h - 2));
       ctx.fillRect(x, (h - bar) / 2, 1, bar);
+    }
+  });
+}
+
+/** Curve colors by component: x, y, z as the editor's axes (--x, --y, --z), then w. */
+const CURVE_COLORS = ['#f0525a', '#74d64d', '#528cff', '#e8c35a'];
+/** More curves than this are a tangle at thumbnail size. */
+const MAX_CURVES = 16;
+
+/**
+ * Every animated value of the clip over its length, each scaled to the height on its own (so small motions show),
+ * with the clip's events as ticks along the top. Values that never change are left out.
+ */
+function curvesThumbnail(clip: AnimationClip): string | null {
+  const w = SIZE, h = Math.round(SIZE * 0.75), pad = 10;
+  const samples = w - pad * 2;
+  const curves: { color: string; values: Float32Array }[] = [];
+  for (const channel of clip.channels) {
+    const n = channelWidth(channel);
+    const series = Array.from({ length: n }, () => new Float32Array(samples));
+    const out = new Array<number>(n).fill(0);
+    for (let i = 0; i < samples; i++) {
+      sampleChannel(channel, (clip.duration * i) / Math.max(1, samples - 1), out);
+      for (let c = 0; c < n; c++) series[c][i] = out[c];
+    }
+    series.forEach((values, c) => {
+      if (curves.length < MAX_CURVES && Math.max(...values) - Math.min(...values) > 1e-4) {
+        curves.push({ color: CURVE_COLORS[c % CURVE_COLORS.length], values });
+      }
+    });
+  }
+  if (!curves.length && !clip.events.length) return null;
+  return canvasURL(w, h, (ctx) => {
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = 0.9;
+    for (const { color, values } of curves) {
+      let min = Infinity, max = -Infinity;
+      for (const v of values) {
+        min = Math.min(min, v);
+        max = Math.max(max, v);
+      }
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      values.forEach((v, i) => {
+        const y = h - pad - ((v - min) / (max - min)) * (h - pad * 2);
+        if (i === 0) ctx.moveTo(pad + i, y);
+        else ctx.lineTo(pad + i, y);
+      });
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#d7a6f0';
+    for (const e of clip.events) {
+      const x = pad + (clip.duration > 0 ? (e.time / clip.duration) * (samples - 1) : 0);
+      ctx.beginPath();
+      ctx.moveTo(x - 4, 0);
+      ctx.lineTo(x + 4, 0);
+      ctx.lineTo(x, 6);
+      ctx.fill();
     }
   });
 }

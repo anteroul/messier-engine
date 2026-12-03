@@ -73,8 +73,11 @@ import { canPickFolders } from './folderIO';
 import { ASSET_MIME, AssetsPanel } from './assets';
 import { ScriptsView } from './scriptsView';
 import { BuildDialog } from './build';
+import { preferences, type EditorPreferences } from './preferences';
+import { PreferencesDialog } from './preferencesDialog';
 import { ProfilerPanel } from './profilerPanel';
 import { TimelinePanel } from './timeline';
+import { bindPanelResizing } from './resize';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
 export type EditorView = 'scene' | 'scripts';
@@ -92,7 +95,9 @@ const LIGHT_ICON_PX = 7;
 /** Depth of the camera helper's frustum icon. */
 const CAMERA_ICON_PX = 34;
 const CLICK_SLOP_PX = 4;
-const MUTED_KEY = 'messier.muted';
+// The viewport camera's rates at sensitivity 1.
+const ORBIT_SPEED = 0.005;
+const ZOOM_SPEED = 0.0012;
 
 export interface EditorElements {
   viewport: HTMLElement;
@@ -122,6 +127,7 @@ export class Editor {
   readonly project: ProjectManager;
   /** File → Build: which scenes go in a game, and the export. */
   readonly build: BuildDialog;
+  readonly preferencesDialog = new PreferencesDialog();
   /** The viewport's profiler overlay (F2). */
   readonly profiler = new ProfilerPanel();
   /** The dope sheet under the viewport (T). */
@@ -166,6 +172,11 @@ export class Editor {
     this.history.onUndoRedo = () => this.timeline.historyMoved();
     this.timeline = new TimelinePanel(this);
     ui.viewport.parentElement!.append(this.assets.root, this.timeline.root);
+    bindPanelResizing(ui.viewport.parentElement!, {
+      hierarchy: ui.hierarchy.parentElement!,
+      inspector: ui.inspector.parentElement!,
+      dock: [this.assets.root, this.timeline.root],
+    });
     this.selection.changed.connect(() => this.selectionChanged());
     const editor = this;
     this.actions = new ObjectActions({
@@ -187,7 +198,11 @@ export class Editor {
       if (this.build?.isOpen) this.build.refresh();
     };
     this.build = new BuildDialog(this);
-    document.body.append(this.build.root);
+    document.body.append(this.build.root, this.preferencesDialog.root);
+    this.engine.showGrid = preferences.get().showGrid;
+    audio.muted = preferences.get().muted; // before the toolbar exists
+    this.applyPreferences(preferences.get());
+    preferences.onChange((s) => this.applyPreferences(s));
     ui.viewport.append(this.profiler.root);
     this.initScripts();
     sceneManager.onWarning = (message) => this.notify(message, 'error');
@@ -1206,13 +1221,21 @@ export class Editor {
   // Play mode
 
   setMuted(muted: boolean): void {
-    audio.muted = muted;
-    try {
-      localStorage.setItem(MUTED_KEY, muted ? '1' : '0');
-    } catch {
-      /* storage unavailable */
+    preferences.set({ muted }); // applyPreferences mutes
+  }
+
+  /** Puts the editor preferences into effect (at startup and after every change). */
+  private applyPreferences(s: Readonly<EditorPreferences>): void {
+    this.gizmo.translateStep = s.translateStep;
+    this.gizmo.rotateStepDeg = s.rotateStep;
+    this.gizmo.scaleStep = s.scaleStep;
+    this.controls.orbitSpeed = ORBIT_SPEED * s.orbitSensitivity;
+    this.controls.zoomSpeed = ZOOM_SPEED * s.zoomSensitivity;
+    this.controls.flySpeed = s.flySpeed;
+    if (audio.muted !== s.muted) {
+      audio.muted = s.muted;
+      this.updateToolbar();
     }
-    this.updateToolbar();
   }
 
   togglePlay(): void {
@@ -1646,9 +1669,18 @@ export class Editor {
         this.toggleProfiler();
         return;
       }
-      // The build dialog is modal: no scene shortcuts behind it.
-      if (this.build.isOpen) {
-        if (e.code === 'Escape') this.build.close();
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'Comma') {
+        e.preventDefault();
+        if (this.preferencesDialog.isOpen) this.preferencesDialog.close();
+        else this.preferencesDialog.open();
+        return;
+      }
+      // The dialogs are modal: no scene shortcuts behind them.
+      if (this.build.isOpen || this.preferencesDialog.isOpen) {
+        if (e.code === 'Escape') {
+          this.build.close();
+          this.preferencesDialog.close();
+        }
         return;
       }
       const target = e.target as HTMLElement;
@@ -1782,6 +1814,7 @@ export class Editor {
       'new-scene': () => void this.project.newScene(),
       'delete-scene': () => void this.project.deleteScene(this.project.sceneId),
       'build-settings': () => this.build.open(),
+      preferences: () => this.preferencesDialog.open(),
       help: () => (this.ui.help.hidden = !this.ui.help.hidden),
       'view-scene': () => this.setView('scene'),
       'view-scripts': () => this.setView('scripts'),
@@ -1838,11 +1871,6 @@ export class Editor {
     // Browsers start audio only after the user interacted with the page.
     document.addEventListener('pointerdown', () => audio.resume(), true);
     window.addEventListener('keydown', () => audio.resume(), true);
-    try {
-      audio.muted = localStorage.getItem(MUTED_KEY) === '1';
-    } catch {
-      /* storage unavailable */
-    }
     // Close open dropdown menus when clicking anywhere else.
     document.addEventListener('pointerdown', (e) => {
       for (const d of document.querySelectorAll('details.menu[open]')) if (!d.contains(e.target as Node)) d.removeAttribute('open');

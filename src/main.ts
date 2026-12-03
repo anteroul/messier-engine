@@ -2,10 +2,12 @@ import './editor/editor.css';
 import { Engine, audio, urlResolver } from './engine';
 import { Editor } from './editor/editor';
 import { buildDemoProject } from './demoProject';
+import { bindTheme } from './editor/theme';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 async function main(): Promise<void> {
+  bindTheme();
   for (const el of document.querySelectorAll('.app-version')) el.textContent = __APP_VERSION__;
   const canvas = $<HTMLCanvasElement>('gpu-canvas');
   let engine: Engine;
