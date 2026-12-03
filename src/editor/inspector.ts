@@ -12,8 +12,16 @@ import {
   type SfxPresetName,
   BEHAVIOURS,
   BODY_TYPES,
+  CharacterController,
+  JOINT_TYPES,
+  WaterVolume,
+  Joint,
+  LAYER_COUNT,
+  resolvePath,
+  type JointType,
   ANCHORS_2D,
   COLLIDER_SHAPES,
+  MESH_SHAPES,
   SHAPE_KINDS_2D,
   SPACES_2D,
   Shape2D,
@@ -88,11 +96,29 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     Spatial: 'audioSource.spatial', 'Min distance': 'audioSource.minDistance', 'Max distance': 'audioSource.maxDistance',
   },
   'Rigid Body': {
-    Center: 'rigidBody.center', Size: 'rigidBody.halfExtents', Radius: 'rigidBody.radius', Friction: 'rigidBody.friction',
+    Center: 'rigidBody.center', Size: 'rigidBody.halfExtents', Radius: 'rigidBody.radius', Height: 'rigidBody.height', Friction: 'rigidBody.friction',
     Bounciness: 'rigidBody.restitution', Mass: 'rigidBody.mass', 'Use gravity': 'rigidBody.useGravity', 'Linear damping': 'rigidBody.linearDamping',
-    'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity',
+    'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity', Trigger: 'rigidBody.isTrigger',
+    Layer: 'rigidBody.layer', 'Collides with': 'rigidBody.collidesWith', 'Continuous (CCD)': 'rigidBody.ccd',
+  },
+  'Water Volume': {
+    Center: 'waterVolume.center', Size: 'waterVolume.halfExtents', Density: 'waterVolume.density', 'Linear drag': 'waterVolume.linearDrag',
+    'Angular drag': 'waterVolume.angularDrag', Flow: 'waterVolume.flow',
+  },
+  'Character Controller': {
+    Center: 'characterController.center', Radius: 'characterController.radius', Height: 'characterController.height',
+    'Step height': 'characterController.stepHeight', 'Slope limit °': 'characterController.slopeLimit', 'Snap to ground': 'characterController.snapToGround',
+    'Skin width': 'characterController.skinWidth', 'Push bodies': 'characterController.pushBodies', Mass: 'characterController.mass',
+    Layer: 'characterController.layer', 'Collides with': 'characterController.collidesWith',
+  },
+  Joint: {
+    'Connected to': 'joint.target', Anchor: 'joint.anchor', Axis: 'joint.axis', Limits: 'joint.useLimits', Min: 'joint.limitMin',
+    Max: 'joint.limitMax', 'Motor speed': 'joint.motorSpeed', 'Motor force': 'joint.motorForce', Distance: 'joint.distance',
+    Stiffness: 'joint.stiffness', Damping: 'joint.damping', 'Collide connected': 'joint.collideConnected',
   },
 };
+
+let jointListId = 0;
 
 /** How often the animated marks are worked out again (they change when clips or the selection's animator do). */
 const ANIMATED_REFRESH_MS = 250;
@@ -522,12 +548,25 @@ export class InspectorPanel {
     if (animator) out.push(this.buildAnimator(obj, animator));
 
     out.push(this.buildRigidBody(obj));
+    const joint = obj.getComponent(Joint);
+    if (joint) out.push(this.buildJoint(obj, joint));
+    const character = obj.getComponent(CharacterController);
+    if (character) out.push(this.buildCharacter(obj, character));
+    const water = obj.getComponent(WaterVolume);
+    if (water) out.push(this.buildWater(obj, water));
 
     // --- Behaviours
     const scripts = ed.scene.scripts.scripts;
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source ? null : el('optgroup', { label: 'Components' }, [el('option', { value: 'audio-source', text: 'Audio Source' })]),
+      source && joint && character && water
+        ? null
+        : el('optgroup', { label: 'Components' }, [
+            source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
+            joint ? null : el('option', { value: 'joint', text: 'Joint' }),
+            character ? null : el('option', { value: 'character', text: 'Character Controller' }),
+            water ? null : el('option', { value: 'water', text: 'Water Volume' }),
+          ]),
       el('optgroup', { label: 'Built-in' }, Object.keys(BEHAVIOURS).map((k) => el('option', { value: `builtin:${k}`, text: k }))),
       el('optgroup', { label: 'Scripts' }, [
         ...scripts.map((sc) => el('option', { value: `script:${sc.id}`, text: `${sc.name}.ts` })),
@@ -538,6 +577,9 @@ export class InspectorPanel {
       const v = addSelect.value;
       addSelect.value = '';
       if (v === 'audio-source') ed.setAudioSource(obj, true);
+      else if (v === 'joint') ed.setJoint(obj, true);
+      else if (v === 'character') ed.setCharacterController(obj, true);
+      else if (v === 'water') ed.setWaterVolume(obj, true);
       else if (v.startsWith('builtin:')) ed.addBehaviour(obj, createBehaviour(v.slice(8)));
       else if (v.startsWith('script:')) {
         const asset = scripts.find((sc) => `script:${sc.id}` === v);
@@ -946,6 +988,137 @@ export class InspectorPanel {
     this.previewVoice = audio.play(src.clip, { volume: src.volume, pitch: src.pitch });
   }
 
+  /** 'Collides with': a toggle per layer. */
+  private layerMaskRow(rb: { collidesWith: number }): HTMLElement {
+    const boxes = Array.from({ length: LAYER_COUNT }, (_, i) => {
+      const box = el('input', { type: 'checkbox', title: `Layer ${i}`, 'aria-label': `Collides with layer ${i}` });
+      box.addEventListener('change', () => (rb.collidesWith = box.checked ? rb.collidesWith | (1 << i) : rb.collidesWith & ~(1 << i)));
+      return box;
+    });
+    this.add({ sync: () => boxes.forEach((b, i) => (b.checked = (rb.collidesWith & (1 << i)) !== 0)) });
+    return row('Collides with', el('div', { class: 'layer-mask' }, boxes));
+  }
+
+  private buildWater(obj: GameObject, w: WaterVolume): HTMLElement {
+    const ed = this.editor;
+    const s = section('Water Volume', button('✕', () => ed.setWaterVolume(obj, false), 'btn btn-small'));
+    const center = vec3Row('Center', () => w.center, (v) => (w.center = v), { step: 0.05 });
+    const size = vec3Row('Size', () => vec3.scale(w.halfExtents, 2), (v) => (w.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3])), { step: 0.1 });
+    const density = numberRow('Density', () => w.density, (v) => (w.density = v), { step: 0.1, min: 0 });
+    density.row.title = 'Mass per cubic unit: a body floats when its mass is less than this times its volume';
+    const linDrag = numberRow('Linear drag', () => w.linearDrag, (v) => (w.linearDrag = v), { step: 0.1, min: 0 });
+    const angDrag = numberRow('Angular drag', () => w.angularDrag, (v) => (w.angularDrag = v), { step: 0.1, min: 0 });
+    const flow = vec3Row('Flow', () => w.flow, (v) => (w.flow = v), { step: 0.1 });
+    s.body.append(center.row, size.row, density.row, linDrag.row, angDrag.row, flow.row);
+    this.add(center.bindings, size.bindings, density.binding, linDrag.binding, angDrag.binding, flow.bindings);
+    s.body.append(el('p', { class: 'hint', text: 'Dynamic bodies in the box float or sink by their mass for their size, slowed by drag and carried by the flow. The surface is the top of the box.' }));
+    return s.root;
+  }
+
+  private buildCharacter(obj: GameObject, cc: CharacterController): HTMLElement {
+    const ed = this.editor;
+    const s = section('Character Controller', button('✕', () => ed.setCharacterController(obj, false), 'btn btn-small'));
+    const center = vec3Row('Center', () => cc.center, (v) => (cc.center = v), { step: 0.05 });
+    const radius = numberRow('Radius', () => cc.radius, (v) => (cc.radius = v), { step: 0.05, min: 0.01 });
+    const height = numberRow('Height', () => cc.height, (v) => (cc.height = v), { step: 0.05, min: 0.02 });
+    const step = numberRow('Step height', () => cc.stepHeight, (v) => (cc.stepHeight = v), { step: 0.05, min: 0 });
+    const slope = numberRow('Slope limit °', () => cc.slopeLimit, (v) => (cc.slopeLimit = v), { step: 1, min: 0, max: 89 });
+    const snap = numberRow('Snap to ground', () => cc.snapToGround, (v) => (cc.snapToGround = v), { step: 0.05, min: 0 });
+    const skin = numberRow('Skin width', () => cc.skinWidth, (v) => (cc.skinWidth = v), { step: 0.005, min: 0.001 });
+    const push = checkboxRow('Push bodies', () => cc.pushBodies, (v) => (cc.pushBodies = v));
+    const mass = numberRow('Mass', () => cc.mass, (v) => (cc.mass = v), { step: 1, min: 0.01 });
+    const layer = numberRow('Layer', () => cc.layer, (v) => (cc.layer = Math.round(v)), { step: 1, min: 0, max: LAYER_COUNT - 1, precision: 0 });
+    s.body.append(center.row, radius.row, height.row, step.row, slope.row, snap.row, skin.row, push.row, mass.row, layer.row, this.layerMaskRow(cc));
+    this.add(center.bindings, radius.binding, height.binding, step.binding, slope.binding, snap.binding, skin.binding, push.binding, mass.binding, layer.binding);
+    const hint = obj.rigidBody
+      ? 'This object also has a rigid body: the two will fight. A character uses only the controller.'
+      : 'Scripts move it with move(delta) (it slides along walls, climbs steps and slopes) and read isGrounded.';
+    s.body.append(el('p', { class: 'hint', text: hint }));
+    return s.root;
+  }
+
+  private buildJoint(obj: GameObject, j: Joint): HTMLElement {
+    const ed = this.editor;
+    const s = section('Joint', button('✕', () => ed.setJoint(obj, false), 'btn btn-small'));
+    const type = selectRow('Type', [...JOINT_TYPES], () => j.type, (v) => {
+      j.type = v as JointType;
+      this.refresh();
+    });
+    // Connected to: a path, picked from the objects with rigid bodies (or typed).
+    const paths: string[] = [];
+    ed.scene.traverse((o) => {
+      if (o === obj || !o.rigidBody) return;
+      const p = relativePath(obj, o);
+      if (p) paths.push(p);
+    });
+    const listId = `joint-targets-${++jointListId}`;
+    const target = el('input', { class: 'text', type: 'text', list: listId, placeholder: 'the world', spellcheck: 'false' });
+    target.addEventListener('change', () => {
+      j.target = target.value.trim();
+      this.refresh();
+    });
+    this.add({ sync: () => document.activeElement !== target && target.value !== j.target && (target.value = j.target) });
+    const connected = row('Connected to', target, el('datalist', { id: listId }, paths.map((p) => el('option', { value: p }))));
+    s.body.append(type.row, connected);
+    this.add(type.binding);
+    const status = !obj.rigidBody
+      ? 'Needs a rigid body on this object.'
+      : !j.target
+        ? 'Holds it to a fixed point in the world.'
+        : !resolvePath(obj, j.target)
+          ? `No object at "${j.target}".`
+          : !resolvePath(obj, j.target)!.rigidBody
+            ? `${resolvePath(obj, j.target)!.name} needs a rigid body.`
+            : '';
+    if (status) s.body.append(el('p', { class: 'hint', text: status }));
+
+    const anchor = vec3Row('Anchor', () => j.anchor, (v) => (j.anchor = v), { step: 0.05 });
+    s.body.append(anchor.row);
+    this.add(anchor.bindings);
+    if (j.type === 'hinge' || j.type === 'slider') {
+      const axis = vec3Row('Axis', () => j.axis, (v) => (j.axis = v), { step: 0.1 });
+      const limits = checkboxRow('Limits', () => j.useLimits, (v) => {
+        j.useLimits = v;
+        this.refresh();
+      });
+      s.body.append(axis.row, limits.row);
+      this.add(axis.bindings, limits.binding);
+      const unit = j.type === 'hinge' ? '°' : '';
+      if (j.useLimits) {
+        const min = numberRow(`Min${unit}`, () => j.limitMin, (v) => (j.limitMin = v), { step: j.type === 'hinge' ? 5 : 0.1 });
+        const max = numberRow(`Max${unit}`, () => j.limitMax, (v) => (j.limitMax = v), { step: j.type === 'hinge' ? 5 : 0.1 });
+        s.body.append(min.row, max.row);
+        this.add(min.binding, max.binding);
+      }
+      const speed = numberRow(j.type === 'hinge' ? 'Motor speed °/s' : 'Motor speed', () => j.motorSpeed, (v) => (j.motorSpeed = v), { step: j.type === 'hinge' ? 10 : 0.1 });
+      const force = numberRow('Motor force', () => j.motorForce, (v) => (j.motorForce = v), { step: 1, min: 0 });
+      force.row.title = 'The most force (torque for a hinge) the motor uses; 0 turns it off';
+      s.body.append(speed.row, force.row);
+      this.add(speed.binding, force.binding);
+    }
+    if (j.type === 'spring') {
+      const distance = numberRow('Distance', () => j.distance, (v) => (j.distance = v), { step: 0.1, min: 0 });
+      const stiffness = numberRow('Stiffness', () => j.stiffness, (v) => (j.stiffness = v), { step: 1, min: 0 });
+      const damping = numberRow('Damping', () => j.damping, (v) => (j.damping = v), { step: 0.1, min: 0 });
+      s.body.append(distance.row, stiffness.row, damping.row);
+      this.add(distance.binding, stiffness.binding, damping.binding);
+    }
+    if (j.target) {
+      const collide = checkboxRow('Collide connected', () => j.collideConnected, (v) => (j.collideConnected = v));
+      s.body.append(collide.row);
+      this.add(collide.binding);
+    }
+    const hints: Record<JointType, string> = {
+      fixed: 'Welds the two together as they are placed.',
+      hinge: 'Turns about the axis through the anchor, like a door or a wheel.',
+      ball: 'Turns any way about the anchor, like a pendulum.',
+      slider: 'Moves along the axis without turning. The connected body must start turned the same way.',
+      spring: "Pulls the anchor toward where the connected body's anchor point was, until they're Distance apart.",
+    };
+    s.body.append(el('p', { class: 'hint', text: hints[j.type] }));
+    return s.root;
+  }
+
   private buildRigidBody(obj: GameObject): HTMLElement {
     const ed = this.editor;
     const rb = obj.rigidBody;
@@ -962,34 +1135,61 @@ export class InspectorPanel {
       this.refresh();
     });
     const shape = selectRow('Collider', [...COLLIDER_SHAPES], () => rb.shape, (v) => {
+      // A new shape starts out fitted to the mesh, like a new body.
       rb.shape = v as ColliderShape;
+      fitCollider(rb, obj.mesh);
       this.refresh();
     });
-    const fit = row('', button('Fit to mesh', () => fitCollider(rb, obj.mesh), 'btn btn-small'));
-    const center = vec3Row('Center', () => rb.center, (v) => (rb.center = v), { step: 0.05 });
-    s.body.append(type.row, shape.row, center.row);
-    this.add(type.binding, shape.binding, center.bindings);
-    if (rb.shape === 'box') {
-      const size = vec3Row('Size', () => vec3.scale(rb.halfExtents, 2), (v) => (rb.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3])), { step: 0.05 });
-      s.body.append(size.row);
-      this.add(size.bindings);
+    s.body.append(type.row, shape.row);
+    this.add(type.binding, shape.binding);
+    if (MESH_SHAPES.includes(rb.shape)) {
+      const text = !obj.mesh
+        ? 'No mesh to take the shape from: a unit box stands in.'
+        : rb.shape === 'convex'
+          ? "The mesh's convex hull: the tightest shape without dents around it. Fast, and fine for moving bodies."
+          : rb.type === 'dynamic'
+            ? 'Moving bodies use the convex hull instead: a triangle mesh has no inside. Make it static or kinematic for exact triangles.'
+            : "The mesh's triangles, exactly: for level geometry. Things collide with its surface from either side.";
+      s.body.append(el('p', { class: 'hint', text }));
     } else {
-      const radius = numberRow('Radius', () => rb.radius, (v) => (rb.radius = v), { step: 0.05, min: 1e-3 });
-      s.body.append(radius.row);
-      this.add(radius.binding);
+      const fit = row('', button('Fit to mesh', () => fitCollider(rb, obj.mesh), 'btn btn-small'));
+      const center = vec3Row('Center', () => rb.center, (v) => (rb.center = v), { step: 0.05 });
+      s.body.append(center.row);
+      this.add(center.bindings);
+      if (rb.shape === 'box') {
+        const size = vec3Row('Size', () => vec3.scale(rb.halfExtents, 2), (v) => (rb.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3])), { step: 0.05 });
+        s.body.append(size.row);
+        this.add(size.bindings);
+      } else {
+        const radius = numberRow('Radius', () => rb.radius, (v) => (rb.radius = v), { step: 0.05, min: 1e-3 });
+        s.body.append(radius.row);
+        this.add(radius.binding);
+      }
+      if (rb.shape === 'capsule') {
+        const height = numberRow('Height', () => rb.height, (v) => (rb.height = v), { step: 0.05, min: 1e-3 });
+        s.body.append(height.row);
+        this.add(height.binding);
+      }
+      s.body.append(fit);
     }
-    s.body.append(fit);
 
     const friction = sliderRow('Friction', () => rb.friction, (v) => (rb.friction = v), 0, 1);
     const restitution = sliderRow('Bounciness', () => rb.restitution, (v) => (rb.restitution = v), 0, 1);
     s.body.append(friction.row, restitution.row);
     this.add(friction.binding, restitution.binding);
+    const trigger = checkboxRow('Trigger', () => rb.isTrigger, (v) => (rb.isTrigger = v));
+    trigger.row.title = "Reports what enters and leaves it (onTriggerEnter / onTriggerExit) and doesn't push anything";
+    const layer = numberRow('Layer', () => rb.layer, (v) => (rb.layer = Math.round(v)), { step: 1, min: 0, max: LAYER_COUNT - 1, precision: 0 });
+    s.body.append(trigger.row, layer.row, this.layerMaskRow(rb));
+    this.add(trigger.binding, layer.binding);
 
     if (rb.type === 'dynamic') {
       const mass = numberRow('Mass', () => rb.mass, (v) => (rb.mass = v), { step: 0.1, min: 0.01, max: 1e6 });
       const gravity = checkboxRow('Use gravity', () => rb.useGravity, (v) => (rb.useGravity = v));
       const linDamp = numberRow('Linear damping', () => rb.linearDamping, (v) => (rb.linearDamping = v), { step: 0.01, min: 0, max: 100 });
       const angDamp = numberRow('Angular damping', () => rb.angularDamping, (v) => (rb.angularDamping = v), { step: 0.01, min: 0, max: 100 });
+      const ccd = checkboxRow('Continuous (CCD)', () => rb.ccd, (v) => (rb.ccd = v));
+      ccd.row.title = 'Sweeps its motion each step so it never passes through thin colliders: for small, fast bodies';
       const vel = vec3Row('Velocity', () => rb.velocity, (v) => {
         rb.velocity = v;
         rb.wake();
@@ -998,8 +1198,8 @@ export class InspectorPanel {
         rb.angularVelocity = vec3.scale(v, DEG2RAD);
         rb.wake();
       }, { step: 5, precision: 1 });
-      s.body.append(mass.row, gravity.row, linDamp.row, angDamp.row, vel.row, angVel.row);
-      this.add(mass.binding, gravity.binding, linDamp.binding, angDamp.binding, vel.bindings, angVel.bindings);
+      s.body.append(mass.row, gravity.row, linDamp.row, angDamp.row, ccd.row, vel.row, angVel.row);
+      this.add(mass.binding, gravity.binding, linDamp.binding, angDamp.binding, ccd.binding, vel.bindings, angVel.bindings);
       const state = el('p', { class: 'hint' });
       this.add({
         sync: () => {

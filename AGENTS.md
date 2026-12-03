@@ -93,7 +93,24 @@ Engine.step(dt)                         src/engine/engine.ts
   `Behaviour._sync()` manages; don't set them elsewhere.
 - **Physics** (`physics.ts`): the `RigidBody` component plus `scene.physics`
   (`PhysicsWorld`), simulated by [Rapier](https://rapier.rs) (`@dimforge/rapier3d-simd-compat`, its WebAssembly
-  inlined as base64). Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
+  inlined as base64). Colliders are a box, sphere or capsule from the body's own sizes, or the convex hull or
+  triangles of the object's mesh (`MESH_SHAPES`; a dynamic body's `mesh` is its hull), built by `colliderDesc()`, and
+  the collider's cache key includes the mesh (`meshKey()`). Every collider reports collision events; after each step the
+  world turns them into `onCollisionEnter/Exit` and `onTriggerEnter/Exit` calls on both objects' behaviours, keeping
+  the touching pairs itself (`_pairs`, by body) so a body that leaves or gets a new collider ends its pairs with exits.
+  Layers are Rapier interaction groups (`collisionGroups()`). `Joint`s (`joint.ts`) are built in `syncJoints()` after
+  the bodies, anchored at the bodies' current poses (a joint to the world gets a fixed anchor body); a change of type,
+  bodies or anchors rebuilds one, limits and motors update in place. Rapier measures the second body against the
+  first, so motor speeds and limits are mirrored, and a motor is only configured when it has force (a zero-velocity
+  motor with no force cap locks the joint). A `CharacterController` (`characterController.ts`) is a kinematic body with
+  an upright capsule and a Rapier `KinematicCharacterController`; `move()` runs between steps
+  (`PhysicsWorld.moveCharacter()`), moving the body and the object at once, so it works from `update`. Rapier's scene
+  queries (controller moves, `raycast()`) see the broad phase of the last step: `prepare()` brings the world up to date
+  without stepping (`h = 0`, which leaves forces for the step) when a character moves before the first step. Pairs
+  and events treat a character like a non-trigger body (`Collision.rigidBody` is null). Before each step `applyWater()` turns the scene's
+  `WaterVolume`s (`water.ts`) into impulses on awake dynamic bodies: buoyancy and drag at the centers of the eight
+  parts of each collider's box (`floatShape()`), so floating bodies also turn level. `ccd` is Rapier's CCD; Rapier's
+  speculative contacts already stop most straight-line tunneling without it. Rapier loads asynchronously: `Engine.create()` awaits `initPhysics()`, and code that steps a
   scene with rigid bodies without an Engine (tests) must await it first, or `step()` throws. A `PhysicsWorld` keeps a
   Rapier world (created on the first step, freed by `dispose()`, which `Scene.setRunning(false)` and `reset()` call)
   with a body and a collider per live `RigidBody`. It's stepped once per fixed step by `Scene.fixedUpdate` (after

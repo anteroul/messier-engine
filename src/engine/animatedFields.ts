@@ -6,6 +6,9 @@
 // and vectors). That keeps every animated value one the inspector shows and the serializer knows.
 
 import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
+import { JOINT_FIELDS, Joint } from './joint';
+import { CHARACTER_FIELDS, CharacterController } from './characterController';
+import { WATER_FIELDS, WaterVolume } from './water';
 import { Behaviour } from './behaviours';
 import { CAMERA_FIELDS } from './camera';
 import { LIGHT_FIELDS } from './light';
@@ -35,6 +38,9 @@ const COMPONENTS: Record<string, { holder: Holder; fields: readonly string[] }> 
   light: { holder: (o) => o.light, fields: LIGHT_FIELDS },
   camera: { holder: (o) => o.camera, fields: CAMERA_FIELDS },
   rigidBody: { holder: (o) => o.rigidBody, fields: RIGID_BODY_FIELDS },
+  joint: { holder: (o) => o.getComponent(Joint), fields: JOINT_FIELDS },
+  characterController: { holder: (o) => o.getComponent(CharacterController), fields: CHARACTER_FIELDS },
+  waterVolume: { holder: (o) => o.getComponent(WaterVolume), fields: WATER_FIELDS },
   shape2d: { holder: (o) => o.getComponent(Shape2D), fields: SHAPE2D_FIELDS },
   text2d: { holder: (o) => o.getComponent(Text2D), fields: TEXT2D_FIELDS },
   audioSource: { holder: (o) => o.getComponent(AudioSource), fields: AUDIO_SOURCE_FIELDS },

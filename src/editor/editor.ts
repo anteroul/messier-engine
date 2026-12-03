@@ -18,12 +18,17 @@ import {
   GameObject,
   Light,
   Material,
+  CharacterController,
+  Joint,
+  WaterVolume,
   RigidBody,
+  characterCollider,
+  resolvePath,
   ScriptAsset,
   Script,
   IDENTITY_TRS,
   type LocalTRS,
-  colliderCorners,
+  colliderWireframe,
   fitCollider,
   getPrimitive,
   input,
@@ -90,6 +95,8 @@ const SCROLL_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Arro
 
 const SELECTION_COLOR: Vec4 = [0.13, 0.83, 0.93, 0.9]; // --accent
 const COLLIDER_COLOR: Vec4 = [0.35, 1, 0.45, 0.85];
+const JOINT_COLOR: Vec4 = [1, 0.75, 0.25, 0.95];
+const WATER_COLOR: Vec4 = [0.3, 0.6, 1, 0.9];
 const CAMERA_COLOR: Vec4 = [0.8, 0.75, 1, 0.9];
 const LIGHT_ICON_PX = 7;
 /** Depth of the camera helper's frustum icon. */
@@ -503,6 +510,97 @@ export class Editor {
     apply(on);
     const label = `${on ? 'Add audio source to' : 'Remove audio source from'} ${obj.name}`;
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /**
+   * Adds a joint to `obj` (a hinge, to its parent's body when that has one, else to the world) or removes the one it
+   * has. Undoable.
+   */
+  setJoint(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(Joint);
+    if (on === !!existing) return;
+    const joint = existing ?? new Joint('hinge', { target: obj.parent?.rigidBody ? '..' : '' });
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !joint.attached) obj.attachComponent(joint, index);
+      else if (!attach && joint.attached) obj.detachComponent(joint);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add joint to' : 'Remove joint from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /**
+   * Adds a character controller to `obj`, its capsule fitted around the object's mesh (standing on its base), or
+   * removes the one it has. Undoable.
+   */
+  setCharacterController(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(CharacterController);
+    if (on === !!existing) return;
+    let cc = existing;
+    if (!cc) {
+      cc = new CharacterController();
+      const mesh = obj.mesh;
+      if (mesh) {
+        const h = vec3.sub(mesh.boundsMax, mesh.boundsMin);
+        cc.radius = Math.max(0.05, Math.max(h[0], h[2]) / 2);
+        cc.height = Math.max(cc.radius * 2, h[1]);
+        cc.center = vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5);
+      }
+    }
+    const c = cc;
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !c.attached) obj.attachComponent(c, index);
+      else if (!attach && c.attached) obj.detachComponent(c);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add character controller to' : 'Remove character controller from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /**
+   * Adds a water volume to `obj`, filling its mesh's bounds (a unit box without a mesh), or removes the one it has.
+   * Undoable.
+   */
+  setWaterVolume(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(WaterVolume);
+    if (on === !!existing) return;
+    let water = existing;
+    if (!water) {
+      water = new WaterVolume();
+      const mesh = obj.mesh;
+      if (mesh) {
+        water.center = vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5);
+        water.halfExtents = vec3.max(vec3.scale(vec3.sub(mesh.boundsMax, mesh.boundsMin), 0.5), [0.05, 0.05, 0.05]);
+      }
+    }
+    const w = water;
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !w.attached) obj.attachComponent(w, index);
+      else if (!attach && w.attached) obj.detachComponent(w);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add water volume to' : 'Remove water volume from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /** The selected object's joint: its anchor, its axis (hinge, slider) and a line to the connected object. */
+  private drawJoint(overlay: OverlayBuilder, obj: GameObject, joint: Joint): void {
+    const world = obj.computeWorldMatrix();
+    const anchor = vec3.transformPoint(world, joint.anchor);
+    const size = vec3.distance(this.camera.position, anchor) * 0.02;
+    overlay.diamond(anchor, size, JOINT_COLOR, true);
+    if ((joint.type === 'hinge' || joint.type === 'slider') && vec3.length(joint.axis) > 1e-6) {
+      const axis = vec3.scale(vec3.normalize(quat.rotateVec3(obj.worldRotation(), joint.axis)), size * 6);
+      overlay.line(vec3.sub(anchor, axis), vec3.add(anchor, axis), JOINT_COLOR, 2, true);
+    }
+    const target = joint.target ? resolvePath(obj, joint.target) : null;
+    if (target) overlay.line(anchor, target.worldPosition(), JOINT_COLOR, 1, true);
   }
 
   /** Attaches `animator` to `obj`, or with null removes the one it has. Undoable. */
@@ -1442,8 +1540,17 @@ export class Editor {
     const sel = this.selected;
     if (sel) {
       const col = worldCollider(sel);
-      if (col?.shape === 'box') overlay.wireBox(colliderCorners(col), COLLIDER_COLOR, 1.5, true);
-      else if (col) for (const axis of col.axes) overlay.circle(col.center, axis, col.radius, COLLIDER_COLOR, 1.5, true, 48);
+      if (col) for (const line of colliderWireframe(col)) overlay.polyline(line, COLLIDER_COLOR, 1.5, true);
+      const capsule = characterCollider(sel);
+      if (capsule) for (const line of colliderWireframe(capsule)) overlay.polyline(line, COLLIDER_COLOR, 1.5, true);
+      const joint = sel.getComponent(Joint);
+      if (joint) this.drawJoint(overlay, sel, joint);
+      const water = sel.getComponent(WaterVolume);
+      if (water) {
+        const m = sel.computeWorldMatrix();
+        const local = boxCorners(vec3.sub(water.center, water.halfExtents), vec3.add(water.center, water.halfExtents));
+        overlay.wireBox(local.map((p) => vec3.transformPoint(m, p)), WATER_COLOR, 1.5, true);
+      }
       if (!this.isScreenSpace(sel)) this.gizmo.draw(overlay, sel, vh);
     }
   }

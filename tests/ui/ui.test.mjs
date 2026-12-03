@@ -139,6 +139,63 @@ await page.keyboard.up('Control');
 check('redo add rigid body', (await state(() => !!window.editor.selected.rigidBody)));
 await state(() => { window.editor.selected.transform.position[1] = 3; });
 
+// --- Joint and trigger: add a joint from the inspector, switch it to a slider, mark the body a trigger
+await page.select('#inspector select.add-behaviour', 'joint');
+await sleep(50);
+const jointSection = () => page.$$eval('#inspector .section-header', (els) => els.map((e) => e.textContent).includes('Joint✕'));
+check('add a joint from the inspector', (await state(() => window.editor.selected.components.find((c) => 'motorForce' in c)?.type)) === 'hinge' && (await jointSection()));
+await page.evaluate(() => {
+  const select = [...document.querySelectorAll('#inspector .row')].find((r) => r.querySelector('.row-label')?.textContent === 'Type' && r.closest('.section')?.textContent.startsWith('Joint'))?.querySelector('select');
+  select.value = 'slider';
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await page.evaluate(() => {
+  const box = [...document.querySelectorAll('#inspector .row')].find((r) => r.querySelector('.row-label')?.textContent === 'Trigger')?.querySelector('input');
+  box.click();
+});
+await sleep(50);
+const jointState = await state(() => {
+  const o = window.editor.selected;
+  const j = o.components.find((c) => 'motorForce' in c);
+  return { type: j?.type, trigger: o.rigidBody?.isTrigger, limits: document.querySelector('#inspector')?.innerText.includes('Motor force') };
+});
+check('the joint becomes a slider with its rows, and the body a trigger', jointState.type === 'slider' && jointState.trigger === true && jointState.limits, JSON.stringify(jointState));
+await page.evaluate(() => [...document.querySelectorAll('#inspector .section-header')].find((h) => h.textContent.startsWith('Joint'))?.scrollIntoView());
+await sleep(50);
+await page.screenshot({ path: `${OUT}/ui-joint.png` });
+await page.$eval('#gpu-canvas', (e) => e.focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
+check('undo add joint', (await state(() => window.editor.selected.components.some((c) => 'motorForce' in c))) === false);
+await state(() => { window.editor.selected.rigidBody.isTrigger = false; });
+await page.select('#inspector select.add-behaviour', 'character');
+await sleep(50);
+const characterAdded = await state(() => {
+  const cc = window.editor.selected.components.find((c) => 'stepHeight' in c);
+  return { radius: cc?.radius, height: cc?.height, warns: document.querySelector('#inspector')?.innerText.includes('will fight') };
+});
+check('add a character controller, fitted to the mesh (and warned about the rigid body)', characterAdded.radius === 0.5 && characterAdded.height === 1 && characterAdded.warns, JSON.stringify(characterAdded));
+await page.evaluate(() => [...document.querySelectorAll('#inspector .section-header')].find((h) => h.textContent.startsWith('Character'))?.scrollIntoView());
+await sleep(50);
+await page.screenshot({ path: `${OUT}/ui-character.png` });
+await page.$eval('#gpu-canvas', (e) => e.focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
+check('undo add character controller', (await state(() => window.editor.selected.components.some((c) => 'stepHeight' in c))) === false);
+await page.select('#inspector select.add-behaviour', 'water');
+await sleep(50);
+const waterAdded = await state(() => {
+  const w = window.editor.selected.components.find((c) => 'flow' in c);
+  return { half: w?.halfExtents, rows: document.querySelector('#inspector')?.innerText.includes('Linear drag'), ccd: document.querySelector('#inspector')?.innerText.includes('Continuous (CCD)') };
+});
+check('add a water volume filling the mesh, and the CCD row shows', JSON.stringify(waterAdded.half) === '[0.5,0.5,0.5]' && waterAdded.rows && waterAdded.ccd, JSON.stringify(waterAdded));
+await page.$eval('#gpu-canvas', (e) => e.focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
+
 // --- Scripts: create from the inspector, edit in the Scripts tab, attach
 await page.click('.add-menu summary');
 await page.click('[data-action="add-empty"]');
@@ -1133,7 +1190,11 @@ check('a changed image reloads on the objects using it', repainted.width === 64 
 await state(async () => {
   for (const f of ['icosahedron.obj', 'icosahedron.mtl']) await window.__fs.write(`assets/gem/${f}`, await (await fetch(`models/${f}`)).blob());
 });
-await until(() => window.editor.project.assets.some((a) => a.path === 'gem/icosahedron.obj'));
+// Folder sync can see the .obj before the .mtl: wait for both, and for the model to load.
+await until(() => {
+  const a = window.editor.project.assets.find((x) => x.path === 'gem/icosahedron.obj');
+  return a && a.files.length === 2 && window.editor.project.prefabs.model(a.id);
+});
 const dropped = await state(() => {
   const asset = window.editor.project.assets.find((a) => a.path === 'gem/icosahedron.obj');
   const canvas = document.getElementById('gpu-canvas');

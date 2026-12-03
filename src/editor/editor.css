@@ -1934,3 +1934,14 @@ input.script-name {
   border-color: var(--accent);
   color: var(--accent-text);
 }
+
+/* Rigid body → Collides with: a checkbox per collision layer (inspector.ts layerMaskRow). */
+.layer-mask {
+  display: grid;
+  grid-template-columns: repeat(8, auto);
+  justify-content: start;
+  gap: 0 2px;
+}
+.layer-mask input {
+  margin: 1px;
+}

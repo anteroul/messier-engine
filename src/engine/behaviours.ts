@@ -1,6 +1,7 @@
 import { hsvToRgb, quat, vec3, type Vec3 } from './math';
 import { Component } from './component';
-import type { Scene } from './scene';
+import type { Collision } from './physics';
+import type { GameObject, Scene } from './scene';
 
 type Hook = 'awake' | 'onEnable' | 'start' | 'update' | 'fixedUpdate' | 'lateUpdate' | 'onDisable' | 'onDestroy';
 
@@ -18,6 +19,9 @@ const overriddenHooks = new WeakMap<object, number>();
  * - `start()` once, right before the first update or fixedUpdate, only while enabled
  * - `fixedUpdate(fixedDt)` on every fixed step, `update(dt, time)` and `lateUpdate(dt)` every frame
  * - `onDestroy()` once, when the behaviour or its object is destroyed (or the scene stops running)
+ * - `onCollisionEnter(collision)` / `onCollisionExit(collision)` when the object's rigid body starts / stops touching
+ *   another one, and `onTriggerEnter(other)` / `onTriggerExit(other)` when it starts / stops overlapping a trigger (or,
+ *   on a trigger, when another body does), after the physics step
  *
  * Hooks only run while the scene is running (Play). A behaviour is only dispatched for the per-frame hooks its class
  * actually overrides, so an empty update costs nothing. Public number fields are the parameters the editor shows.
@@ -32,6 +36,10 @@ export abstract class Behaviour extends Component {
   lateUpdate(_dt: number): void {}
   onDisable(): void {}
   onDestroy(): void {}
+  onCollisionEnter(_collision: Collision): void {}
+  onCollisionExit(_collision: Collision): void {}
+  onTriggerEnter(_other: GameObject): void {}
+  onTriggerExit(_other: GameObject): void {}
 
   // Lifecycle state, managed by _sync() and the scene's dispatch.
   _awoken = false;

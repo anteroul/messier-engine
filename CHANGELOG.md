@@ -32,6 +32,32 @@ Add a line under **Unreleased** with every user-visible change.
   jellyfish pulse, glow and rise through morph targets, a light channel and an event; and a treasure chest opens on a
   timeline clip. A camera tours them and explains each one.
 
+- Capsule, convex hull and triangle mesh colliders: a rigid body's *Collider* can be `capsule` (`radius`, and
+  `height` along local Y), `convex` (the hull of the object's mesh) or `mesh` (its triangles, for static and
+  kinematic bodies; dynamic ones use the hull). Switching the shape in the inspector fits it to the mesh, and the
+  editor outlines capsules as well.
+
+- Triggers, collision layers and collision events: a rigid body's *Trigger* (`isTrigger`) reports what passes
+  through it instead of pushing it; *Layer* (0–15) and *Collides with* (a mask) choose which bodies meet. Behaviours
+  get `onCollisionEnter` / `onCollisionExit` (with the other body, a contact point and normal, and the relative
+  velocity) and `onTriggerEnter` / `onTriggerExit`, on both objects, after each physics step.
+- Joints: a `Joint` component (**+ Add… → Joint**) connects a body to another object's body (a path) or to the
+  world: `fixed`, `hinge`, `ball`, `slider` or `spring`, with limits and a motor for hinges and sliders. The editor
+  draws the selected joint's anchor and axis.
+
+- Character controller: a `CharacterController` component (**+ Add… → Character Controller**) moves an upright
+  capsule by `move(delta)` from a script, sliding along walls, walking up steps (`stepHeight`) and slopes
+  (`slopeLimit`), snapping to the ground and pushing dynamic bodies; `isGrounded`, `velocity` and `hits` tell the
+  script how it went. Rigid bodies collide with it and triggers notice it. Built on Rapier's character controller.
+- Physics ray casts: `scene.physics.raycast(origin, direction, { maxDistance, mask, ignore })` returns the first body
+  or character along a ray.
+
+- Continuous collision detection: a dynamic rigid body's *Continuous (CCD)* (`ccd`) sweeps its motion each step, for
+  small, fast bodies.
+- Water: a `WaterVolume` component (**+ Add… → Water Volume**) is a box of water that dynamic bodies float or sink
+  in by their mass for their size (`density`), slowed by drag and carried by its `flow`. Bodies float as eight parts,
+  so rafts and boats right themselves.
+
 ### Changed
 
 - **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of
