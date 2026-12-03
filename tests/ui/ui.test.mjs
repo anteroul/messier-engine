@@ -1367,6 +1367,9 @@ await page.keyboard.press('Comma');
 await page.keyboard.up('Control');
 await sleep(50);
 check('Ctrl+, opens the preferences', await page.$eval('#preferences-dialog', (e) => !e.hidden));
+const waveform = () =>
+  state(() => [...document.querySelectorAll('.asset-tile')].find((t) => t.querySelector('.asset-name')?.textContent === 'beep.wav')?.querySelector('img')?.src ?? null);
+const darkWaveform = await waveform();
 await setPreference('Theme', 'light');
 await setPreference('Code font size', 16);
 check('the light theme applies at once', (await state(() => document.documentElement.dataset.theme)) === 'light');
@@ -1379,6 +1382,12 @@ check('the code font size reaches the code editor', codeLine === '25px', codeLin
 await page.screenshot({ path: `${OUT}/ui-light-scripts.png` });
 await page.click('[data-action="view-scene"]');
 await sleep(300);
+await page.waitForFunction((dark) => {
+  const tile = [...document.querySelectorAll('.asset-tile')].find((t) => t.querySelector('.asset-name')?.textContent === 'beep.wav');
+  return tile?.querySelector('img')?.src !== dark;
+}, { timeout: 3000 }, darkWaveform).catch(() => {});
+const lightWaveform = await waveform();
+check('sound thumbnails are redrawn in the light theme', !!darkWaveform && !!lightWaveform && lightWaveform !== darkWaveform, `${!!darkWaveform} ${!!lightWaveform}`);
 await page.screenshot({ path: `${OUT}/ui-light.png` });
 await page.evaluate(() => document.getElementById('gpu-canvas').focus());
 await page.keyboard.down('Control');

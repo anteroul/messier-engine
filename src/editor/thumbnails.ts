@@ -27,6 +27,17 @@ interface Entry {
   /** What the thumbnail was made from (the loaded model, texture, clip or prefab file): a new one makes it stale. */
   source: object;
   url: string | null;
+  /** The theme a drawing (waveform, curves) was made in; null for renders and images, which look the same in any. */
+  theme: string | null;
+}
+
+/** Sounds and animation clips are drawn in the theme's colors, so they're redrawn when it changes. */
+const THEMED: ReadonlySet<string> = new Set(['sound', 'animation']);
+const currentTheme = () => document.documentElement.dataset.theme ?? 'dark';
+
+/** A color from the editor's palette (editor.css), as the current theme sets it. */
+function themeColor(variable: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(variable).trim() || '#888';
 }
 
 /**
@@ -36,21 +47,25 @@ interface Entry {
  */
 export class Thumbnails {
   private readonly entries = new Map<string, Entry>();
-  private readonly queue: { asset: Asset; source: object }[] = [];
+  private readonly queue: { asset: Asset; source: object; theme: string | null }[] = [];
   private busy = false;
   /** Called when a thumbnail is ready (or failed), to redraw the panel. */
   onChange: (() => void) | null = null;
 
-  constructor(private readonly editor: Editor) {}
+  constructor(private readonly editor: Editor) {
+    // The theme changed (Preferences, or the system's when following it): the panel asks again and gets redrawings.
+    new MutationObserver(() => this.onChange?.()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
 
   /** The thumbnail's URL, or null while it's being made, when there is none, or before the asset has loaded. */
   get(asset: Asset): string | null {
     const source = this.sourceOf(asset);
     if (!source) return null;
     const e = this.entries.get(asset.id);
-    if (e && e.source === source) return e.url;
-    if (!this.queue.some((q) => q.asset.id === asset.id && q.source === source)) {
-      this.queue.push({ asset, source });
+    const theme = THEMED.has(kindOf(asset)) ? currentTheme() : null;
+    if (e && e.source === source && e.theme === theme) return e.url;
+    if (!this.queue.some((q) => q.asset.id === asset.id && q.source === source && q.theme === theme)) {
+      this.queue.push({ asset, source, theme });
       this.pump();
     }
     return e?.url ?? null;
@@ -85,7 +100,7 @@ export class Thumbnails {
     this.busy = true;
     // Between frames, so a thumbnail never lands in the middle of the editor's own.
     requestAnimationFrame(async () => {
-      const { asset, source } = this.queue.shift()!;
+      const { asset, source, theme } = this.queue.shift()!;
       let url: string | null = null;
       try {
         url = await this.make(asset, source);
@@ -93,7 +108,7 @@ export class Thumbnails {
         console.warn(`No thumbnail for ${asset.name}: ${(err as Error).message}`);
       }
       // A prefab whose models haven't loaded yet renders empty: try again when the panel next asks.
-      if (url || kindOf(asset) !== 'prefab') this.entries.set(asset.id, { source, url });
+      if (url || kindOf(asset) !== 'prefab') this.entries.set(asset.id, { source, url, theme });
       this.busy = false;
       this.onChange?.();
       this.pump();
@@ -192,7 +207,7 @@ function waveformThumbnail(clip: AudioClip): string | null {
   const w = SIZE, h = Math.round(SIZE / 2);
   const samples = clip.channels[0];
   return canvasURL(w, h, (ctx) => {
-    ctx.fillStyle = '#9fd8a8';
+    ctx.fillStyle = themeColor('--icon-sound');
     const per = Math.max(1, Math.floor(samples.length / w));
     for (let x = 0; x < w; x++) {
       let peak = 0;
@@ -205,8 +220,8 @@ function waveformThumbnail(clip: AudioClip): string | null {
   });
 }
 
-/** Curve colors by component: x, y, z as the editor's axes (--x, --y, --z), then w. */
-const CURVE_COLORS = ['#f0525a', '#74d64d', '#528cff', '#e8c35a'];
+/** Curve colors by component: x, y, z as the editor's axes, then w. */
+const CURVE_COLORS = ['--x', '--y', '--z', '--icon-image'];
 /** More curves than this are a tangle at thumbnail size. */
 const MAX_CURVES = 16;
 
@@ -228,7 +243,7 @@ function curvesThumbnail(clip: AnimationClip): string | null {
     }
     series.forEach((values, c) => {
       if (curves.length < MAX_CURVES && Math.max(...values) - Math.min(...values) > 1e-4) {
-        curves.push({ color: CURVE_COLORS[c % CURVE_COLORS.length], values });
+        curves.push({ color: themeColor(CURVE_COLORS[c % CURVE_COLORS.length]), values });
       }
     });
   }
@@ -253,7 +268,7 @@ function curvesThumbnail(clip: AnimationClip): string | null {
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    ctx.fillStyle = '#d7a6f0';
+    ctx.fillStyle = themeColor('--anim');
     for (const e of clip.events) {
       const x = pad + (clip.duration > 0 ? (e.time / clip.duration) * (samples - 1) : 0);
       ctx.beginPath();
