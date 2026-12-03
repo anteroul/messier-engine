@@ -212,6 +212,7 @@ setPrefab('enemy', 'Enemy', enemyData);
   eq('a missing prefab is a warning', warnings, ['Tank: prefab not found']);
   const placeholder = loaded.root.children[0];
   check('it leaves a placeholder', placeholder.children.length === 0 && placeholder.transform.position[2] === 5);
+  check('…that says its prefab is missing', placeholder.prefabMissing && !s.root.children[0].prefabMissing);
   placeholder.transform.position = [1, 2, 3];
   const resaved = serializeScene(loaded).objects[0] as PrefabInstanceData;
   eq('which saves the instance unchanged', { ...resaved, position: [0, 0, 5] }, gone.objects[0]);

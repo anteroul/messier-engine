@@ -1145,7 +1145,7 @@ export class Editor {
   /** The prefab asset of an instance root (null when it's missing). */
   prefabAsset(obj: GameObject): Asset | null {
     const asset = obj.prefab ? this.project.project.getAsset(obj.prefab) : null;
-    return asset && kindOf(asset) === 'prefab' && !obj._prefabStash ? asset : null;
+    return asset && kindOf(asset) === 'prefab' && !obj.prefabMissing ? asset : null;
   }
 
   private canEditPrefabs(): boolean {

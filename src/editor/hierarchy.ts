@@ -98,7 +98,7 @@ export class HierarchyPanel {
     const icon = obj.light ? '✦' : obj.camera ? '◉' : obj.mesh ? '◆' : is2D ? (obj.getComponent(Text2D) ? 'T' : '▢') : sound ? '♪' : '○';
     const iconClass = obj.light ? 'icon-light' : obj.camera ? 'icon-camera' : obj.mesh ? 'icon-mesh' : is2D ? 'icon-2d' : sound ? 'icon-audio' : 'icon-empty';
     // Prefab instances: their roots and the objects that come from the prefab are tinted.
-    const prefab = obj.prefab ? (obj._prefabStash ? ' prefab-missing' : ' prefab-root') : obj.prefabNode !== null && this.editor.prefabRootOf(obj) ? ' prefab-part' : '';
+    const prefab = obj.prefab ? (obj.prefabMissing ? ' prefab-missing' : ' prefab-root') : obj.prefabNode !== null && this.editor.prefabRootOf(obj) ? ' prefab-part' : '';
     const row = el('div', { class: `tree-row${obj.visible ? '' : ' hidden-obj'}${prefab}`, draggable: 'true', title: obj.name }, [
       toggle,
       el('span', { class: `tree-icon ${iconClass}`, text: icon }),

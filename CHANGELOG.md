@@ -12,6 +12,13 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- `GameObject.prefabMissing`: whether an instance's prefab failed to load (the object is a placeholder that saves
+  the instance unchanged).
+
+## [0.11.0] - 2026-12-03
+
+### Added
+
 - The Assets panel shows previews: models and prefabs rendered on a transparent background, images scaled down,
   sounds as their waveform and animation clips as their curves (with their events as ticks), marked with a clapper
   board. A size slider in its title bar resizes them, from a list (all the way left) to large icons.
@@ -60,6 +67,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Changed
 
+- A new script starts from an empty template (`start()` and `update()` with nothing in them) instead of an example
+  that spins its object.
 - **Physics runs on [Rapier](https://rapier.rs):** rigid bodies are now simulated by Rapier (WebAssembly) instead of
   Messier's own solver, with a BVH broad phase, so stacks are steadier and scenes with many bodies stay fast. The
   `RigidBody` component, its settings and scripts that use it (`velocity`, `addForce`, `addImpulse`, `wake()`,
@@ -325,7 +334,8 @@ First version.
 
 - The script editor's caret drifted from the highlighted text.
 
-[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/anteroul/messier-engine/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/anteroul/messier-engine/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/anteroul/messier-engine/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/anteroul/messier-engine/compare/v0.7.0...v0.8.0
