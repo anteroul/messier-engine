@@ -591,7 +591,7 @@ src/editor/             Editor UI (plain DOM, no framework)
   timeline.ts clipEditing.ts  Timeline panel (dope sheet, preview, record mode) and its clip edits
   onionSkin.ts          Timeline ghosts: outlines of the poses around the playhead
   hierarchy.ts inspector.ts ui.ts history.ts orbitControls.ts editor.css
-public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb, tentacle.glb, blob.glb)
+public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb, tentacle.glb, blob.glb, outpost.glb)
 src/materialLab/        The Material Lab example project's scenes and scripts
 examples/Demo/          The demo project as a project folder, its own git repository (npm run generate:demo; ignored)
 examples/MaterialLab/   The Material Lab project folder, its own git repository (npm run generate:materials; ignored)
@@ -601,10 +601,12 @@ src/aquarium/           The Aquarium example project (a reef whose creatures sho
 examples/Aquarium/      The Aquarium project folder, its own git repository (npm run generate:aquarium; ignored)
 src/waterworks/         The Waterworks example project (a physics platformer: controller, joints, water, CCD…)
 examples/Waterworks/    The Waterworks project folder, its own git repository (npm run generate:waterworks; ignored)
+src/outpost/           The Outpost example project (a first-person shooter built from an imported kit and prefabs)
+examples/Outpost/       The Outpost project folder, its own git repository (npm run generate:outpost; ignored)
 CHANGELOG.md            Changes per version; npm run release -- <patch|minor|major> cuts a version
 scripts/                messier-types.mjs + types-plugin.mjs (messier.d.ts for project folders),
                         generate-sample-glb.mjs (regenerates lantern.glb), generate-material-glb.mjs
-                        (material-lab.glb), glb.mjs (their PNG/GLB writer), release.mjs, generate-demo-project.mjs
+                        (material-lab.glb), generate-outpost-glb.mjs (outpost.glb), glb.mjs (their PNG/GLB writer), release.mjs, generate-demo-project.mjs
                         generate-material-lab.mjs and generate-twilight-heist.mjs (regenerate the examples/ folders, through
                         example-project.mjs), mangle-props.mjs (release build),
                         player-plugin.mjs (bundles src/player.ts into messier-player.js for builds)

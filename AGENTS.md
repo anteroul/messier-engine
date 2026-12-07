@@ -605,6 +605,17 @@ sample models, run `npm run generate:aquarium` and commit in `examples/Aquarium/
 `tests/unit/aquarium.test.ts` plays it for 32 seconds (it runs `updateAnimators` in its frame loop, unlike the other
 example tests) and checks every feature really drives its creature, and fails while the folder is stale.
 
+**Change the Outpost example.** `buildOutpostProject()` (`src/outpost/`, engine-only) builds `examples/Outpost/` (its
+own git repository), a first-person shooter that shows imported models and prefabs. Its models come from
+`public/models/outpost.glb`, a kit of parts (`scripts/generate-outpost-glb.mjs`, `npm run generate:outpost-glb`).
+`buildOutpostPrefabs()` turns kit parts into prefab assets (`assets/prefabs/`, fixed ids; `prefabFromObject()` makes
+random object ids, so the builder renumbers them), Heavy Drone being a variant of Drone; `buildOutpost()` lays the
+scene out as prefab instances through `scene.instantiate()` (the scene's `prefabs` is the project's
+`ProjectResources`), and the scripts instantiate bolts, effects and later waves at runtime. It plays with the mouse
+(`input.mouseDelta`, `lockPointer()`, `MouseLeft`). After changing the builder, its scripts or the kit, run
+`npm run generate:outpost` and commit in `examples/Outpost/`; `tests/unit/outpost.test.ts` plays it (looking, walking,
+shooting, barrels, pickups, every wave, winning and losing) and fails while the folder is stale.
+
 **Change the Waterworks example.** `buildWaterworksProject()` (`src/waterworks/`, engine-only, all primitives) builds
 `examples/Waterworks/` (its own git repository), a physics platformer where each obstacle is a physics feature: the
 player is a `CharacterController`, the pressure plate a trigger driving the gate's hinge motors, the laser fence a

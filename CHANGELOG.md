@@ -12,6 +12,11 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- **Outpost**, a new example project (`examples/Outpost/`, `npm run generate:outpost`): a first-person shooter in a
+  walled yard at dusk. Mouse look and a rifle against three waves of hover drones, with cover, explosive barrels,
+  medkits and ammo. Everything in it comes from an imported model kit (`outpost.glb`) made into prefabs: the scene is
+  prefab instances, the scripts instantiate bolts, effects and later waves at runtime, and Heavy Drone is a prefab
+  variant of Drone.
 - Mouse input for scripts: buttons are `input` codes like keys (`'MouseLeft'`, `'MouseRight'`, `'MouseMiddle'`,
   `'MouseBack'`, `'MouseForward'`), plus `input.mousePosition`, `mouseDelta`, `scroll` (the wheel), `mouseOver`,
   `mouseRay()` (the world ray under the pointer) and `lockPointer()` for mouse look. Built games and Play in the editor
