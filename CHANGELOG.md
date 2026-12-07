@@ -12,6 +12,15 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- **Outpost**, a new example project (`examples/Outpost/`, `npm run generate:outpost`): a first-person shooter in a
+  walled yard at dusk. Mouse look and a rifle against three waves of hover drones, with cover, explosive barrels,
+  medkits and ammo. Everything in it comes from an imported model kit (`outpost.glb`) made into prefabs: the scene is
+  prefab instances, the scripts instantiate bolts, effects and later waves at runtime, and Heavy Drone is a prefab
+  variant of Drone.
+- Mouse input for scripts: buttons are `input` codes like keys (`'MouseLeft'`, `'MouseRight'`, `'MouseMiddle'`,
+  `'MouseBack'`, `'MouseForward'`), plus `input.mousePosition`, `mouseDelta`, `scroll` (the wheel), `mouseOver`,
+  `mouseRay()` (the world ray under the pointer) and `lockPointer()` for mouse look. Built games and Play in the editor
+  forward the mouse; right click and Back/Forward go to the game instead of the browser.
 - **Waterworks**, a new example project (`examples/Waterworks/`, `npm run generate:waterworks`): a physics platformer
   where every obstacle shows a physics feature. The player is a character controller; a crate pushed onto a pressure
   plate (a trigger) swings a hinged gate open; a laser fence stops crates but not the player (layers); a raft moored by

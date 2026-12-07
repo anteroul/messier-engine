@@ -223,10 +223,14 @@ Engine.step(dt)                         src/engine/engine.ts
   volume/pitch) and `audio.update()` (listener at the rendered camera, voices follow their owner, and voices whose
   owner isn't live in the running active scene stop). `setPlaying(false)` calls `audio.stopAll()`.
 - **Input** (`input.ts`): the `input` singleton holds keyboard state by
-  `KeyboardEvent.code`. The engine never listens to the DOM. The editor
-  forwards keydown/keyup in `bindKeyboard()`. `Engine.step` calls
-  `input.endFrame()` after the update phases (so `pressed`/`released` last one
-  frame, including its fixed steps), and `setPlaying` resets it.
+  `KeyboardEvent.code`, and mouse buttons as the codes `Mouse*` in the same sets. The engine never listens to the DOM.
+  The editor forwards keydown/keyup in `bindKeyboard()`; the mouse goes through `bindMouse()` (`src/inputBinding.ts`,
+  shared by the editor, which forwards only during Play, and the player). Buttons come from `PointerEvent.buttons`, so
+  chords (which fire no pointerdown) count. `Engine.step` calls `input.endFrame()` after the update phases (so
+  `pressed`/`released`, `mouseDelta` and `scroll` last one frame, including its fixed steps), then `setView()` with the
+  rendered camera for `mouseRay()`, and `setPlaying` resets it. Pointer lock is only a request (`wantsPointerLock`):
+  browsers grant it inside a gesture, so `bindMouse()` locks on the next pointerdown; `reset()` lets go through the
+  host's `releasePointerLock`.
 - **Frame graph** (`frameGraph.ts`): `Renderer.render()` prepares uniforms and buffers, then declares the frame on a
   `FrameGraph`: the shadow map (persistent, owned by the renderer, a layer per cascade) and the canvas texture are *imported*; the
   `hdr color` (`rgba16float`), `main depth` (both multisampled with MSAA, one sample with TAA) and the multisampled
@@ -358,7 +362,7 @@ Engine.step(dt)                         src/engine/engine.ts
   inline plus `project.subset(buildScenes()).encode()` as base64. The player compiles the scripts and plays the
   scenes through `sceneManager`. The editor attaches `sceneManager` during Play with the same build order, and
   handles `engine.sceneChanged` while playing as a runtime scene load. `src/player.ts` may only import the
-  engine barrel; it's the whole game runtime.
+  engine barrel and `src/inputBinding.ts` (which imports only the barrel); it's the whole game runtime.
 - **Editor** (`src/editor/editor.ts`) owns the Scene/Scripts view tabs
   (`setView`; scene shortcuts are off in the Scripts tab), selection, pointer modes
   (`click` → `orbit` after a 4 px slop, `gizmo`, `pan`, `fly`), keyboard
@@ -600,6 +604,17 @@ the manta join `big`); schools are found by their parent object. After changing 
 sample models, run `npm run generate:aquarium` and commit in `examples/Aquarium/`;
 `tests/unit/aquarium.test.ts` plays it for 32 seconds (it runs `updateAnimators` in its frame loop, unlike the other
 example tests) and checks every feature really drives its creature, and fails while the folder is stale.
+
+**Change the Outpost example.** `buildOutpostProject()` (`src/outpost/`, engine-only) builds `examples/Outpost/` (its
+own git repository), a first-person shooter that shows imported models and prefabs. Its models come from
+`public/models/outpost.glb`, a kit of parts (`scripts/generate-outpost-glb.mjs`, `npm run generate:outpost-glb`).
+`buildOutpostPrefabs()` turns kit parts into prefab assets (`assets/prefabs/`, fixed ids; `prefabFromObject()` makes
+random object ids, so the builder renumbers them), Heavy Drone being a variant of Drone; `buildOutpost()` lays the
+scene out as prefab instances through `scene.instantiate()` (the scene's `prefabs` is the project's
+`ProjectResources`), and the scripts instantiate bolts, effects and later waves at runtime. It plays with the mouse
+(`input.mouseDelta`, `lockPointer()`, `MouseLeft`). After changing the builder, its scripts or the kit, run
+`npm run generate:outpost` and commit in `examples/Outpost/`; `tests/unit/outpost.test.ts` plays it (looking, walking,
+shooting, barrels, pickups, every wave, winning and losing) and fails while the folder is stale.
 
 **Change the Waterworks example.** `buildWaterworksProject()` (`src/waterworks/`, engine-only, all primitives) builds
 `examples/Waterworks/` (its own git repository), a physics platformer where each obstacle is a physics feature: the

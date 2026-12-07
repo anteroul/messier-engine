@@ -83,6 +83,7 @@ import { PreferencesDialog } from './preferencesDialog';
 import { ProfilerPanel } from './profilerPanel';
 import { TimelinePanel } from './timeline';
 import { bindPanelResizing } from './resize';
+import { bindMouse } from '../inputBinding';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
 export type EditorView = 'scene' | 'scripts';
@@ -1643,7 +1644,8 @@ export class Editor {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     canvas.addEventListener('pointerdown', (e) => {
-      canvas.setPointerCapture(e.pointerId);
+      // Not while a game has locked the pointer: capturing it would throw.
+      if (!document.pointerLockElement) canvas.setPointerCapture(e.pointerId);
       canvas.focus();
       const [x, y] = this.localPointer(e);
       this.pointerStart = [x, y];
@@ -1736,6 +1738,11 @@ export class Editor {
       },
       { passive: false },
     );
+
+    // The game gets the mouse during Play, next to the editor's navigation in the free view. Pointer lock only
+    // through a scene camera, where the editor doesn't navigate. Bound after the handlers above: its pointerdown
+    // may request a pointer lock, and a pending lock makes setPointerCapture() throw.
+    bindMouse(canvas, { active: () => this.engine.playing, canLock: () => !!this.engine.viewObject });
   }
 
   toggleProfiler(): void {

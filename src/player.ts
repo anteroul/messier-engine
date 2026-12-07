@@ -2,6 +2,7 @@
 // project data: a .messier file in base64, inside <script id="messier-project" type="application/octet-stream">.
 // It plays the project's scenes in order, starting with the first, through each scene's camera.
 import { Engine, Project, ProjectResources, ScriptAsset, ScriptLibrary, audio, input, sceneManager } from './engine';
+import { bindMouse } from './inputBinding';
 
 // Keys the browser would otherwise act on (scrolling, Space activating focused elements).
 const CAPTURED_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Tab']);
@@ -74,6 +75,7 @@ function bindInput(canvas: HTMLCanvasElement): void {
   window.addEventListener('keyup', (e) => input.keyUp(e.code));
   window.addEventListener('blur', () => input.reset());
   canvas.addEventListener('pointerdown', () => canvas.focus());
+  bindMouse(canvas);
 }
 
 function base64ToBytes(text: string): Uint8Array<ArrayBuffer> {

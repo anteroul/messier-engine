@@ -285,6 +285,7 @@ function reference(): HTMLElement {
     item('this.scene', 'The Scene: findByName(), traverse(), activeCamera(), physics, background…'),
     item('this.find(name)', 'Another object in the scene by name.'),
     item("input.isDown('KeyW', 'ArrowUp')", 'Keyboard (import input). Also pressed()/released() for one frame, axis(\'horizontal\' | \'vertical\') for WASD/arrows → -1…1. Esc stops Play.'),
+    item("input.pressed('MouseLeft')", 'Mouse buttons are codes too: MouseLeft/Right/Middle/Back/Forward. Also mousePosition, mouseDelta, scroll (y > 0 up) per frame, mouseRay() for raycastScene(), lockPointer() for mouse look.'),
     el('p', { class: 'hint', text: 'Types are checked by syntax only: annotations are erased, not type-checked. Enums, namespaces, decorators and parameter properties aren’t supported. Ctrl+S compiles now, Ctrl+/ toggles comments, Tab / Shift+Tab indents.' }),
   ]);
 }
