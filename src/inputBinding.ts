@@ -22,10 +22,11 @@ export function bindMouse(canvas: HTMLCanvasElement, options: MouseBindingOption
 
   canvas.addEventListener('pointerdown', (e) => {
     if (!active()) return;
-    // A release outside the canvas still arrives.
-    canvas.setPointerCapture(e.pointerId);
     move(e);
     input.mouseButtons(e.buttons);
+    // A release outside the canvas still arrives. A locked pointer needs no capture (its events all come here), and
+    // browsers refuse to capture one: setPointerCapture() throws while the document has a pointer lock.
+    if (!document.pointerLockElement) canvas.setPointerCapture(e.pointerId);
     if (input.wantsPointerLock && !input.pointerLocked && canLock()) {
       // Older browsers return nothing; a refused lock (too soon after Esc) is not an error worth logging.
       Promise.resolve(canvas.requestPointerLock()).catch(() => {});

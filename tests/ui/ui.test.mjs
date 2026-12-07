@@ -528,6 +528,10 @@ export default class MouseProbe extends Script {
     log.moved += Math.abs(input.mouseDelta[0]) + Math.abs(input.mouseDelta[1]);
     log.ray ||= !!input.mouseRay();
     log.at = [...input.mousePosition];
+    if (input.pressed('MouseLeft')) log.left = (log.left ?? 0) + 1;
+    if (input.pressed('KeyL')) input.lockPointer();
+    if (input.pressed('KeyU')) input.lockPointer(false);
+    log.locked = input.pointerLocked;
   }
 }
 `);
@@ -554,6 +558,21 @@ const mouse = await state(() => globalThis.__mouse);
 check('mouse reaches scripts during play', mouse && ['MouseRight', 'MouseMiddle', 'MouseBack'].every((b) => mouse.pressed.includes(b)) &&
   Math.abs(mouse.scroll - 2) < 0.01 && mouse.moved > 0 && mouse.ray && Math.abs(mouse.at[0] - (mx - playBox.x)) < 1, JSON.stringify(mouse));
 check('Back stays in the editor', page.url() === url0 && (await state(() => window.engine.playing)), page.url());
+// Pointer lock: the first click locks it; clicks while it's locked (no capture then) still reach the script.
+await page.keyboard.press('KeyL');
+await sleep(50);
+for (let i = 0; i < 3; i++) {
+  await page.mouse.down();
+  await sleep(60);
+  await page.mouse.up();
+  await sleep(60);
+}
+const locked = await state(() => ({ ...globalThis.__mouse, element: document.pointerLockElement?.id ?? null }));
+check('a click locks the pointer for the game', locked.locked && locked.element === 'gpu-canvas', JSON.stringify(locked));
+check('clicks reach the script while the pointer is locked', locked.left === 3, String(locked.left));
+await page.keyboard.press('KeyU');
+await sleep(50);
+check('the script lets go of it', await state(() => !document.pointerLockElement && !globalThis.__mouse.locked));
 await page.keyboard.press('Escape');
 await sleep(50);
 await state(() => delete globalThis.__mouse);
