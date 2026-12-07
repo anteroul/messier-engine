@@ -97,6 +97,48 @@ Objects also have `childAdded`, `childRemoved` and `destroyed` signals.
 A component class only needs to extend `Component` (data) or `Behaviour` (hooks). `clone()` copies public fields
 for `instantiate`; override it for deeper copies. Signal fields get a fresh signal in each copy.
 
+## Input
+
+`input` holds the keyboard and the mouse. Keys go by `KeyboardEvent.code` (`'KeyW'`, `'Space'`, `'ShiftLeft'`…), so
+bindings don't move with the layout. Mouse buttons are codes too: `'MouseLeft'`, `'MouseRight'`, `'MouseMiddle'`,
+`'MouseBack'` and `'MouseForward'`. They work everywhere a key does.
+
+```ts
+input.isDown('KeyW', 'ArrowUp');             // held
+input.pressed('Space', 'MouseLeft');         // went down since the last update (one update only)
+input.released('MouseRight');                // was let go since the last update
+input.axis('horizontal');                    // -1…1 from A/D and ←/→; also 'vertical' (S/W, ↓/↑)
+input.axis(['MouseRight'], ['MouseLeft']);   // or your own negative and positive lists
+input.mousePosition;                         // [x, y] in CSS pixels from the view's top-left corner, y down
+input.mouseDelta;                            // [dx, dy] moved this frame (also while the pointer is locked)
+input.scroll;                                // [x, y] wheel this frame, about 1 per notch; y > 0 scrolls up
+input.mouseOver;                             // the pointer is over the view
+input.mouseRay();                            // world ray under the pointer through the rendered camera, or null
+```
+
+Click an object by casting the ray into the scene:
+
+```ts
+import { Script, input, raycastScene } from 'messier';
+
+export default class Clicker extends Script {
+  update(): void {
+    const ray = input.pressed('MouseLeft') ? input.mouseRay() : null;
+    const hit = ray && raycastScene(this.scene, ray);
+    if (hit) console.log(`clicked ${hit.object.name}`);
+  }
+}
+```
+
+For mouse look, `input.lockPointer()` hides the pointer and keeps it in the game, so only `mouseDelta` changes and
+`mouseRay()` goes through the view's center. Browsers only lock it from a click, so it takes effect on the player's
+next click. Esc always lets go first, and the next click locks it again until you call `lockPointer(false)`.
+`input.pointerLocked` tells whether it's locked now. In the editor, the pointer only locks while Play looks through a
+scene camera. Stop lets go of it.
+
+During Play the game gets the mouse over the view. Right click, Back and Forward don't open the browser's menu or
+navigate (Firefox may still navigate on Back/Forward). Touch and pens count as `'MouseLeft'`.
+
 ## Physics
 
 A `RigidBody` is `dynamic` (simulated), `static` (scenery) or `kinematic` (moved by you, pushing dynamic bodies).

@@ -516,6 +516,48 @@ await page.keyboard.press('KeyE');
 check('shortcuts back after stop', (await state(() => window.editor.gizmo.mode)) === 'rotate');
 await page.keyboard.press('KeyW');
 
+// --- Mouse input: during Play, buttons (chords, Back), the wheel and the pointer reach scripts; Back doesn't navigate
+await state(() => {
+  const ed = window.editor;
+  const s = ed.createScript('MouseProbe', `import { Script, input } from 'messier';
+export default class MouseProbe extends Script {
+  update(): void {
+    const log = (globalThis as any).__mouse ??= { pressed: [], scroll: 0, moved: 0, ray: false, at: [0, 0] };
+    for (const b of ['MouseLeft', 'MouseRight', 'MouseMiddle', 'MouseBack', 'MouseForward']) if (input.pressed(b)) log.pressed.push(b);
+    log.scroll += input.scroll[1];
+    log.moved += Math.abs(input.mouseDelta[0]) + Math.abs(input.mouseDelta[1]);
+    log.ray ||= !!input.mouseRay();
+    log.at = [...input.mousePosition];
+  }
+}
+`);
+  ed.compileScript(s);
+  ed.addBehaviour(ed.engine.scene.findByName('Empty'), s.create());
+});
+await page.click('[data-action="play"]');
+await sleep(50);
+const url0 = page.url();
+const playBox = await (await page.$('#gpu-canvas')).boundingBox();
+const mx = playBox.x + playBox.width * 0.15, my = playBox.y + playBox.height * 0.2;
+await page.mouse.move(mx - 20, my);
+await page.mouse.move(mx, my);
+await page.mouse.down({ button: 'right' });
+await page.mouse.down({ button: 'middle' }); // a chord: no pointerdown, only a move with new buttons
+await sleep(50);
+await page.mouse.up({ button: 'middle' });
+await page.mouse.up({ button: 'right' });
+await page.mouse.down({ button: 'back' });
+await page.mouse.up({ button: 'back' });
+await page.mouse.wheel({ deltaY: -200 });
+await sleep(150);
+const mouse = await state(() => globalThis.__mouse);
+check('mouse reaches scripts during play', mouse && ['MouseRight', 'MouseMiddle', 'MouseBack'].every((b) => mouse.pressed.includes(b)) &&
+  Math.abs(mouse.scroll - 2) < 0.01 && mouse.moved > 0 && mouse.ray && Math.abs(mouse.at[0] - (mx - playBox.x)) < 1, JSON.stringify(mouse));
+check('Back stays in the editor', page.url() === url0 && (await state(() => window.engine.playing)), page.url());
+await page.keyboard.press('Escape');
+await sleep(50);
+await state(() => delete globalThis.__mouse);
+
 // --- Cameras: add, align to view, look through (C), viewport ignores clicks meanwhile, pick by icon
 await page.click('.add-menu summary');
 await page.click('[data-action="add-camera"]');
@@ -893,7 +935,7 @@ const restored = await state(() => {
   engine.scene.findByName('Lantern')?.traverse((o) => void (o.mesh && lanternMeshes++));
   return { x: engine.scene.findByName('Torus').transform.position[0], lanternMeshes, scripts: engine.scene.scripts.scripts.map((s) => s.name).join(), name: editor.project.project.name };
 });
-check('autosave restores after reload', restored.x === 7.25 && restored.lanternMeshes === 4 && restored.scripts === `${DEMO_SCRIPTS},EmptyScript,Walker` && restored.name === 'Demo', JSON.stringify(restored));
+check('autosave restores after reload', restored.x === 7.25 && restored.lanternMeshes === 4 && restored.scripts === `${DEMO_SCRIPTS},EmptyScript,Walker,MouseProbe` && restored.name === 'Demo', JSON.stringify(restored));
 await page.screenshot({ path: `${OUT}/ui-restored.png` });
 
 const firstScene = await state(() => window.editor.project.sceneId);

@@ -165,6 +165,8 @@ export class Engine {
     p.begin('render');
     this.render(scene, dt);
     p.end();
+    // Scripts' mouse rays go through the view this frame was rendered from.
+    input.setView(this.view, this.renderer.canvas.clientWidth, this.renderer.canvas.clientHeight);
     p.begin('audio');
     // After render() placed the scene camera: the listener is where the picture is taken from.
     updateAudioSources(scene);
