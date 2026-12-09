@@ -625,6 +625,12 @@ constants at the top of `scene.ts`. The player presses only lightly on moving bo
 them under. After changing the builder or its scripts, run `npm run generate:waterworks` and commit in
 `examples/Waterworks/`; `tests/unit/waterworks.test.ts` plays every obstacle and fails while the folder is stale.
 
+**Change the command line.** `scripts/messier.mjs` is the `messier` CLI's Node side (arguments, the folder on disk,
+the TypeScript checker, output); what it does to a project lives in `src/cli/` (engine imports only, no Node APIs),
+so `tests/unit/check.test.ts` runs it on a `MemoryFolder` and spawns the script for the rest. `messier check` must
+never write to the project: it loads through an overlay that keeps writes (new `.meta` ids) in memory. A new
+problem it finds is a `Diagnostic` with a file when there is one; errors and warnings fail a check, infos don't.
+
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use
 `beginTransformEdit(obj)` / `commitTransformEdit(obj)`, which skip no-op

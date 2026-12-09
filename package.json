@@ -21,6 +21,7 @@
     "generate:waterworks": "node scripts/generate-waterworks.mjs",
     "generate:outpost-glb": "node scripts/generate-outpost-glb.mjs",
     "generate:outpost": "node scripts/generate-outpost.mjs",
+    "messier": "node scripts/messier.mjs",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {

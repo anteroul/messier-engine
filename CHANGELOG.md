@@ -10,6 +10,13 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- `messier check` (`npm run messier -- check <folder>`): checks a project folder without changing it and reports
+  what's wrong, by file and line: assets that don't load, scripts that don't compile or type-check, scenes that load
+  with warnings, and build settings that point at missing scenes. `--json` prints the report for tools and coding
+  agents; the exit code says whether the project is clean.
+
 ## [0.12.0] - 2026-12-07
 
 ### Added

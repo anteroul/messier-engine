@@ -520,6 +520,23 @@ hover.compile(); // false on errors; see hover.diagnostics
 obj.attachComponent(hover.create({ speed: 0.5 })); // a Script component, with optional overrides
 ```
 
+## Checking a project from the command line
+
+`messier check` opens a project folder the way the editor does, without changing it, and reports what's wrong:
+files and assets that don't load, scripts that don't compile or type-check, scenes that load with warnings (a
+missing script or prefab, say) and build settings that point at missing scenes. It's meant for CI and for coding
+agents editing a project's files.
+
+```sh
+npm run messier -- check examples/Outpost          # one problem per line: file:line:col severity: message
+npm run messier -- check path/to/project --json    # the same report as JSON
+npm run messier -- check . --no-typecheck          # skip type-checking (compile errors are still reported)
+```
+
+It exits with 0 when the project is clean, 1 when it found errors or warnings, and 2 when the folder isn't a
+project. Images and sounds are checked for being there, not decoded. For now it runs from this repository
+(`node scripts/messier.mjs`).
+
 ## Project layout
 
 ```
@@ -601,10 +618,11 @@ src/aquarium/           The Aquarium example project (a reef whose creatures sho
 examples/Aquarium/      The Aquarium project folder, its own git repository (npm run generate:aquarium; ignored)
 src/waterworks/         The Waterworks example project (a physics platformer: controller, joints, water, CCD…)
 examples/Waterworks/    The Waterworks project folder, its own git repository (npm run generate:waterworks; ignored)
+src/cli/                The `messier` command line's engine-side logic (check.ts); scripts/messier.mjs runs it
 src/outpost/           The Outpost example project (a first-person shooter built from an imported kit and prefabs)
 examples/Outpost/       The Outpost project folder, its own git repository (npm run generate:outpost; ignored)
 CHANGELOG.md            Changes per version; npm run release -- <patch|minor|major> cuts a version
-scripts/                messier-types.mjs + types-plugin.mjs (messier.d.ts for project folders),
+scripts/                messier.mjs (the `messier` command line), messier-types.mjs + types-plugin.mjs (messier.d.ts for project folders),
                         generate-sample-glb.mjs (regenerates lantern.glb), generate-material-glb.mjs
                         (material-lab.glb), generate-outpost-glb.mjs (outpost.glb), glb.mjs (their PNG/GLB writer), release.mjs, generate-demo-project.mjs
                         generate-material-lab.mjs and generate-twilight-heist.mjs (regenerate the examples/ folders, through
