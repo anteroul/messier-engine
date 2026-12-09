@@ -41,6 +41,13 @@ export class History {
     return cmd;
   }
 
+  /** Whether `commands` are the newest steps in the history, in order (nothing was done after them, nothing undone). */
+  endsWith(commands: readonly Command[]): boolean {
+    const n = commands.length;
+    const stack = this.undoStack;
+    return n > 0 && n <= stack.length && commands.every((c, i) => stack[stack.length - n + i] === c);
+  }
+
   get canUndo(): boolean {
     return this.undoStack.length > 0;
   }

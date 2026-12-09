@@ -639,13 +639,16 @@ new problem it finds is a `Diagnostic` with a file when there is one; errors and
 `messier run` (`src/cli/run.ts`) mirrors `Engine.step`'s phases and seeds `Math.random`; keep it in step when the
 frame changes.
 
-**Change the agent tools or the MCP server.** `src/agent/` (engine-only) is the command layer the MCP server uses:
+**Change the agent tools, the MCP server or the assistant.** `src/agent/` (engine-only) is the command layer both use:
 `tools.ts` (every tool validates its input against its schema and records its changes in a `ChangeSet`, so a failed
 call changes nothing), `fields.ts` (what each component's `set_…` tool takes: keep it in step with the engine's
 `*_FIELDS` lists; `tests/unit/agent.test.ts` fails otherwise) and `describe.ts` (paths like `Player/Body`, `Cube[1]`,
 `#id`). `src/cli/session.ts` runs them on a project folder (saving a changed scene, refusing to save one whose
 references didn't load unless `force`), `mcp.ts` speaks the protocol (stdout carries only JSON-RPC; scripts/messier.mjs
-sends the console to stderr).
+sends the console to stderr). The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` +
+SSE; keep the conversation append-only and send each provider's replies back unchanged, thinking signatures and all),
+`editorHost.ts` (one undo step per tool call, no changes during Play), `panel.ts`. `tests/unit/assistant.test.ts`
+covers the wire formats; `test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
 
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use

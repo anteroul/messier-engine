@@ -84,6 +84,7 @@ import { ProfilerPanel } from './profilerPanel';
 import { TimelinePanel } from './timeline';
 import { bindPanelResizing } from './resize';
 import { bindMouse } from '../inputBinding';
+import { AssistantPanel } from './assistant/panel';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
 export type EditorView = 'scene' | 'scripts';
@@ -140,6 +141,8 @@ export class Editor {
   readonly profiler = new ProfilerPanel();
   /** The dope sheet under the viewport (T). */
   readonly timeline: TimelinePanel;
+  /** The AI assistant's side panel (Ctrl+I). */
+  readonly assistant: AssistantPanel;
   /** What's selected (hierarchy, inspector and viewport share it). */
   readonly selection = new Selection();
   /** Hierarchy editing (create, cut/copy/paste, duplicate, delete, visibility) on the selection. */
@@ -179,11 +182,13 @@ export class Editor {
     // Play's history doesn't need it: the timeline doesn't preview during Play, and Stop brings this one back.
     this.history.onUndoRedo = () => this.timeline.historyMoved();
     this.timeline = new TimelinePanel(this);
-    ui.viewport.parentElement!.append(this.assets.root, this.timeline.root);
+    this.assistant = new AssistantPanel(this);
+    ui.viewport.parentElement!.append(this.assets.root, this.timeline.root, this.assistant.root);
     bindPanelResizing(ui.viewport.parentElement!, {
       hierarchy: ui.hierarchy.parentElement!,
       inspector: ui.inspector.parentElement!,
       dock: [this.assets.root, this.timeline.root],
+      assistant: this.assistant.root,
     });
     this.selection.changed.connect(() => this.selectionChanged());
     const editor = this;
@@ -668,6 +673,23 @@ export class Editor {
     };
     apply(false);
     this.history.push({ label: `Remove ${b.typeName} from ${obj.name}`, undo: () => apply(true), redo: () => apply(false) });
+  }
+
+  /** The assistant panel opened or closed. */
+  assistantToggled(): void {
+    this.updateToolbar();
+  }
+
+  /**
+   * After the assistant changed the scene or the scripts (or such a change was undone): rebuilds what shows them and
+   * prepares pipelines for anything new.
+   */
+  agentChanged(): void {
+    this.hierarchy.markDirty();
+    this.inspector.show(this.selected, true);
+    this.scripts.refresh();
+    this.updateToolbar();
+    this.prewarm();
   }
 
   private behavioursChanged(obj: GameObject): void {
@@ -1797,6 +1819,12 @@ export class Editor {
         }
         return;
       }
+      // Works while typing too (in the assistant's own box, it closes it again).
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyI') {
+        e.preventDefault();
+        this.assistant.toggle();
+        return;
+      }
       const target = e.target as HTMLElement;
       if (target.closest('input, select, textarea')) return;
       // Scene shortcuts (W/E/R, Delete…) would act on an invisible scene; undo and Play still work.
@@ -1916,6 +1944,7 @@ export class Editor {
       },
       'camera-view': () => this.setCameraView(!this.cameraView),
       profiler: () => this.toggleProfiler(),
+      assistant: () => this.assistant.toggle(),
       timeline: () => this.toggleTimeline(),
       assets: () => this.toggleAssets(),
       import: () => this.pickFiles(),
@@ -2037,6 +2066,7 @@ export class Editor {
     set('camera-view', this.cameraView);
     set('profiler', this.profiler.visible);
     set('timeline', this.timeline.visible);
+    set('assistant', this.assistant?.visible ?? false);
     set('play', this.engine.playing);
     const mute = tb.querySelector<HTMLElement>('[data-action="mute"]');
     if (mute) {

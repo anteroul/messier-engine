@@ -23,6 +23,13 @@ Add a line under **Unreleased** with every user-visible change.
 - `messier mcp <folder>`: a Model Context Protocol server, so coding agents read and edit a project's scenes and scripts
   through validated tools (objects, transforms, every component's fields, behaviours, scripts that must compile, scene
   settings, headless runs, screenshots, builds). Changes are saved to the scene files, which an open editor picks up.
+- The assistant (✦ AI in the toolbar, Ctrl+I): sign in to Anthropic, OpenAI, Google Gemini, OpenRouter (with its own
+  sign-in page) or a local OpenAI-compatible server, and describe changes for the model to make in the open scene.
+  Every tool call is one undo step, deleting asks first, and it can look at the scene through a screenshot.
+
+### Changed
+
+- The toolbar's Profiler button is an icon, and the toolbar is tighter on narrower windows, so Play and Build fit.
 
 ## [0.12.0] - 2026-12-07
 

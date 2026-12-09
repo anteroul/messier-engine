@@ -4,6 +4,7 @@
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
+import { startMockLLM } from './mockLLM.mjs';
 
 const OUT = process.env.OUT_DIR;
 const URL = process.env.APP_URL;
@@ -938,6 +939,176 @@ check('the Scripts tab resizes its script list, side panel and problems',
   JSON.stringify({ scriptsBefore, scriptsAfter }));
 await state(() => window.editor.setView('scene'));
 await sleep(200);
+
+// --- Assistant: sign in to an AI provider (a local stand-in for the providers' APIs: tests/ui/mockLLM.mjs), ask for
+// changes, confirm a delete, undo, take a screenshot; Anthropic's thinking and OpenRouter's sign-in (PKCE) too.
+{
+  const mock = await startMockLLM(Number(process.env.MOCK_LLM_PORT ?? 5197));
+  const inPanel = (sel) => `#assistant-panel ${sel}`;
+  const screenOfPanel = () => state(() => (document.querySelector('#assistant-panel .assistant-signin') ? 'signin' : document.querySelector('#assistant-panel .assistant-account') ? 'account' : document.querySelector('#assistant-panel .assistant-chat') ? 'chat' : '?'));
+  const clickText = (text) => page.evaluate((text) => [...document.querySelectorAll('#assistant-panel button')].find((b) => b.textContent.trim() === text)?.click(), text);
+  const footers = () => state(() => document.querySelectorAll('#assistant-panel .msg-footer').length);
+  const ask = async (text) => {
+    const n = await footers();
+    await page.click(inPanel('.assistant-input'));
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((n) => !window.editor.assistant.isRunning && document.querySelectorAll('#assistant-panel .msg-footer').length > n, { timeout: 15000 }, n);
+    await sleep(100);
+  };
+  const replies = () => state(() => [...document.querySelectorAll('#assistant-panel .msg-assistant:not(.discarded) .msg-text')].map((e) => e.textContent));
+
+  const canvasBefore = await state(() => document.getElementById('gpu-canvas').clientWidth);
+  await page.$eval('#gpu-canvas', (e) => e.focus());
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyI');
+  await page.keyboard.up('Control');
+  await sleep(200);
+  const opened = await state(() => ({
+    visible: window.editor.assistant.visible,
+    button: document.querySelector('[data-action="assistant"]').classList.contains('active'),
+    canvas: document.getElementById('gpu-canvas').clientWidth,
+    play: (() => {
+      const r = document.querySelector('[data-action="play"]').getBoundingClientRect();
+      return r.right <= window.innerWidth;
+    })(),
+  }));
+  check('Ctrl+I opens the assistant beside the inspector, on its sign-in screen', opened.visible && opened.button && opened.canvas < canvasBefore && (await screenOfPanel()) === 'signin', JSON.stringify(opened));
+  check('the toolbar still shows Play', opened.play);
+  await page.screenshot({ path: `${OUT}/ui-assistant-signin.png` });
+
+  // A local, OpenAI-compatible server: no key.
+  await page.click(inPanel('[data-provider="compatible"]'));
+  await page.$eval(inPanel('.assistant-base'), (e, url) => (e.value = url), `${mock.url}/v1`);
+  await page.click(inPanel('.assistant-form button[type="submit"]'));
+  await page.waitForSelector(inPanel('.assistant-chat'), { timeout: 5000 });
+  const models = await state(() => [...document.querySelectorAll('#assistant-panel .assistant-model option')].map((o) => o.value));
+  check("connecting lists the server's chat models", JSON.stringify(models) === '["mock-model"]', JSON.stringify(models));
+
+  await ask('make a red sphere');
+  const made = await state(() => {
+    const o = window.engine.scene.findByName('AI Sphere');
+    return {
+      color: o?.material?.baseColor.join(),
+      mesh: o?.mesh?.ref?.primitive,
+      selected: window.editor.selected?.name,
+      done: document.querySelector('#assistant-panel .msg-tool')?.classList.contains('done'),
+      label: document.querySelector('#assistant-panel .msg-tool .tool-label')?.textContent,
+      bold: !!document.querySelector('#assistant-panel .msg-assistant strong'),
+      footer: document.querySelector('#assistant-panel .msg-footer')?.textContent,
+    };
+  });
+  const said = await replies();
+  check("the model's tool call creates the object and selects it; its card sits between the replies",
+    made.mesh === 'sphere' && made.color === '1,0,0,1' && made.selected === 'AI Sphere' && made.done && made.label === 'create_object · AI Sphere' &&
+      made.bold && said[0] === 'Adding a red sphere.' && said[1]?.startsWith('Done: '),
+    JSON.stringify({ made, said }));
+  // Two requests (the tool call, then the answer) of 1200 tokens in and 40 out each.
+  check("the reply's footer counts tokens and offers to undo its change", made.footer.startsWith('mock-model · 2.4k in · 80 out') && made.footer.includes('Undo 1 change'), made.footer);
+  const firstAsk = mock.state.requests.find((r) => r.path === '/v1/chat/completions').body;
+  const context = firstAsk.messages[1].content;
+  check("each message carries what the editor shows; the tools come from the engine's metadata",
+    context.startsWith('[Editor: scene "') && context.endsWith('make a red sphere') && firstAsk.tools.some((t) => t.function.name === 'set_material' && 'roughness' in t.function.parameters.properties),
+    context);
+  await page.screenshot({ path: `${OUT}/ui-assistant-chat.png` });
+
+  // One undo step per tool call, in the editor's own history.
+  await page.click(inPanel('.msg-footer .btn'));
+  await sleep(100);
+  check('"Undo 1 change" takes the object away', await state(() => !window.engine.scene.findByName('AI Sphere')));
+  await page.$eval('#gpu-canvas', (e) => e.focus());
+  await page.keyboard.down('Control');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('KeyZ');
+  await page.keyboard.up('Shift');
+  await page.keyboard.up('Control');
+  await sleep(100);
+  check('Ctrl+Shift+Z brings it back', await state(() => !!window.engine.scene.findByName('AI Sphere')));
+
+  // Deleting asks first: denied, then allowed.
+  const askToDelete = async (button) => {
+    const n = await footers();
+    await page.click(inPanel('.assistant-input'));
+    await page.keyboard.type('delete it');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(inPanel('.assistant-confirm'), { timeout: 10000 });
+    const question = await page.$eval(inPanel('.assistant-confirm p'), (e) => e.textContent);
+    await page.click(inPanel(`.assistant-confirm ${button}`));
+    await page.waitForFunction((n) => !window.editor.assistant.isRunning && document.querySelectorAll('#assistant-panel .msg-footer').length > n, { timeout: 15000 }, n);
+    return question;
+  };
+  const question = await askToDelete('.btn:not(.btn-primary)');
+  check('a delete waits for the user: denied, nothing is deleted', question === 'Delete "AI Sphere"?' && (await state(() => !!window.engine.scene.findByName('AI Sphere'))) &&
+    (await state(() => document.querySelectorAll('#assistant-panel .msg-tool.failed').length)) === 1, question);
+  await askToDelete('.btn-primary');
+  check('allowed, it is deleted', await state(() => !window.engine.scene.findByName('AI Sphere')));
+  await state(() => window.editor.undo());
+  check('and undo brings it back', await state(() => !!window.engine.scene.findByName('AI Sphere')));
+  await state(() => window.editor.undo());
+
+  // The Scripts tab keeps the assistant beside the code.
+  await state(() => window.editor.setView('scripts'));
+  await sleep(150);
+  const beside = await state(() => {
+    const code = document.getElementById('scripts-view').getBoundingClientRect();
+    const panel = document.getElementById('assistant-panel').getBoundingClientRect();
+    return { visible: panel.width > 200, apart: code.right <= panel.left + 1 };
+  });
+  check('in the Scripts tab the assistant stays beside the code', beside.visible && beside.apart, JSON.stringify(beside));
+  await state(() => window.editor.setView('scene'));
+  await sleep(150);
+
+  // The account screen; then Anthropic through the base URL a proxy would use.
+  await page.click(inPanel('.assistant-chip'));
+  await sleep(100);
+  const account = await page.$eval(inPanel('.assistant-account'), (e) => e.textContent);
+  check('the account screen says where it is signed in', account.includes('Signed in to Local or compatible server') && account.includes(`${mock.url}/v1`), account);
+  await clickText('Use another provider…');
+  await page.click(inPanel('[data-provider="anthropic"]'));
+  await page.$eval(inPanel('.assistant-key'), (e) => (e.value = 'sk-ant-mock'));
+  await page.$eval(inPanel('.assistant-base'), (e, url) => (e.value = url), `${mock.url}/anthropic`);
+  await page.click(inPanel('.assistant-form button[type="submit"]'));
+  await page.waitForSelector(inPanel('.assistant-chat'), { timeout: 5000 });
+  await ask('add a red cube');
+  const claude = await state(() => ({
+    cube: window.engine.scene.findByName('Claude Cube')?.material?.baseColor.join(),
+    thinking: [...document.querySelectorAll('#assistant-panel .msg-thinking-text')].map((e) => e.textContent),
+  }));
+  const sent = mock.state.requests.find((r) => r.path === '/anthropic/v1/messages');
+  check('Anthropic: thinking streams in, the tool call runs', claude.cube === '1,0,0,1' && claude.thinking.includes('A cube, red, near the middle.'), JSON.stringify(claude));
+  check('Anthropic: the request is the one a browser may send, with the key and the CORS opt-in', sent.headers['x-api-key'] === 'sk-ant-mock' &&
+    sent.headers['anthropic-dangerous-direct-browser-access'] === 'true' && sent.headers['anthropic-version'] === '2023-06-01' && sent.body.stream === true &&
+    sent.body.thinking?.type === 'adaptive' && sent.body.system.startsWith('You are the assistant built into the Messier editor'));
+  check('Anthropic: the reply goes back with its thinking signature', mock.state.replayedSignature);
+  await ask('take a look');
+  check('the screenshot tool shows the model the view', mock.state.sawImage && (await state(() => !!document.querySelector('#assistant-panel .tool-image'))));
+  await page.screenshot({ path: `${OUT}/ui-assistant-claude.png` });
+  await state(() => window.editor.undo());
+  check('undo takes the cube away again', await state(() => !window.engine.scene.findByName('Claude Cube')));
+
+  // OpenRouter: its sign-in page (here the stand-in's) sends back a code; the editor trades it for a key (PKCE).
+  await page.click(inPanel('.assistant-chip'));
+  await sleep(100);
+  await clickText('Use another provider…');
+  await page.click(inPanel('[data-provider="openrouter"]'));
+  await page.evaluate((url) => {
+    document.querySelector('#assistant-panel .assistant-advanced').open = true;
+    document.querySelector('#assistant-panel .assistant-base').value = url;
+  }, `${mock.url}/openrouter/api/v1`);
+  await page.click(inPanel('.assistant-oauth'));
+  await page.waitForSelector(inPanel('.assistant-chat'), { timeout: 15000 }).catch(() => {});
+  const stored = await state(() => JSON.parse(localStorage.getItem('messier.assistant.accounts') ?? '[]').find((a) => a.provider === 'openrouter')?.key);
+  check('OpenRouter: signing in on its page gives the editor a key (the verifier matched)', mock.state.pkceOk && stored === 'sk-or-v1-mockkey', String(stored));
+  await ask('hello');
+  const chatted = mock.state.requests.filter((r) => r.path === '/openrouter/api/v1/chat/completions').at(-1);
+  check('OpenRouter: chatting with that key', (await replies()).at(-1) === 'Hello from the mock.' && chatted?.headers.authorization === 'Bearer sk-or-v1-mockkey' && chatted.headers['x-title'] === 'Messier');
+
+  await page.click(inPanel('.panel-title button[aria-label="Close the assistant"]'));
+  await sleep(150);
+  const closed = await state(() => ({ visible: window.editor.assistant.visible, canvas: document.getElementById('gpu-canvas').clientWidth }));
+  check('closing gives the viewport its width back', !closed.visible && closed.canvas === canvasBefore, JSON.stringify(closed));
+  await mock.close();
+}
 
 // --- Projects: autosave survives a reload, scenes, Save (download fallback) and Open
 page.on('dialog', (d) => void d.accept()); // "Discard unsaved changes?"

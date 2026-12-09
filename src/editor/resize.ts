@@ -25,17 +25,20 @@ const MIN_VIEWPORT_HEIGHT = 160;
 const TOOLBAR_HEIGHT = 42;
 
 /**
- * Gives the hierarchy, the inspector and the dock under the viewport (assets and timeline share its height) a handle
- * on their inner edge.
+ * Gives the hierarchy, the inspector, the assistant (right of the inspector, when it's open) and the dock under the
+ * viewport (assets and timeline share its height) a handle on their inner edge.
  */
-export function bindPanelResizing(app: HTMLElement, panels: { hierarchy: HTMLElement; inspector: HTMLElement; dock: HTMLElement[] }): void {
+export function bindPanelResizing(
+  app: HTMLElement,
+  panels: { hierarchy: HTMLElement; inspector: HTMLElement; dock: HTMLElement[]; assistant: HTMLElement },
+): void {
   addResizeHandle({
     panel: panels.hierarchy,
     side: 'right',
     host: app,
     variable: '--hierarchy-width',
     min: 160,
-    max: () => widthBeside(app, panels.inspector),
+    max: () => widthBeside(app, panels.inspector, panels.assistant),
     label: 'Resize the hierarchy',
   });
   addResizeHandle({
@@ -44,8 +47,17 @@ export function bindPanelResizing(app: HTMLElement, panels: { hierarchy: HTMLEle
     host: app,
     variable: '--inspector-width',
     min: 240,
-    max: () => widthBeside(app, panels.hierarchy),
+    max: () => widthBeside(app, panels.hierarchy, panels.assistant),
     label: 'Resize the inspector',
+  });
+  addResizeHandle({
+    panel: panels.assistant,
+    side: 'left',
+    host: app,
+    variable: '--assistant-width',
+    min: 280,
+    max: () => widthBeside(app, panels.hierarchy, panels.inspector),
+    label: 'Resize the assistant',
   });
   for (const panel of panels.dock) {
     addResizeHandle({
@@ -60,10 +72,10 @@ export function bindPanelResizing(app: HTMLElement, panels: { hierarchy: HTMLEle
   }
 }
 
-/** The most a side panel of `container` can take next to `other` (the panel on the far side) and the center. */
-export function widthBeside(container: HTMLElement, other: HTMLElement): number {
+/** The most a side panel of `container` can take next to the `others` (the other side panels) and the center. */
+export function widthBeside(container: HTMLElement, ...others: HTMLElement[]): number {
   const w = container.clientWidth;
-  return Math.min(w * 0.4, w - other.getBoundingClientRect().width - MIN_CENTER_WIDTH);
+  return Math.min(w * 0.4, w - others.reduce((sum, o) => sum + o.getBoundingClientRect().width, 0) - MIN_CENTER_WIDTH);
 }
 
 /**

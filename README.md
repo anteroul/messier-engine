@@ -148,6 +148,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 | `Ctrl+A` | Select all objects (while the hierarchy or viewport has focus) |
 | `P` | Play / stop (during Play, plain keys go to scripts; `Esc` stops) |
 | `Ctrl+E` | Switch between the **Scene** and **Scripts** tabs |
+| `Ctrl+I` | The assistant (**✦ AI**): sign in to an AI provider, then describe changes for it to make (see [The assistant](#the-assistant)) |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save now / save to a new project folder (in the code editor, `Ctrl+S` also compiles now) |
 | `Ctrl+O` | Open a project folder |
 | `Ctrl+Shift+B` | Build settings: choose the game's scenes and download it as a `.zip` |
@@ -348,6 +349,29 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 
 Objects are also reachable from the browser console as `engine` and `editor`,
 for example `engine.scene.findByName('Sun').light.intensity = 5`.
+
+## The assistant
+
+**✦ AI** in the toolbar (`Ctrl+I`) opens a side panel where an AI model changes the open scene for you: "add a red
+sphere that bounces", "light this like a sunset", "write a script that makes the player jump with Space". It works
+through the same tools as the [MCP server](#mcp-server-for-coding-agents): it looks the scene up before changing it,
+every value it sets is checked against the engine's own field lists, and scripts that don't compile are rejected.
+
+- **Sign in** to the provider you use, on your own account: **Anthropic** (Claude), **OpenAI** or **Google Gemini**
+  with an API key from their consoles, **OpenRouter** with its own sign-in page (no key to copy), or a **local or
+  compatible server** (Ollama, LM Studio, vLLM, a gateway) by its URL. A key is checked by listing the account's
+  models before it's kept, then stays in this browser (in `localStorage` with "Stay signed in", otherwise only for the
+  session) and is only sent to that provider. Scripts of projects you play run in the same page, so only play
+  projects you trust while signed in. Subscriptions such as Claude Pro or ChatGPT Plus can't be used: the providers
+  don't let other apps sign in with them.
+- **Changes show at once and are undoable**: each tool call is one step in the editor's undo history (`Ctrl+Z`), and
+  **↶ Undo** under a reply takes back everything it did. Deleting objects or scripts asks first (an option in the
+  account screen). Nothing is changed during Play.
+- **Pictures:** with a model that sees images, the assistant can take a screenshot of the scene to check its work,
+  and 📷 sends one with your next message.
+- Replies stream in; the model's reasoning shows under **Thinking** where the provider sends it, and the tokens each
+  reply used are under it. The model and (for Claude) the effort are picked under the message box or in the account
+  screen (click the provider name in the panel's header). **New chat** starts over.
 
 ## Using the engine in code
 
@@ -662,12 +686,15 @@ src/editor/             Editor UI (plain DOM, no framework)
   thumbnails.ts         Asset previews (offscreen renders, scaled images, waveforms, clip curves)
   resize.ts             Drag handles on panel edges (sizes kept as CSS variables on #app)
   build.ts              Build Settings dialog (the exported page is src/gamePage.ts, the .zip writer src/zip.ts)
+  assistant/            The assistant: panel, provider clients (anthropic, openai, gemini; llm.ts), sign-in (accounts.ts),
+                        the conversation loop (agent.ts), the tools on the editor's scene (editorHost.ts)
   scriptsView.ts        Scripts tab: script list, problems, usages, reference
   codeEditor.ts         Textarea-over-highlight code editor (indent, comments, error markers)
   gizmo.ts              Move/rotate/scale manipulator (picking + dragging + drawing)
   timeline.ts clipEditing.ts  Timeline panel (dope sheet, preview, record mode) and its clip edits
   onionSkin.ts          Timeline ghosts: outlines of the poses around the playhead
   hierarchy.ts inspector.ts ui.ts history.ts orbitControls.ts editor.css
+public/oauth-callback.html  Where OpenRouter's sign-in returns to; it hands the code to the editor's window
 public/models/          Sample assets (lantern.glb, icosahedron.obj/.mtl, material-lab.glb, tentacle.glb, blob.glb, outpost.glb)
 src/materialLab/        The Material Lab example project's scenes and scripts
 examples/Demo/          The demo project as a project folder, its own git repository (npm run generate:demo; ignored)
@@ -678,7 +705,7 @@ src/aquarium/           The Aquarium example project (a reef whose creatures sho
 examples/Aquarium/      The Aquarium project folder, its own git repository (npm run generate:aquarium; ignored)
 src/waterworks/         The Waterworks example project (a physics platformer: controller, joints, water, CCD…)
 examples/Waterworks/    The Waterworks project folder, its own git repository (npm run generate:waterworks; ignored)
-src/agent/              Agent tools, which the MCP server serves: tools.ts (with a ChangeSet per call, changes.ts),
+src/agent/              Agent tools shared by the assistant and the MCP server: tools.ts (with a ChangeSet per call, changes.ts),
                         fields.ts (what each component's set_… tool takes), describe.ts (object paths, scene descriptions), schema.ts
 src/cli/                The `messier` command line's engine-side logic: check, session (a project folder for agents), mcp,
                         run (headless plays), screenshot (+ png.ts), build, newProject; scripts/messier.mjs runs it
