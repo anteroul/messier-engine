@@ -263,6 +263,83 @@ export default class Player extends Script {
   check('scene tools take a scene name', !tooled.isError && JSON.parse(tooled.text).scene === 'Level');
 }
 
+// ---- input actions: the tools keep them in project.json; runs read them, with a scripted gamepad and touches
+{
+  const io = await project();
+  const { s } = await session(io);
+  const tools = s.tools(projectTools(s, { check: async () => ({}) as never }));
+  const t = (name: string) => tools.find((x) => x.name === name)!;
+  const manifest = async () => JSON.parse(new TextDecoder().decode(await io.read('project.json')));
+
+  const listed = JSON.parse((await s.call(t('get_input_actions'), {})).text) as { actions: { name: string; builtIn?: boolean }[] };
+  eq('get_input_actions: the built-in ones', listed.actions.map((a) => `${a.name}${a.builtIn ? '*' : ''}`), ['horizontal*', 'vertical*', 'move*']);
+  check('a new project has no "input" in project.json', !('input' in (await manifest())));
+  const jump = await s.call(t('set_input_action'), { name: 'jump', type: 'button', controls: ['Space', 'GamepadSouth', 'Space'] });
+  check('set_input_action adds one', !jump.isError && JSON.parse(jump.text).created === true, jump.text);
+  eq('saved to project.json, without repeats', (await manifest()).input, { actions: [{ name: 'jump', type: 'button', controls: ['Space', 'GamepadSouth'] }] });
+  const wrongSlot = await s.call(t('set_input_action'), { name: 'steer', type: 'axis', controls: ['KeyA'] });
+  check('lists must fit the type', !!wrongSlot.isError && wrongSlot.text.includes('takes negative, positive, not controls'), wrongSlot.text);
+  const unknown = await s.call(t('set_input_action'), { name: 'fire', type: 'button', controls: ['Spacebar'] });
+  check('unknown controls are refused', !!unknown.isError && unknown.text.includes('"Spacebar"'), unknown.text);
+  const asCode = await s.call(t('set_input_action'), { name: 'KeyW', type: 'button', controls: ['KeyW'] });
+  check("a control's code can't be an action's name", !!asCode.isError, asCode.text);
+  eq('mistakes leave project.json alone', (await manifest()).input.actions.length, 1);
+  const redefined = await s.call(t('set_input_action'), { name: 'horizontal', type: 'axis', negative: ['KeyJ'], positive: ['KeyL'] });
+  check('a built-in one can be redefined', !redefined.isError && JSON.parse(redefined.text).builtIn === true, redefined.text);
+  eq('and is saved after the others', (await manifest()).input.actions.map((a: { name: string }) => a.name), ['jump', 'horizontal']);
+  const shown = JSON.parse((await s.call(t('get_input_actions'), {})).text).actions[0];
+  check('get_input_actions marks it redefined', shown.redefined === true && shown.negative[0] === 'KeyJ', JSON.stringify(shown));
+  const reset = await s.call(t('remove_input_action'), { name: 'horizontal' });
+  check('removing a built-in one puts its defaults back', !reset.isError && reset.text.includes('default'), reset.text);
+  const none = await s.call(t('remove_input_action'), { name: 'vertical' });
+  check('nothing to remove from an unchanged built-in one', !!none.isError, none.text);
+  const missing = await s.call(t('remove_input_action'), { name: 'dash' });
+  check('or a missing one', !!missing.isError && missing.text.includes('"dash"'), missing.text);
+  eq('project.json keeps only what differs', (await manifest()).input.actions.map((a: { name: string }) => a.name), ['jump']);
+  check('get_project lists the actions', JSON.stringify(await s.describe()).includes('jump (button)'));
+
+  // project.json edited outside is read again before the next call.
+  const m = await manifest();
+  m.input.actions.push({ name: 'dash', type: 'button', controls: ['ShiftLeft'] });
+  await io.write('project.json', JSON.stringify(m, null, 2));
+  const after = JSON.parse((await s.call(t('get_input_actions'), {})).text).actions.map((a: { name: string }) => a.name);
+  check('an action added outside shows up', after.includes('dash'), after.join());
+
+  // A script reads actions, touches and an analog trigger; a run plays them with a scripted gamepad.
+  const script = `import { Script, input } from 'messier';
+export default class Pad extends Script {
+  update(dt: number) {
+    const [x, y] = input.vector('move');
+    this.object.transform.position[0] += x * 2 * dt;
+    this.object.transform.position[2] -= y * 2 * dt;
+    if (input.pressed('jump')) console.log('jump', input.gamepads.length, input.gamepad()?.id);
+    for (const t of input.touches) if (t.began) console.log('touch', t.id, t.position.join(','));
+    if (input.value('GamepadRightTrigger') > 0.7) console.log('trigger');
+  }
+}
+`;
+  check('a script reading actions compiles', !(await s.call(t('write_script'), { name: 'Pad', source: script })).isError);
+  await s.call(t('add_behaviour'), { object: 'Cube', behaviour: 'Pad' });
+  const steps = [
+    { time: 0, sticks: { left: [1, 0] } },
+    { time: 1, sticks: { left: [0, 0] }, down: ['GamepadSouth'] },
+    { frame: 62, up: ['GamepadSouth'], touches: [{ id: 4, x: 30, y: 40, phase: 'start' }] },
+    { frame: 63, touches: [{ id: 4, phase: 'end' }], triggers: { right: 0.9 } },
+    { frame: 64, triggers: { right: 0 }, down: ['GamepadLeftStickUp', 'Spacebar'] },
+  ];
+  const ran = await s.call(t('run_scene'), { seconds: 1.5, input: steps, watch: ['Cube'] });
+  const report = JSON.parse(ran.text);
+  near('a full stick to the right moves it 2 m in a second; the stick pushed up, 26 frames forward', report.objects[0].position, [2, 0.5, -2 * 26 / 60], 0.01);
+  eq('the gamepad presses the jump action, the finger and the trigger come through once', report.log.map((l: { message: string }) => l.message), [
+    'jump 1 Scripted gamepad (messier run)',
+    'touch 4 30,40',
+    'trigger',
+  ]);
+  check('unknown codes are pressed but reported', JSON.stringify(report.warnings ?? []).includes('Spacebar'), JSON.stringify(report.warnings));
+  const plain = await s.call(t('run_scene'), { seconds: 0.1 });
+  check('a run without gamepad steps has no gamepad', !JSON.parse(plain.text).log?.length && !(await s.call(t('run_scene'), { seconds: 0.1, input: [{ frame: 0, down: ['Space'] }] })).text.includes('Scripted'));
+}
+
 // ---- the MCP server: handshake, tool list, calls, errors
 {
   const io = await project();

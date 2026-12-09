@@ -1,16 +1,18 @@
 // `messier check`: opens a project folder the way the editor does, without writing to it, and reports everything
 // that would go wrong there: folder and asset load problems, scripts that don't compile or type-check, scenes that
-// load with warnings, and build settings that point nowhere. Engine-only (no Node APIs), so the Node entry
-// (scripts/messier.mjs) supplies the folder and the type checker, and unit tests can run it on a MemoryFolder.
+// load with warnings, build settings that point nowhere, and input actions bound to controls that don't exist.
+// Engine-only (no Node APIs), so the Node entry (scripts/messier.mjs) supplies the folder and the type checker, and
+// unit tests can run it on a MemoryFolder.
 import { loadProjectFolder, scriptPath, type FolderIO } from '../engine/projectFolder';
 import { ScriptAsset, ScriptLibrary } from '../engine/scripting';
+import { actionProblem } from '../engine/inputActions';
 
 export type Severity = 'error' | 'warning' | 'info';
 
 export interface Diagnostic {
   severity: Severity;
-  /** What found it: opening the folder, compiling a script, type-checking, loading a scene, or the build settings. */
-  source: 'project' | 'compile' | 'types' | 'scene' | 'build';
+  /** What found it: opening the folder, compiling a script, type-checking, loading a scene, the build settings or the input actions. */
+  source: 'project' | 'compile' | 'types' | 'scene' | 'build' | 'input';
   message: string;
   /** Path in the project folder, when the problem belongs to a file. */
   file?: string;
@@ -60,7 +62,11 @@ export async function checkProject(folder: FolderIO, options: CheckOptions = {})
     return report();
   }
   const { project, resources, warnings } = loaded;
-  for (const w of warnings) diagnostics.push({ severity: 'warning', source: 'project', message: w, ...fileOf(w) });
+  for (const w of warnings) {
+    const { file } = fileOf(w);
+    // The file goes in front of the message anyway.
+    diagnostics.push({ severity: 'warning', source: 'project', message: file && w.startsWith(`${file}: `) ? w.slice(file.length + 2) : w, ...(file ? { file } : {}) });
+  }
   for (const path of io.created) {
     if (path.endsWith('.meta')) {
       const asset = path.slice(0, -'.meta'.length);
@@ -95,6 +101,10 @@ export async function checkProject(folder: FolderIO, options: CheckOptions = {})
     if (!project.getScene(e.id)) diagnostics.push({ severity: 'warning', source: 'build', file: 'project.json', message: `the build lists a scene that doesn't exist: ${e.id}` });
   }
   if (project.buildScenes().length === 0) diagnostics.push({ severity: 'error', source: 'build', file: 'project.json', message: 'the build includes no scenes' });
+  for (const a of project.input.actions) {
+    const problem = actionProblem(a);
+    if (problem) diagnostics.push({ severity: 'warning', source: 'input', file: 'project.json', message: `input action ${problem}` });
+  }
   return report();
 }
 
@@ -111,9 +121,9 @@ export function formatReport(r: CheckReport): string {
   return lines.join('\n');
 }
 
-/** A load warning that starts with a folder path (`scenes/…: …`, `Could not load assets/…: …`) belongs to that file. */
+/** A load warning that names a project file (`scenes/…: …`, `Could not load assets/…: …`, `project.json: …`) belongs to it. */
 function fileOf(warning: string): { file?: string } {
-  const m = /(?:^|\s)((?:scenes|scripts|assets)\/[^:]+):/.exec(warning);
+  const m = /(?:^|\s)((?:scenes|scripts|assets)\/[^:]+|project\.json):/.exec(warning);
   return m ? { file: m[1] } : {};
 }
 

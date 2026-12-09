@@ -21,13 +21,15 @@ const USAGE = `Usage: messier <command> [folder] [options]   (folder: the projec
           for code editors, and an AGENTS.md for coding agents.
   check [folder] [--json] [--no-typecheck]
           Opens the project without changing it and reports what's wrong: files and assets that don't load, scripts
-          that don't compile or type-check, scenes that load with warnings, build settings.
+          that don't compile or type-check, scenes that load with warnings, build settings, input actions.
   info [folder] [--json]
           The project: scenes (which starts, which are in the build), scripts and their status, assets, build title.
   run [folder] [--scene <name>] [--seconds <s> | --frames <n>] [--input <file.json>] [--watch <path>]… [--seed <n>] [--json]
           Plays a scene headlessly (default: the start scene, 3 s) and reports script errors, console output and where
           objects ended up (the watched ones, or the top-level ones). --input is a JSON list of
-          { "time": 1.5, "down": ["KeyW"] } / { "frame": 90, "up": ["KeyW"] } steps. Exits 1 if a script threw.
+          { "time": 1.5, "down": ["KeyW"] } / { "frame": 90, "up": ["KeyW"] } steps; they can also press gamepad
+          buttons ("GamepadSouth"), move "sticks", "triggers" and the "mouse", and add "touches". Exits 1 if a
+          script threw.
   screenshot [folder] [--scene <name>] [--out <file.png>] [--width <px>] [--height <px>] [--seconds <s>] [--input <file.json>]
           Renders a scene through its camera into a PNG (default <scene>.png), after playing it for --seconds. Needs a
           GPU and the webgpu package (\`npm install webgpu\`, or the tests/ folder's after \`cd tests && npm install\`).

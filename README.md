@@ -54,6 +54,9 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   `.mp3`, `.ogg`…, saved inside the project) or sound effects from a built-in
   synthesizer (lasers, coins, explosions, from a few parameters, no files), in
   2D or positioned in 3D relative to the camera, through the Web Audio API.
+- **Input**: the keyboard, the mouse (pointer lock for mouse look), gamepads (standard layout, analog sticks and
+  triggers, rumble, several pads for local multiplayer) and multi-touch, plus input actions: named controls
+  (`jump`, `move`) bound to any of them and rebindable, so scripts don't hard-code devices.
 - **TypeScript behaviour scripts**: write behaviours as TypeScript classes in
   the editor's built-in code editor (syntax highlighting, live error markers,
   auto-indent). Scripts compile as you type and hot-reload into a running
@@ -171,7 +174,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 
   ```
   MyGame/
-    project.json          name, build settings, start scene
+    project.json          name, build settings, start scene, input actions
     scenes/Main.messier   one file per scene (JSON)
     scripts/Player.ts     one file per script
     assets/               imported models, images and sounds, and prefabs (*.prefab), in any subfolders
@@ -246,9 +249,13 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   `index.html`: the engine runtime, the scripts (compiled when the page loads)
   and the scenes and imported models they use, all inline. Open it in a
   WebGPU browser or upload it to any static host (itch.io, GitHub Pages…). The
-  game plays through each scene's camera, full window, with the keyboard
+  game plays through each scene's camera, full window, with the keyboard, mouse, gamepads and touch
   going to scripts. Script errors go to the browser console. The settings
   and the game title are saved with the project.
+- **Input actions:** **☰ → Input…** lists the actions scripts read by name (`input.pressed('jump')`,
+  `input.vector('move')`): the built-in `horizontal`, `vertical` and `move`, which you can rebind, and your own
+  buttons, axes and vectors. Add a control with ＋: *Press a key or button…* takes the next key, mouse button or
+  gamepad control you press, or pick one from the list. They're saved in `project.json`.
 - **Environment:** with nothing selected, the inspector edits the sky,
   exposure, how far the sun's shadows reach (*Shadows to*) and in how many
   *Cascades*, and the grid.
@@ -482,12 +489,15 @@ export default class Hover extends Script {
   constructor parameter properties) is reported as an error. This is the same
   rule as Node's `--experimental-strip-types`.
 
-### Keyboard input
+### Input
 
-`input` (from `'messier'`) holds the keyboard state. Keys are named by
+`input` (from `'messier'`) holds the keyboard, the mouse, gamepads and touches. Keys are named by
 [`KeyboardEvent.code`](https://developer.mozilla.org/docs/Web/API/UI_Events/Keyboard_event_code_values)
-(`'KeyW'`, `'ArrowUp'`, `'Space'`, `'ShiftLeft'`…), so they stay in the same
-place on any keyboard layout.
+(`'KeyW'`, `'ArrowUp'`, `'Space'`, `'ShiftLeft'`…), so they stay in the same place on any keyboard layout; mouse
+buttons (`'MouseLeft'`…) and gamepad controls (`'GamepadSouth'`, `'GamepadLeftStickUp'`…) are codes too. **Input
+actions** name what the player does and bind it to keys, buttons and gamepad controls (**☰ → Input…**, saved in
+`project.json`), so a script reads `'jump'` and works on a keyboard and a gamepad alike. `horizontal`, `vertical` and
+`move` are built in: WASD, the arrow keys, the left stick and the D-pad.
 
 ```ts
 import { Script, input } from 'messier';
@@ -497,18 +507,17 @@ export default class Player extends Script {
   jump = 5;
 
   update(dt: number): void {
-    // A/D or ←/→, and S/W or ↓/↑: -1, 0 or 1
-    let x = input.axis('horizontal');
-    let z = -input.axis('vertical'); // forward is −Z
-    const len = Math.hypot(x, z);
-    if (len > 1) [x, z] = [x / len, z / len]; // diagonals aren't faster
+    // WASD, the arrow keys, the left stick or the D-pad: y up, never longer than 1, so diagonals aren't faster
+    const [x, y] = input.vector('move');
+    const z = -y; // forward is −Z
 
-    const speed = input.isDown('ShiftLeft', 'ShiftRight') ? this.speed * 2 : this.speed;
+    const speed = input.isDown('ShiftLeft', 'GamepadLeftStickPress') ? this.speed * 2 : this.speed;
     const body = this.object.rigidBody;
     if (body?.type === 'dynamic') {
       // Set the velocity: moving a dynamic body's transform counts as a teleport.
       body.velocity = [x * speed, body.velocity[1], z * speed];
-      if (input.pressed('Space')) body.velocity = [body.velocity[0], this.jump, body.velocity[2]];
+      // 'jump': an action the project defines (☰ → Input…), e.g. Space and the pad's A / ✕.
+      if (input.pressed('jump')) body.velocity = [body.velocity[0], this.jump, body.velocity[2]];
       if (x || z) body.wake(); // a resting body sleeps and ignores velocity changes
     } else {
       const p = this.object.transform.position;
@@ -520,17 +529,24 @@ export default class Player extends Script {
 
 | Call | Returns |
 | --- | --- |
-| `input.isDown(...codes)` | `true` while any of the keys is held |
-| `input.pressed(...codes)` / `input.released(...codes)` | `true` for one frame after any of the keys went down / up (key repeat doesn't count) |
-| `input.axis('horizontal' \| 'vertical')` | -1, 0 or 1 from A/D + ←/→ or S/W + ↓/↑ (up is positive) |
-| `input.axis(negativeKeys, positiveKeys)` | the same for your own keys, e.g. `input.axis(['KeyQ'], ['KeyE'])` |
+| `input.isDown(...codes)` | `true` while any of the keys, buttons or actions is held |
+| `input.pressed(...codes)` / `input.released(...codes)` | `true` for one frame after any of them went down / up (key repeat doesn't count) |
+| `input.axis('horizontal' \| 'vertical' \| action)` | -1…1 (up is positive); keys give -1, 0 or 1, sticks anything between |
+| `input.axis(negative, positive)` | the same for your own lists, e.g. `input.axis(['KeyQ'], ['KeyE'])` |
+| `input.vector('move' \| action)` | `[x, y]`, y up, at most 1 long |
+| `input.value(...codes)` | how far any of them is held, 0…1 (triggers and sticks are analog) |
+| `input.gamepad(n)` / `input.gamepads` | one pad (`stick('left')`, `trigger('right')`, `rumble(…)`, its own `pressed`…) / all of them |
+| `input.touches` | the fingers on the view: `id`, `position`, `start`, `delta`, `began`, `ended` |
+
+See [docs/scripting.md](docs/scripting.md#input) for the mouse, pointer lock, every gamepad code and rebinding.
 
 While playing, the viewport has the keyboard: plain keys go to scripts
 instead of the editor's shortcuts (so `W` doesn't switch the gizmo), and
 **Esc** stops Play. Ctrl shortcuts and right-drag fly still work, and typing
 in an inspector field or the code editor never reaches the game. Key state is
 cleared on Play, Stop and when the window loses focus. Outside the editor,
-forward events yourself with `input.keyDown(e.code)` / `input.keyUp(e.code)`.
+forward events yourself with `input.keyDown(e.code)` / `input.keyUp(e.code)`, and hand `input.gamepadSource` the
+gamepads (`src/inputBinding.ts` does both for built games).
 
 ### Scripts from code
 
@@ -566,8 +582,8 @@ error), 2 for bad usage or a folder that isn't a project.
 
 **`check`** opens a project folder the way the editor does, without changing it, and reports what's wrong: files and
 assets that don't load, scripts that don't compile or type-check, scenes that load with warnings (a missing script or
-prefab, say) and build settings that point at missing scenes. Images and sounds are checked for being there, not
-decoded.
+prefab, say), build settings that point at missing scenes and input actions bound to controls that don't exist. Images
+and sounds are checked for being there, not decoded.
 
 ```sh
 npm run messier -- check examples/Outpost          # one problem per line: file:line:col severity: message
@@ -577,14 +593,19 @@ npm run messier -- check . --no-typecheck          # skip type-checking (compile
 
 **`run`** plays a scene through the same phases as the editor's Play (fixed steps and physics, update, animators, late
 update), without rendering. `Math.random` is seeded (`--seed`, default 1), so a run with the same input plays the same
-way. Scripts can load other scenes of the build. `--input` is a JSON list of steps that press and release keys
-(`KeyboardEvent.code` names, and `MouseLeft`, `MouseRight`…) or move the mouse, by frame or time:
+way. Scripts can load other scenes of the build, and read the project's input actions. `--input` is a JSON list of
+steps, by frame or time, that press and release keys and buttons (`KeyboardEvent.code` names, `MouseLeft`,
+`MouseRight`…, and gamepad controls such as `GamepadSouth`, pressed on a stand-in gamepad), move the mouse, push the
+gamepad's sticks (`[x, y]`, y up) and triggers, and touch the screen:
 
 ```json
 [
   { "time": 0, "down": ["KeyD"] },
   { "time": 1.5, "up": ["KeyD"], "down": ["Space"] },
-  { "frame": 91, "up": ["Space"], "mouse": { "dx": 40, "dy": 0 } }
+  { "frame": 91, "up": ["Space"], "mouse": { "dx": 40, "dy": 0 } },
+  { "time": 2, "sticks": { "left": [0, 1] }, "triggers": { "right": 1 }, "down": ["GamepadSouth"] },
+  { "time": 3, "touches": [{ "id": 1, "x": 100, "y": 200, "phase": "start" }] },
+  { "time": 3.1, "touches": [{ "id": 1, "phase": "end" }] }
 ]
 ```
 
@@ -607,12 +628,14 @@ Other clients take the same command in their configuration (`"command": "node"`,
 "mcp", "/path/to/MyGame"]`). The tools:
 
 - **Look:** `get_project`, `get_scene` (settings and objects, by path like `Player/Body` or id like `#12`),
-  `get_objects` (every component's fields), `find_objects`, `list_assets`, `read_script`, `check_project`.
+  `get_objects` (every component's fields), `find_objects`, `list_assets`, `read_script`, `get_input_actions`,
+  `check_project`.
 - **Change:** `create_object`, `place_asset` (models, prefabs, sounds), `duplicate_objects`, `delete_objects`,
   `update_object` (rename, show/hide, reparent), `set_transform`, `set_mesh`, a `set_…` tool per component (material,
   light, camera, rigid body, joint, character controller, water volume, 2D shape, 2D text, audio source, animator),
   `remove_component`, `add_behaviour` / `update_behaviour` / `remove_behaviour`, `set_scene_settings` (sky, ambient,
-  post-processing, gravity), `write_script` / `delete_script`, `create_scene`.
+  post-processing, gravity), `write_script` / `delete_script`, `create_scene`, `set_input_action` /
+  `remove_input_action` (the project's input actions).
 - **Try:** `run_scene` (as `messier run`), `screenshot` (the image itself, when a GPU is available), `build_game`.
 
 Scene tools take a `scene` (its name; default the start scene) and save the scene file after each change, which an
@@ -633,7 +656,9 @@ src/demos/              Showcase games (Arcade, Neon Run, Topple, Starfall)
 docs/scripting.md       Scripting API: components, lifecycle, transform, signals, Time
 src/engine/             The engine (no DOM dependencies except the canvas)
   engine.ts             Main loop: fixed steps → update → animators → lateUpdate → matrices → render → destroys; active scene
-  input.ts              Keyboard state for scripts (isDown / pressed / axis); the host forwards key events
+  input.ts              Keyboard, mouse, gamepad and touch state for scripts (isDown / pressed / axis / vector); the host
+                        forwards events (src/inputBinding.ts) and hands it the gamepads
+  gamepad.ts inputActions.ts  Gamepads in the standard layout; input actions (built-in and project.json's) and control codes
   audio.ts              Web Audio output (voices, listener, mute); the host calls audio.resume() on a gesture
   audioSource.ts        AudioSource component and its per-frame lifecycle; audioClip.ts: AudioClip (+ ClipRef)
   sfx.ts                Sound-effect synthesizer (SfxParams, SFX_PRESETS, renderSfx)
@@ -686,6 +711,7 @@ src/editor/             Editor UI (plain DOM, no framework)
   thumbnails.ts         Asset previews (offscreen renders, scaled images, waveforms, clip curves)
   resize.ts             Drag handles on panel edges (sizes kept as CSS variables on #app)
   build.ts              Build Settings dialog (the exported page is src/gamePage.ts, the .zip writer src/zip.ts)
+  inputDialog.ts        ☰ → Input…: the project's input actions, bound by pressing a control or picking one
   assistant/            The assistant: panel, provider clients (anthropic, openai, gemini; llm.ts), sign-in (accounts.ts),
                         the conversation loop (agent.ts), the tools on the editor's scene (editorHost.ts)
   scriptsView.ts        Scripts tab: script list, problems, usages, reference

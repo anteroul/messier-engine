@@ -25,9 +25,9 @@ export interface FrameInfo {
 type FrameCallback = (frame: FrameInfo) => void;
 
 /**
- * Owns the main loop. Each frame, while playing: fixed steps (fixedUpdate, physics) → update → animators → lateUpdate; then
- * input edges reset, world matrices sync, hooks, render, and deferred destroys. Input itself arrives as DOM events
- * between frames, so it's current before the frame starts.
+ * Owns the main loop. Each frame: gamepads are read; while playing, fixed steps (fixedUpdate, physics) → update →
+ * animators → lateUpdate; then input edges reset, world matrices sync, hooks, render, and deferred destroys. Keys, the
+ * mouse and touches arrive as DOM events between frames, so they're current before the frame starts.
  */
 export class Engine {
   /** Emitted after the active scene changes. */
@@ -140,6 +140,8 @@ export class Engine {
     // Profiler sections (no-ops unless profiler.enabled): the frame's phases, in order.
     const p = profiler;
     const scene = this._scene;
+    // Keys and the mouse arrive as events between frames; gamepads are read now.
+    input.beginFrame();
     if (this.playing) {
       p.begin('fixed update');
       const steps = Time.beginFrame(dt);

@@ -3,10 +3,11 @@ import { tagAssetResources, upgradeSceneData, type SceneData } from './serialize
 import { isAnimFile } from './animFile';
 import { isPrefabFile } from './prefab';
 import { isObject } from './data';
+import { copyAction, inputSettingsJSON, readInputSettings } from './inputActions';
 import { MODEL_EXTENSIONS, isAudioFile, isImageFile, loadModelFromBytes, newAssetId, recordingResolver, type MemoryFile, type ResourceResolver } from './loaders';
 
 // A project on disk, Godot/Unity style:
-//   project.json             name, build settings, start scene
+//   project.json             name, build settings, start scene, input actions
 //   scenes/<Name>.messier    one scene each (SceneData as JSON)
 //   scripts/<Name>.ts        one script each
 //   assets/**                imported files and prefabs (*.prefab), each with a <file>.meta holding its stable id
@@ -104,8 +105,16 @@ export function sceneText(data: SceneData): string {
 }
 
 export function manifestText(project: Project): string {
+  const input = inputSettingsJSON(project.input);
   return `${JSON.stringify(
-    { format: PROJECT_FOLDER_FORMAT, version: PROJECT_FOLDER_VERSION, name: project.name, startScene: project.startScene, build: project.build },
+    {
+      format: PROJECT_FOLDER_FORMAT,
+      version: PROJECT_FOLDER_VERSION,
+      name: project.name,
+      startScene: project.startScene,
+      build: project.build,
+      ...(input ? { input } : {}),
+    },
     null,
     2,
   )}\n`;
@@ -166,6 +175,7 @@ export async function loadProjectFolder(io: FolderIO): Promise<LoadedFolder> {
       if (isObject(e) && typeof e.id === 'string') project.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
     }
   }
+  project.input = readInputSettings(manifest.input, warnings);
   for (const path of await listFiles(io, SCRIPTS_DIR)) {
     if (isScriptPath(path)) project.scripts.push({ name: fileStem(path), source: text(await io.read(path)) });
   }
@@ -269,6 +279,7 @@ export async function writeProjectFolder(io: FolderIO, project: Project): Promis
     scenes: project.build.scenes.filter((e) => sceneIds.has(e.id)).map((e) => ({ id: sceneIds.get(e.id)!, enabled: e.enabled })),
   };
   out.scripts = project.scripts.map((s) => ({ ...s }));
+  out.input = { actions: project.input.actions.map(copyAction) };
 
   const usedAssets = new Set<string>();
   const unique = (path: string) => {
