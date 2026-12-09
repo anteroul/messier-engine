@@ -18,6 +18,8 @@ import { updateAnimators } from '../engine/animator';
 import { updateParticles } from '../engine/particles';
 import { layoutUI, ui, updateUI } from '../engine/gameUI';
 import { updateStreaming } from '../engine/streaming';
+import { clearTweens, updateTweens } from '../engine/tween';
+import { MemoryStorage, save } from '../engine/saveData';
 import { findObject, objectRef, round } from '../agent/describe';
 import { array, integer, number, object, string, tuple, type ObjectSchema } from '../agent/schema';
 
@@ -57,6 +59,8 @@ export interface RunOptions {
   seed?: number;
   /** Most console lines to keep (default 200). */
   maxLog?: number;
+  /** Save data the game finds when it starts (`save.get()`); the report has what it holds at the end. */
+  save?: Record<string, unknown>;
 }
 
 export interface RunReport {
@@ -70,6 +74,8 @@ export interface RunReport {
   logDropped?: number;
   /** Scenes loaded by scripts (sceneManager.loadScene), in order. */
   sceneLoads?: string[];
+  /** The save data at the end (`save.set()`), when there is any. */
+  save?: Record<string, unknown>;
   objects: Record<string, unknown>[];
   warnings?: string[];
 }
@@ -112,6 +118,7 @@ export const RUN_INPUT: Record<string, ObjectSchema['properties'][string]> = {
   ),
   watch: array(string(), 'Objects to report on at the end (paths or #ids); default: the top-level objects'),
   seed: integer('Seed for Math.random (default 1)'),
+  save: string('Save data the game starts with, as a JSON object of keys and values (save.get in scripts); the report has it at the end'),
 };
 
 const MOUSE_BITS: Record<string, number> = { MouseLeft: 1, MouseRight: 2, MouseMiddle: 4, MouseBack: 8, MouseForward: 16 };
@@ -200,6 +207,10 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     audio.setBuses(source.resources.project.audio.buses);
     input.reset();
     ui.reset();
+    clearTweens();
+    // A run's save data lives in memory: what it was given, and what the game saves.
+    save.setStorage(new MemoryStorage(), 'run');
+    for (const [k, v] of Object.entries(opts.save ?? {})) save.set(k, v);
     // Positions in the input (mouse, touches) are in a view of this size; screen-space UI lays out in it.
     input.setView(null, RUN_VIEW[0], RUN_VIEW[1]);
     scene.physics.reset(scene);
@@ -250,6 +261,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
         Time.fixedStepDone();
       }
       active.updateBehaviours(Time.deltaTime, Time.time);
+      updateTweens(Time.deltaTime, Time.unscaledDeltaTime);
       updateAnimators(active, Time.deltaTime);
       active.lateUpdate(Time.deltaTime);
       updateStreaming(active);
@@ -265,6 +277,8 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     report.seconds = round(report.frames * dt);
     scene = stage.scene;
     report.objects = watched(scene, opts.watch, start);
+    const kept = save.all();
+    if (Object.keys(kept).length) report.save = kept;
     if (unknown.size) warnings.push(`unknown key codes in the input, pressed anyway: ${[...unknown].join(', ')} (see KeyboardEvent.code)`);
   } catch (err) {
     // Whatever was playing stops (and lets go of its physics world) before the error goes up.
@@ -275,6 +289,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     input.gamepadSource = savedPads;
     input.reset();
     ui.reset();
+    clearTweens();
     input.setActions([]);
     Object.assign(console, { log: saved.log, info: saved.info, debug: saved.debug, warn: saved.warn, error: saved.error });
     Math.random = saved.random;

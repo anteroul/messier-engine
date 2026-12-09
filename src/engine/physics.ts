@@ -1106,7 +1106,8 @@ function notify<K extends 'onCollisionEnter' | 'onCollisionExit' | 'onTriggerEnt
   for (const b of obj.getComponents(Behaviour)) {
     if (!b.isActiveAndEnabled || b._failed) continue;
     try {
-      (b[hook] as (a: typeof arg) => void)(arg);
+      const result: unknown = (b[hook] as (a: typeof arg) => unknown)(arg);
+      if (result instanceof Promise) result.catch((err: unknown) => b._fail(err, hook));
     } catch (err) {
       b._fail(err, hook);
     }

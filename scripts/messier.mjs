@@ -24,11 +24,12 @@ const USAGE = `Usage: messier <command> [folder] [options]   (folder: the projec
           that don't compile or type-check, scenes that load with warnings, build settings, input actions.
   info [folder] [--json]
           The project: scenes (which starts, which are in the build), scripts and their status, assets, build title.
-  run [folder] [--scene <name>] [--seconds <s> | --frames <n>] [--input <file.json>] [--watch <path>]… [--seed <n>] [--json]
+  run [folder] [--scene <name>] [--seconds <s> | --frames <n>] [--input <file.json>] [--watch <path>]… [--seed <n>] [--save <file.json>] [--json]
           Plays a scene headlessly (default: the start scene, 3 s) and reports script errors, console output and where
           objects ended up (the watched ones, or the top-level ones). --input is a JSON list of
           { "time": 1.5, "down": ["KeyW"] } / { "frame": 90, "up": ["KeyW"] } steps; they can also press gamepad
-          buttons ("GamepadSouth"), move "sticks", "triggers" and the "mouse", and add "touches". Exits 1 if a
+          buttons ("GamepadSouth"), move "sticks", "triggers" and the "mouse", and add "touches". --save is a JSON
+          object of save data the game starts with; the report shows what it holds at the end. Exits 1 if a
           script threw.
   screenshot [folder] [--scene <name>] [--out <file.png>] [--width <px>] [--height <px>] [--seconds <s>] [--input <file.json>]
           Renders a scene through its camera into a PNG (default <scene>.png), after playing it for --seconds. Needs a
@@ -49,7 +50,7 @@ const COMMANDS = {
   new: { flags: ['--name', '--template'], switches: [], positional: [1, 1] },
   check: { flags: [], switches: ['--json', '--no-typecheck'], positional: [0, 1] },
   info: { flags: [], switches: ['--json'], positional: [0, 1] },
-  run: { flags: ['--scene', '--seconds', '--frames', '--input', '--watch', '--seed'], switches: ['--json'], positional: [0, 1] },
+  run: { flags: ['--scene', '--seconds', '--frames', '--input', '--watch', '--seed', '--save'], switches: ['--json'], positional: [0, 1] },
   screenshot: { flags: ['--scene', '--out', '--width', '--height', '--seconds', '--input'], switches: [], positional: [0, 1] },
   build: { flags: ['--out'], switches: [], positional: [0, 1] },
   tool: { flags: [], switches: ['--list'], positional: [0, 3] },
@@ -147,6 +148,7 @@ async function run() {
     input: flags['--input'] ? readInput(flags['--input']) : undefined,
     watch: flags['--watch'],
     seed: numberFlag('--seed'),
+    save: flags['--save'] ? readSave(flags['--save']) : undefined,
   };
   const { report, scene } = await cli.runScene(runSource(session), entry, opts);
   scene.setRunning(false);
@@ -302,6 +304,17 @@ function looksLikeJSON(s) {
   return /^\s*[{[]/.test(s);
 }
 
+function readSave(file) {
+  let data;
+  try {
+    data = JSON.parse(readFileSync(resolve(file), 'utf8'));
+  } catch (err) {
+    fail(`can't read ${file}: ${err.message}`);
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(`${file} must hold a JSON object of save keys and values`);
+  return data;
+}
+
 function readInput(file) {
   let steps;
   try {
@@ -357,6 +370,10 @@ function formatRun(r) {
   for (const o of r.objects) {
     if (o.error) lines.push(`  ${o.ref}: ${o.error}`);
     else lines.push(`  ${o.ref} at ${v(o.position)}${o.startPosition ? ` (from ${v(o.startPosition)})` : ''}${o.velocity ? `, moving ${v(o.velocity)}` : ''}${o.active === false ? ', inactive' : ''}`);
+  }
+  if (r.save) {
+    lines.push('Save data:');
+    for (const [k, v] of Object.entries(r.save)) lines.push(`  ${k}: ${JSON.stringify(v)}`);
   }
   for (const w of r.warnings ?? []) lines.push(`warning: ${w}`);
   return lines.join('\n');

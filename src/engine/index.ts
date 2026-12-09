@@ -27,6 +27,8 @@ export * from './audioBus';
 export * from './audioSource';
 export * from './signal';
 export * from './time';
+export * from './tween';
+export * from './saveData';
 export * from './scripting';
 export * from './typescript';
 export * from './physics';

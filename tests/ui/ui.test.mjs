@@ -433,6 +433,17 @@ check('play simulates rigid bodies', Math.abs(fallen - 0.5) < 0.05, `y=${fallen.
 await page.screenshot({ path: `${OUT}/ui-playing.png` });
 check('play runs scripts', (await state(() => window.engine.scene.findByName('Empty').transform.position[1])) > 0.5);
 check('play looks through the scene camera', (await state(() => window.engine.viewObject?.name)) === 'Main Camera');
+// Engine.step runs a behaviour's tweens and timers while playing.
+const tweened = await state(async () => {
+  const obj = window.engine.scene.findByName('Spinning Cube');
+  const b = obj.components.find((c) => typeof c.tween === 'function');
+  let fired = false;
+  b.tween(obj.transform, { scale: [2, 2, 2] }, 0.2, { ease: 'linear' });
+  b.after(0.1, () => (fired = true));
+  await new Promise((r) => setTimeout(r, 600));
+  return { scale: [...obj.transform.scale], fired };
+});
+check('play runs a behaviour\'s tweens and timers', tweened.fired && tweened.scale.every((v) => Math.abs(v - 2) < 1e-6), JSON.stringify(tweened));
 await page.click('[data-action="play"]');
 await sleep(50);
 check('stop returns to the editor camera', (await state(() => window.engine.viewObject)) === null);
@@ -723,6 +734,19 @@ const busOption = await state(() => {
   return options;
 });
 check('an Audio Source offers the project\'s buses', busOption.join() === 'Master,music', busOption.join());
+
+// ☰ → Clear Save Data: forgets what this project's game saved while played here, and only that.
+const savedKeys = await state(() => {
+  window.save.set('best', 99);
+  localStorage.setItem('messier.save/editor/Another/best', '1');
+  return Object.keys(localStorage).filter((k) => k.startsWith('messier.save/')).sort();
+});
+await page.click('.file-menu summary');
+await page.click('[data-action="clear-save"]');
+await sleep(50);
+const afterClear = await state(() => ({ keys: window.save.keys(), stored: Object.keys(localStorage).filter((k) => k.startsWith('messier.save/')) }));
+check('Clear Save Data forgets this project\'s save data', savedKeys.join() === 'messier.save/editor/Another/best,messier.save/editor/Demo/best' && !afterClear.keys.length && afterClear.stored.join() === 'messier.save/editor/Another/best', JSON.stringify({ savedKeys, afterClear }));
+await state(() => localStorage.removeItem('messier.save/editor/Another/best'));
 
 await state(() => {
   const ed = window.editor;

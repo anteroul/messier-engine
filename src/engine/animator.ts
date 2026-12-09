@@ -634,7 +634,8 @@ export class Animator extends Component {
       const fn = (b as unknown as Record<string, unknown>)[f.name];
       if (typeof fn !== 'function' || !b.isActiveAndEnabled || b._failed) continue;
       try {
-        (fn as (arg?: number | string) => void).call(b, f.arg);
+        const result: unknown = (fn as (arg?: number | string) => unknown).call(b, f.arg);
+        if (result instanceof Promise) result.catch((err: unknown) => b._fail(err, f.name));
       } catch (err) {
         b._fail(err, f.name);
       }

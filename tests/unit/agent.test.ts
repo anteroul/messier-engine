@@ -407,6 +407,28 @@ export default class ChunkProbe extends Script {
 
   const plain = await s.call(t('run_scene'), { seconds: 0.1 });
   check('a run without gamepad steps has no gamepad', !JSON.parse(plain.text).log?.length && !(await s.call(t('run_scene'), { seconds: 0.1, input: [{ frame: 0, down: ['Space'] }] })).text.includes('Scripted'));
+
+  // A run starts with the save data it's given and reports what's saved at the end; a script's timers and tweens run.
+  const saver = `import { Script, save } from 'messier';
+
+export default class Saver extends Script {
+  start() {
+    save.set('runs', save.get('runs', 0) + 1);
+    this.tween(this.transform, { position: [0, 2, 0] }, 0.2, { ease: 'linear' });
+    this.after(0.1, () => console.log('after ' + save.get('runs', 0)));
+  }
+}
+`;
+  check('a script using save data, a timer and a tween compiles', !(await s.call(t('write_script'), { name: 'Saver', source: saver })).isError);
+  await s.call(t('create_object'), { name: 'Saved' });
+  await s.call(t('add_behaviour'), { object: 'Saved', behaviour: 'Saver' });
+  const saved = JSON.parse((await s.call(t('run_scene'), { seconds: 0.5, save: '{"runs": 41}', watch: ['Saved'] })).text);
+  eq('the save data it was given, and what it holds at the end', saved.save, { runs: 42 });
+  check('the timer fired and the tween moved the object', saved.log.some((l: { message: string }) => l.message === 'after 42') && Math.abs(saved.objects[0].position[1] - 2) < 1e-6, JSON.stringify(saved));
+  const badSave = await s.call(t('run_scene'), { seconds: 0.1, save: '[1, 2]' });
+  check('save must be a JSON object', !!badSave.isError && badSave.text.startsWith('save must be'), badSave.text);
+  eq('runs don\'t share save data', JSON.parse((await s.call(t('run_scene'), { seconds: 0.1 })).text).save, { runs: 1 });
+  await s.call(t('delete_objects'), { objects: ['Saved'] });
 }
 
 // ---- the MCP server: handshake, tool list, calls, errors
