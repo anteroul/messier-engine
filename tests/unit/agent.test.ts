@@ -311,6 +311,23 @@ export default class Player extends Script {
   const after = JSON.parse((await s.call(t('get_input_actions'), {})).text).actions.map((a: { name: string }) => a.name);
   check('an action added outside shows up', after.includes('dash'), after.join());
 
+  // Mixer buses: the tools keep them in project.json; an Audio Source names its bus.
+  eq('no buses yet', JSON.parse((await s.call(t('get_audio_buses'), {})).text).buses, []);
+  const music = await s.call(t('set_audio_bus'), { name: 'music', volume: 0.6, lowpass: 1500 });
+  check('set_audio_bus sets one up', !music.isError && JSON.parse(music.text).created === true, music.text);
+  eq('saved to project.json', (await manifest()).audio, { buses: [{ name: 'music', volume: 0.6, muted: false, lowpass: 1500 }] });
+  await s.call(t('set_audio_bus'), { name: 'music', muted: true });
+  eq('changing one keeps what it was not given', (await manifest()).audio.buses[0], { name: 'music', volume: 0.6, muted: true, lowpass: 1500 });
+  check('a bus needs a name', !!(await s.call(t('set_audio_bus'), { name: ' ' })).isError);
+  await s.call(t('create_object'), { name: 'Speaker' });
+  const speaker = await s.call(t('set_audio_source'), { object: 'Speaker', bus: 'music' });
+  check('set_audio_source takes a bus', !speaker.isError, speaker.text);
+  const described = JSON.parse((await s.call(t('get_objects'), { objects: ['Speaker'] })).text);
+  check('and get_objects shows it', JSON.stringify(described).includes('"bus":"music"'), JSON.stringify(described));
+  const removedBus = await s.call(t('remove_audio_bus'), { name: 'music' });
+  check('remove_audio_bus', !removedBus.isError && !('audio' in (await manifest())), removedBus.text);
+  check('removing one that is not there fails', !!(await s.call(t('remove_audio_bus'), { name: 'music' })).isError);
+
   // A script reads actions, touches and an analog trigger; a run plays them with a scripted gamepad.
   const script = `import { Script, input } from 'messier';
 export default class Pad extends Script {

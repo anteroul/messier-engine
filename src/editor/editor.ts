@@ -94,6 +94,7 @@ import { TimelinePanel } from './timeline';
 import { bindPanelResizing } from './resize';
 import { bindGamepads, bindPointer } from '../inputBinding';
 import { InputDialog } from './inputDialog';
+import { MixerDialog } from './mixerDialog';
 import { AssistantPanel } from './assistant/panel';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
@@ -149,6 +150,7 @@ export class Editor {
   /** File → Build: which scenes go in a game, and the export. */
   readonly build: BuildDialog;
   readonly inputDialog: InputDialog;
+  readonly mixerDialog: MixerDialog;
   readonly preferencesDialog = new PreferencesDialog();
   /** The viewport's profiler overlay (F2). */
   readonly profiler = new ProfilerPanel();
@@ -225,10 +227,12 @@ export class Editor {
       this.updateToolbar();
       if (this.build?.isOpen) this.build.refresh();
       this.inputDialog?.refresh();
+      this.mixerDialog?.refresh();
     };
     this.build = new BuildDialog(this);
     this.inputDialog = new InputDialog(this);
-    document.body.append(this.build.root, this.inputDialog.root, this.preferencesDialog.root);
+    this.mixerDialog = new MixerDialog(this);
+    document.body.append(this.build.root, this.inputDialog.root, this.mixerDialog.root, this.preferencesDialog.root);
     this.engine.showGrid = preferences.get().showGrid;
     audio.muted = preferences.get().muted; // before the toolbar exists
     this.applyPreferences(preferences.get());
@@ -1995,10 +1999,11 @@ export class Editor {
         return;
       }
       // The dialogs are modal: no scene shortcuts behind them.
-      if (this.build.isOpen || this.inputDialog.isOpen || this.preferencesDialog.isOpen) {
+      if (this.build.isOpen || this.inputDialog.isOpen || this.mixerDialog.isOpen || this.preferencesDialog.isOpen) {
         if (e.code === 'Escape') {
           this.build.close();
           this.inputDialog.close();
+          this.mixerDialog.close();
           this.preferencesDialog.close();
         }
         return;
@@ -2142,6 +2147,7 @@ export class Editor {
       'delete-scene': () => void this.project.deleteScene(this.project.sceneId),
       'build-settings': () => this.build.open(),
       'input-settings': () => this.inputDialog.open(),
+      'mixer-settings': () => this.mixerDialog.open(),
       preferences: () => this.preferencesDialog.open(),
       help: () => (this.ui.help.hidden = !this.ui.help.hidden),
       'view-scene': () => this.setView('scene'),

@@ -6,7 +6,7 @@ import type { Scene } from './scene';
 /** Fields saved with a scene (the clip is saved as a ref). Keep in sync with clone(). */
 export const AUDIO_SOURCE_FIELDS = ['volume', 'pitch', 'loop', 'playOnStart', 'spatial', 'minDistance', 'maxDistance'] as const;
 
-type AudioSourceInit = Partial<Pick<AudioSource, (typeof AUDIO_SOURCE_FIELDS)[number] | 'clip'>>;
+type AudioSourceInit = Partial<Pick<AudioSource, (typeof AUDIO_SOURCE_FIELDS)[number] | 'clip' | 'bus'>>;
 
 /**
  * Plays a clip from its object. Sounds only play while the scene runs (Play in the editor, or a built game), and stop
@@ -27,6 +27,8 @@ export class AudioSource extends Component {
   /** Spatial: full volume up to this distance, fading to silence at maxDistance. */
   minDistance = 2;
   maxDistance = 40;
+  /** The mixer bus it plays through (`audio.bus(name)`: music, sfx…); empty: straight to the master volume. Saved when set. */
+  bus = '';
 
   _voice: AudioVoice | null = null;
   _autoplayed = false;
@@ -65,6 +67,7 @@ export class AudioSource extends Component {
       pitch: this.pitch,
       loop,
       owner: this,
+      ...(this.bus ? { bus: this.bus } : {}),
       ...(this.spatial ? { position: this.transform.worldPosition, minDistance: this.minDistance, maxDistance: this.maxDistance } : {}),
     });
   }

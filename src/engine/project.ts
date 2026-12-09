@@ -11,6 +11,7 @@ import { isAnimFile, readAnimationClip } from './animFile';
 import { isPrefabFile, readPrefab, type PrefabData } from './prefab';
 import { isObject } from './data';
 import { copyAction, inputSettingsJSON, readInputSettings, type InputSettings } from './inputActions';
+import { audioSettingsJSON, readAudioSettings, type AudioSettings } from './audioBus';
 
 // A project is a set of scenes plus the scripts and imported assets they share. On disk it is a folder (see
 // projectFolder.ts). Packed, as a built game carries it (and as single-file projects were saved before project
@@ -78,6 +79,8 @@ export interface ProjectManifest {
   build: BuildSettings;
   /** Left out when the project has no input actions of its own. */
   input?: InputSettings;
+  /** The mixer's buses; left out when it has none. */
+  audio?: AudioSettings;
   assets: AssetEntry[];
 }
 
@@ -89,6 +92,8 @@ export class Project {
   build: BuildSettings = { title: '', scenes: [] };
   /** The project's input actions, on top of the built-in ones (see inputActions.ts). */
   input: InputSettings = { actions: [] };
+  /** The project's mixer buses (see audioBus.ts). */
+  audio: AudioSettings = { buses: [] };
   /**
    * Imported files. Kept in memory even when no scene uses them anymore (undo
    * can bring the objects back); only referenced assets are written out.
@@ -131,6 +136,7 @@ export class Project {
     p.scripts = this.scripts.map((s) => ({ ...s }));
     p.build = { title: this.build.title, scenes: p.scenes.map((s) => ({ id: s.id, enabled: true })) };
     p.input = { actions: this.input.actions.map(copyAction) };
+    p.audio = { buses: this.audio.buses.map((b) => ({ ...b })) };
     const ids = this.usedAssetIds(p.scenes);
     p.assets = this.assets.filter((a) => ids.has(a.id));
     return p;
@@ -195,6 +201,7 @@ export class Project {
   /** The JSON part without file offsets. Cheap to compare for change detection. */
   manifest(): ProjectManifest {
     const input = inputSettingsJSON(this.input);
+    const audio = audioSettingsJSON(this.audio);
     return {
       format: PROJECT_FORMAT,
       version: PROJECT_VERSION,
@@ -204,6 +211,7 @@ export class Project {
       scripts: this.scripts,
       build: this.build,
       ...(input ? { input } : {}),
+      ...(audio ? { audio } : {}),
       assets: this.referencedAssets().map((a) => ({
         id: a.id,
         name: a.name,
@@ -296,6 +304,7 @@ export class Project {
       }
     }
     p.input = readInputSettings(json.input);
+    p.audio = readAudioSettings(json.audio);
     for (const a of Array.isArray(json.assets) ? json.assets : []) {
       if (!isObject(a) || typeof a.id !== 'string' || !Array.isArray(a.files)) continue;
       const entry: AssetEntry = { id: a.id, name: typeof a.name === 'string' ? a.name : a.id, files: [] };

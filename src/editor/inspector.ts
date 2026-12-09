@@ -1035,8 +1035,12 @@ export class InspectorPanel {
       src.spatial = v;
       this.refresh();
     });
-    s.body.append(clipRow, volume.row, pitch.row, loop.row, onStart.row, spatial.row);
-    this.add(volume.binding, pitch.binding, loop.binding, onStart.binding, spatial.binding);
+    // The project's buses (☰ → Audio Mixer…); a name that isn't set up stays listed, so it's visible.
+    const busNames = [...new Set(['', ...ed.project.project.audio.buses.map((b) => b.name), src.bus])];
+    const bus = selectRow('Bus', busNames, () => src.bus, (v) => (src.bus = v), (o) => o || 'Master');
+    bus.row.title = 'The mixer bus it plays through (☰ → Audio Mixer… sets their volumes)';
+    s.body.append(clipRow, volume.row, pitch.row, loop.row, onStart.row, spatial.row, bus.row);
+    this.add(volume.binding, pitch.binding, loop.binding, onStart.binding, spatial.binding, bus.binding);
     if (src.spatial) {
       const min = numberRow('Min distance', () => src.minDistance, (v) => (src.minDistance = Math.min(v, src.maxDistance)), { step: 0.5, min: 0.01, max: 10000 });
       const max = numberRow('Max distance', () => src.maxDistance, (v) => (src.maxDistance = Math.max(v, src.minDistance)), { step: 1, min: 0.02, max: 10000 });

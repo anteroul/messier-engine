@@ -83,7 +83,7 @@ export interface ObjectData {
   /** Shape2D fields plus `points` (flat x, y list). */
   shape2d?: Json;
   text2d?: Json;
-  /** AudioSource fields plus `clip` (a ClipRef). */
+  /** AudioSource fields plus `clip` (a ClipRef) and, when it has one, `bus`. */
   audioSource?: Json;
   /** Animator fields plus `clips` (refs to imported models' animations) and, with a state machine, `parameters` and `layers`. */
   animator?: Json;
@@ -444,6 +444,7 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   const source = o.getComponent(AudioSource);
   if (source) {
     d.audioSource = pickData(source, AUDIO_SOURCE_FIELDS);
+    if (source.bus) d.audioSource.bus = source.bus;
     const ref = source.clip?.ref;
     if (ref) d.audioSource.clip = 'sfx' in ref ? { sfx: [...ref.sfx] } : { asset: ref.asset, index: ref.index };
     else if (source.clip) warnings.push(`${o.name}: sound "${source.clip.name}" was created at runtime and can't be saved`);
@@ -628,6 +629,7 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   if (isObject(d.sceneStreamer)) o.attachComponent(assignKnown(new SceneStreamer(), d.sceneStreamer, STREAMER_FIELDS));
   if (isObject(d.audioSource)) {
     const src = assignKnown(new AudioSource(), d.audioSource, AUDIO_SOURCE_FIELDS);
+    if (typeof d.audioSource.bus === 'string') src.bus = d.audioSource.bus.trim();
     if (d.audioSource.clip !== undefined) {
       src.clip = isClipRef(d.audioSource.clip) ? (res.clip?.(d.audioSource.clip) ?? null) : null;
       if (!src.clip) warnings.push(`${o.name}: sound not found`);

@@ -253,7 +253,12 @@ Engine.step(dt)                         src/engine/engine.ts
   `Asset` whose first file has an audio extension; decoded with an `OfflineAudioContext`). `AudioSource` is a plain
   component; `Engine.step` runs `updateAudioSources()` (`playOnStart` each time a source becomes live, live
   volume/pitch) and `audio.update()` (listener at the rendered camera, voices follow their owner, and voices whose
-  owner isn't live in the running active scene stop). `setPlaying(false)` calls `audio.stopAll()`.
+  owner isn't live in the running active scene stop). `setPlaying(false)` calls `audio.stopAll()`. Mixer buses
+  (`audioBus.ts`): `audio.bus(name)` makes one on first use; once the context exists it's a low-pass `BiquadFilterNode`
+  into a `GainNode` into the master, and a voice with a bus (`PlayOptions.bus`, `AudioSource.bus`, saved only when set)
+  connects to its filter. A bus change applies to its own nodes only (`applyBus`), so a fade elsewhere (scheduled on
+  the audio clock) carries on; solo and `setBuses()` (the project's `audio.buses` from project.json, applied on load
+  like input actions) apply to all.
 - **Input** (`input.ts`, `gamepad.ts`, `inputActions.ts`): the `input` singleton holds keyboard state by
   `KeyboardEvent.code`, and mouse buttons (`Mouse*`) and gamepad controls (`Gamepad*`) as codes in the same sets. The
   engine never listens to the DOM. The editor forwards keydown/keyup in `bindKeyboard()`; the mouse and touches go
@@ -694,14 +699,14 @@ frame changes.
 **Change the agent tools, the MCP server or the assistant.** `src/agent/` (engine-only) is the command layer both use:
 `tools.ts` (every tool validates its input against its schema and records its changes in a `ChangeSet`, so a failed call
 changes nothing), `fields.ts` (what each component's `set_…` tool takes: keep it in step with the engine's `*_FIELDS`
-lists; `tests/unit/agent.test.ts` fails otherwise), `describe.ts` (paths like `Player/Body`, `Cube[1]`, `#id`) and
-`inputTools.ts` (the project's input actions, through `AgentHost.inputActions`/`setInputActions`). `src/cli/session.ts`
-runs them on a project folder (saving a changed scene, refusing to save one whose references didn't load unless
-`force`), `mcp.ts` speaks the protocol (stdout carries only JSON-RPC; scripts/messier.mjs sends the console to stderr).
-The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` + SSE; keep the conversation
-append-only and send each provider's replies back unchanged, thinking signatures and all), `editorHost.ts` (one undo
-step per tool call, no changes during Play), `panel.ts`. `tests/unit/assistant.test.ts` covers the wire formats;
-`test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
+lists; `tests/unit/agent.test.ts` fails otherwise), `describe.ts` (paths like `Player/Body`, `Cube[1]`, `#id`),
+`inputTools.ts` (the project's input actions, through `AgentHost.inputActions`/`setInputActions`) and `audioTools.ts`
+(its mixer buses, `audioBuses`/`setAudioBuses`). `src/cli/session.ts` runs them on a project folder (saving a changed
+scene, refusing to save one whose references didn't load unless `force`), `mcp.ts` speaks the protocol (stdout carries
+only JSON-RPC; scripts/messier.mjs sends the console to stderr). The editor's assistant is `src/editor/assistant/`:
+provider adapters (raw `fetch` + SSE; keep the conversation append-only and send each provider's replies back unchanged,
+thinking signatures and all), `editorHost.ts` (one undo step per tool call, no changes during Play), `panel.ts`.
+`tests/unit/assistant.test.ts` covers the wire formats; `test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
 
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use

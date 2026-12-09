@@ -93,6 +93,14 @@ async function sampleProject(): Promise<Project> {
   eq('and reads them back', [project.input.actions, warnings], [p.input.actions, []]);
   const packed = Project.decode(p.encode());
   eq('the packed form keeps them (built games use it)', packed.input.actions, p.input.actions);
+  // The mixer's buses travel the same way.
+  p.audio.buses = [{ name: 'music', volume: 0.5, muted: false, lowpass: 0 }];
+  const io3 = new MemoryFolder();
+  await writeProjectFolder(io3, p);
+  eq('and so do the mixer buses', [(await loadProjectFolder(io3)).project.audio.buses, Project.decode(p.encode()).audio.buses, p.subset(p.buildScenes()).audio.buses], [
+    p.audio.buses, p.audio.buses, p.audio.buses,
+  ]);
+  p.audio.buses = [];
   const built = p.subset(p.buildScenes());
   eq('so does the build subset', built.input.actions, p.input.actions);
   built.input.actions[0] = { name: 'x', type: 'button', controls: [] };

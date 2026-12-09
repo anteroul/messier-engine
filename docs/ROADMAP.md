@@ -52,7 +52,7 @@ item to its design doc in `docs/design/` when it has one.
 - [x] GPU particles + editor
 - [x] Game UI system
 - [x] Async loading + scene streaming
-- [ ] Audio mixer + buses
+- [x] Audio mixer + buses
 - [ ] Save data, tweens, timers
 - [ ] Navmesh + pathfinding
 

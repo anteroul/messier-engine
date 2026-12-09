@@ -3,8 +3,19 @@
 
 class Param {
   value: number;
+  /** Automation scheduled since the last cancel: `[kind, value, time]`. */
+  events: [kind: string, value: number, time: number][] = [];
   constructor(v = 0) {
     this.value = v;
+  }
+  setValueAtTime(v: number, t: number): void {
+    this.events.push(['set', v, t]);
+  }
+  linearRampToValueAtTime(v: number, t: number): void {
+    this.events.push(['ramp', v, t]);
+  }
+  cancelScheduledValues(): void {
+    this.events = [];
   }
 }
 
@@ -87,6 +98,12 @@ export class FakeAudioContext {
   }
   createDynamicsCompressor() {
     return new Node();
+  }
+  filters: { type: string; frequency: Param; Q: Param }[] = [];
+  createBiquadFilter() {
+    const f = Object.assign(new Node(), { type: 'lowpass', frequency: new Param(350), Q: new Param(1) });
+    this.filters.push(f);
+    return f;
   }
   createPanner() {
     const p = new FakePanner();

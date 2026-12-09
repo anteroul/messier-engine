@@ -23,6 +23,7 @@ export * from './gamepad';
 export * from './sfx';
 export * from './audioClip';
 export * from './audio';
+export * from './audioBus';
 export * from './audioSource';
 export * from './signal';
 export * from './time';

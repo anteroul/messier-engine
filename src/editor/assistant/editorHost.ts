@@ -3,7 +3,8 @@
 // (they'd go to the play copy and vanish at Stop). Adds a screenshot tool, rendered offscreen from the editor's view
 // or the game camera.
 import {
-  AudioSource, Camera, GameObject, copyAction, input, instantiatePrefab, ScriptAsset, Script, type AudioClip, type InputAction, type Mesh, type Texture,
+  AudioSource, Camera, GameObject, audio, copyAction, input, instantiatePrefab, ScriptAsset, Script, type AudioClip, type BusSettings, type InputAction, type Mesh,
+  type Texture,
 } from '../../engine';
 import type { ChangeSet } from '../../agent/changes';
 import { objectRef } from '../../agent/describe';
@@ -103,7 +104,22 @@ export class EditorAgent {
         })),
       inputActions: () => pm.project.input.actions.map(copyAction),
       setInputActions: (actions, changes) => this.setInputActions(actions, changes),
+      audioBuses: () => pm.project.audio.buses.map((b) => ({ ...b })),
+      setAudioBuses: (buses, changes) => this.setAudioBuses(buses, changes),
     };
+  }
+
+  /** The project's mixer buses, heard at once (the mixer dialog shows them through the project's change). */
+  private setAudioBuses(buses: BusSettings[], changes: ChangeSet): void {
+    const pm = this.editor.project;
+    const before = pm.project.audio.buses;
+    const apply = (list: BusSettings[]) => {
+      pm.project.audio = { buses: list.map((b) => ({ ...b })) };
+      audio.setBuses(pm.project.audio.buses);
+      pm.markChanged();
+    };
+    changes.custom(() => apply(buses), () => apply(before));
+    apply(buses);
   }
 
   /** The project's input actions, in use at once (the Input dialog shows them through the project's change). */

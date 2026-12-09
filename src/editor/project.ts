@@ -17,6 +17,7 @@ import {
   fileName,
   fileStem,
   importAssetFile,
+  audio,
   input,
   isAssetPath,
   isAudioFile,
@@ -34,6 +35,7 @@ import {
   prefabText,
   readPrefab,
   readInputSettings,
+  readAudioSettings,
   upgradeSceneData,
   quat,
   readScene,
@@ -850,6 +852,7 @@ export class ProjectManager {
     this.watcher = null;
     this.project = project;
     input.setActions(project.input.actions);
+    audio.setBuses(project.audio.buses);
     this.resources = resources ?? new ProjectResources(project);
     this.folder = folder?.io ?? null;
     this.folderHandle = folder?.handle ?? null;
@@ -1070,7 +1073,7 @@ export class ProjectManager {
         const raw = decode(await io.read('project.json'));
         const json: unknown = JSON.parse(raw);
         if (raw !== this.written.get('project.json') && typeof json === 'object' && json) {
-          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown }; input?: unknown };
+          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown }; input?: unknown; audio?: unknown };
           if (typeof m.name === 'string') this.project.name = m.name;
           if (m.build && typeof m.build.title === 'string') this.project.build.title = m.build.title;
           if (m.build && Array.isArray(m.build.scenes)) {
@@ -1080,6 +1083,8 @@ export class ProjectManager {
           }
           this.project.input = readInputSettings(m.input, warnings);
           input.setActions(this.project.input.actions);
+          this.project.audio = readAudioSettings(m.audio, warnings);
+          audio.setBuses(this.project.audio.buses);
           this.written.set('project.json', manifestText(this.project));
         }
       } catch (err) {
