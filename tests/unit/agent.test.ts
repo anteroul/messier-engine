@@ -40,6 +40,9 @@ const tool = (name: string): AgentTool => SCENE_TOOLS.find((t) => t.name === nam
   const settings = Object.keys(serializeScene(full).settings).filter((k) => !['sky', 'post', 'physics'].includes(k));
   eq('scene settings', SCENE_FIELDS.map((f) => f.key), settings);
   check('audio source fields', COMPONENTS.find((c) => c.key === 'audioSource')!.saved === AUDIO_SOURCE_FIELDS);
+  // A project session adds `scene` (and `force`) to scoped tools' inputs: a field of that name would be lost.
+  const shadowed = SCENE_TOOLS.filter((t) => t.scoped && ('scene' in t.input.properties || 'force' in t.input.properties)).map((t) => t.name);
+  eq('no scoped tool has an input named scene or force', shadowed, []);
   // Every component's default values are valid input for its own tool: the schemas describe what the engine holds.
   const o = new GameObject('Probe');
   const bad: string[] = [];
@@ -365,6 +368,25 @@ export default class Clicky extends Script {
     ],
   });
   eq('a scripted click on the button reaches its script, one elsewhere the game', JSON.parse(clicked.text).log.map((l: { message: string }) => l.message), ['clicked', 'game click']);
+
+  // Streaming: a SceneStreamer in Main brings Chunk in while the camera is near; its objects' scripts start.
+  check('a chunk scene', !(await s.call(t('create_scene'), { name: 'Chunk', template: 'empty' })).isError);
+  const probe = `import { Script } from 'messier';
+export default class ChunkProbe extends Script {
+  start() {
+    console.log('chunk in', this.object.name, this.object.parent?.name);
+  }
+}
+`;
+  check('its probe compiles', !(await s.call(t('write_script'), { name: 'ChunkProbe', source: probe })).isError);
+  await s.call(t('create_object'), { scene: 'Chunk', name: 'Rock' });
+  await s.call(t('add_behaviour'), { scene: 'Chunk', object: 'Rock', behaviour: 'ChunkProbe' });
+  await s.call(t('create_object'), { name: 'Zone' });
+  const streamerSet = await s.call(t('set_scene_streamer'), { object: 'Zone', sceneName: 'Chunk', radius: 100 });
+  check('set_scene_streamer', !streamerSet.isError, streamerSet.text);
+  const streamed = JSON.parse((await s.call(t('run_scene'), { seconds: 0.2 })).text);
+  check('a run streams the chunk in near the camera, under a root named after it', streamed.log.some((l: { message: string }) => l.message === 'chunk in Rock Chunk'), JSON.stringify(streamed.log));
+  await s.call(t('remove_component'), { object: 'Zone', component: 'sceneStreamer' });
 
   const plain = await s.call(t('run_scene'), { seconds: 0.1 });
   check('a run without gamepad steps has no gamepad', !JSON.parse(plain.text).log?.length && !(await s.call(t('run_scene'), { seconds: 0.1, input: [{ frame: 0, down: ['Space'] }] })).text.includes('Scripted'));

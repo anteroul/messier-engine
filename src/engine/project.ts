@@ -342,13 +342,15 @@ export class ProjectResources implements SceneResources, PrefabSource {
 
   /**
    * Loads the assets `data` references that aren't loaded yet, and those of every prefab (a script may instantiate
-   * any of them). Failures become warnings.
+   * any of them). Failures become warnings. `progress` hears the fraction of them done, 0…1.
    */
-  async prepare(data: SceneData, warnings: string[] = []): Promise<void> {
+  async prepare(data: SceneData, warnings: string[] = [], progress?: (fraction: number) => void): Promise<void> {
     const ids = this.project.usedAssetIds([]);
     for (const id of sceneAssetIds(data)) ids.add(id);
     const pending = [...this.project.withDependencies(ids)].filter((id) => !this.has(id) && !this.project.prefabData(id));
-    await Promise.all(pending.map((id) => this.load(id, warnings)));
+    let done = 0;
+    progress?.(pending.length ? 0 : 1);
+    await Promise.all(pending.map((id) => this.load(id, warnings).finally(() => progress?.(++done / pending.length))));
   }
 
   /** Whether the asset was loaded (or tried and failed). */
@@ -406,9 +408,12 @@ export class ProjectResources implements SceneResources, PrefabSource {
     return this.assets.get(assetId)?.model ?? null;
   }
 
-  /** A new Scene holding `entry`'s objects, with `scripts` as its library (load the project's scripts into it first). */
-  async instantiate(entry: ProjectScene, scripts: ScriptLibrary, warnings: string[] = []): Promise<Scene> {
-    await this.prepare(entry.data, warnings);
+  /**
+   * A new Scene holding `entry`'s objects, with `scripts` as its library (load the project's scripts into it first).
+   * `progress` hears how much of its assets are loaded, 0…1.
+   */
+  async instantiate(entry: ProjectScene, scripts: ScriptLibrary, warnings: string[] = [], progress?: (fraction: number) => void): Promise<Scene> {
+    await this.prepare(entry.data, warnings, progress);
     const scene = new Scene(scripts);
     scene.prefabs = this;
     applySceneData(scene, entry.data, this, warnings);

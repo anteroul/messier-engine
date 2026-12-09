@@ -16,6 +16,7 @@ import { ANCHORS_2D, Shape2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, SPACES_2D, Text2D,
 import { SKY_MODES } from '../engine/sky';
 import { WATER_FIELDS, WaterVolume } from '../engine/water';
 import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
+import { STREAMER_FIELDS, SceneStreamer } from '../engine/streaming';
 import {
   BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle,
   VirtualStick,
@@ -493,6 +494,23 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     ],
     get: (o) => o.getComponent(Layout2D),
     create: () => new Layout2D(),
+  },
+  {
+    key: 'sceneStreamer',
+    tool: 'set_scene_streamer',
+    title: 'Scene Streamer',
+    description:
+      "Streams a scene of the build in around the object: while the game runs, it's loaded into the running scene (under an object named " +
+      "after it, at this object's position) when the target comes within radius, and unloaded when the target is a quarter further away. " +
+      'Split a big level into chunk scenes and place a streamer for each.',
+    saved: STREAMER_FIELDS,
+    fields: [
+      f('sceneName', 'string', 'The build scene to stream in, by name'),
+      f('radius', 'number', 'How near the target comes before it loads (meters)', positive),
+      f('target', 'string', 'The object whose distance counts, by name (the player); empty: the active camera'),
+    ],
+    get: (o) => o.getComponent(SceneStreamer),
+    create: () => new SceneStreamer(),
   },
   {
     key: 'audioSource',

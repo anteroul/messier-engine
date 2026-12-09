@@ -44,14 +44,15 @@ async function main(): Promise<void> {
   const resources = new ProjectResources(project);
   sceneManager.attach(engine, {
     names: project.scenes.map((s) => s.name),
-    load: async (index) => {
+    load: async (index, progress) => {
       const warnings: string[] = [];
-      const scene = await resources.instantiate(project.scenes[index], scripts, warnings);
+      const scene = await resources.instantiate(project.scenes[index], scripts, warnings, progress);
       for (const w of warnings) console.warn(w);
       return scene;
     },
   });
   bindInput(canvas);
+  showLoading(true);
   // The first load makes the scene active and running; it starts with Play already on.
   engine.setPlaying(true);
   if (!(await sceneManager.loadScene(0))) {
@@ -78,6 +79,32 @@ function bindInput(canvas: HTMLCanvasElement): void {
   canvas.addEventListener('pointerdown', () => canvas.focus());
   bindPointer(canvas);
   bindGamepads();
+}
+
+/**
+ * A progress bar while scenes load: at once for the first one, after a moment for later ones (a quick load shouldn't
+ * flash it).
+ */
+function showLoading(first: boolean): void {
+  const box = document.getElementById('loading');
+  const bar = box?.firstElementChild as HTMLElement | null;
+  if (!box || !bar) return;
+  let timer = 0;
+  const update = (fraction: number) => {
+    bar.style.width = `${Math.round(fraction * 100)}%`;
+    if (!sceneManager.isLoading) {
+      clearTimeout(timer);
+      timer = 0;
+      box.hidden = true;
+    } else if (box.hidden && !timer) {
+      timer = window.setTimeout(() => {
+        timer = 0;
+        if (sceneManager.isLoading) box.hidden = false;
+      }, first ? 0 : 300);
+      first = false;
+    }
+  };
+  sceneManager.loadProgress.connect(update);
 }
 
 function base64ToBytes(text: string): Uint8Array<ArrayBuffer> {

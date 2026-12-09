@@ -46,6 +46,7 @@ export * from './culling';
 export * from './batching';
 export * from './engine';
 export * from './sceneManager';
+export * from './streaming';
 export * from './loaders';
 export * from './serialize';
 export * from './prefab';

@@ -21,6 +21,7 @@ import {
   Slider,
   VirtualStick,
   Layout2D,
+  SceneStreamer,
   LAYOUT_ALIGNS,
   LAYOUT_DIRECTIONS,
   MAX_PARTICLES,
@@ -138,6 +139,7 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     'Knob color': 'virtualStick.knobColor',
   },
   'Layout 2D': { Spacing: 'layout2d.spacing' },
+  'Scene Streamer': { Radius: 'sceneStreamer.radius' },
   'Particle System': {
     Rate: 'particles.rate', Burst: 'particles.burst', Duration: 'particles.duration', Looping: 'particles.looping',
     'Play on start': 'particles.playOnStart', 'Max particles': 'particles.maxParticles', Radius: 'particles.radius',
@@ -600,6 +602,8 @@ export class InspectorPanel {
     if (stick) out.push(this.buildStick(stick));
     const layout = obj.getComponent(Layout2D);
     if (layout) out.push(this.buildLayout(layout));
+    const streamer = obj.getComponent(SceneStreamer);
+    if (streamer) out.push(this.buildStreamer(obj, streamer));
     const source = obj.getComponent(AudioSource);
     if (source) out.push(this.buildAudioSource(obj, source));
     const animator = obj.getComponent(Animator);
@@ -619,7 +623,7 @@ export class InspectorPanel {
     const scripts = ed.scene.scripts.scripts;
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source && joint && character && water && particles
+      source && joint && character && water && particles && streamer
         ? null
         : el('optgroup', { label: 'Components' }, [
             source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
@@ -627,6 +631,7 @@ export class InspectorPanel {
             character ? null : el('option', { value: 'character', text: 'Character Controller' }),
             water ? null : el('option', { value: 'water', text: 'Water Volume' }),
             particles ? null : el('option', { value: 'particles', text: 'Particle System' }),
+            streamer ? null : el('option', { value: 'streamer', text: 'Scene Streamer' }),
           ]),
       el('optgroup', { label: 'Built-in' }, Object.keys(BEHAVIOURS).map((k) => el('option', { value: `builtin:${k}`, text: k }))),
       el('optgroup', { label: 'Scripts' }, [
@@ -642,6 +647,7 @@ export class InspectorPanel {
       else if (v === 'character') ed.setCharacterController(obj, true);
       else if (v === 'water') ed.setWaterVolume(obj, true);
       else if (v === 'particles') ed.setParticleSystem(obj, true);
+      else if (v === 'streamer') ed.setSceneStreamer(obj, true);
       else if (v.startsWith('builtin:')) ed.addBehaviour(obj, createBehaviour(v.slice(8)));
       else if (v.startsWith('script:')) {
         const asset = scripts.find((sc) => `script:${sc.id}` === v);
@@ -940,6 +946,30 @@ export class InspectorPanel {
     s.body.append(radius.row, action.row, color.row, knob.row);
     this.add(radius.binding, action.binding, color.bindings, knob.bindings);
     s.body.append(el('p', { class: 'hint', text: 'Dragging it presses its action (a vector such as move) by how far it is pushed, for touch screens.' }));
+    return s.root;
+  }
+
+  private buildStreamer(obj: GameObject, st: SceneStreamer): HTMLElement {
+    const ed = this.editor;
+    const s = section('Scene Streamer', button('✕', () => ed.setSceneStreamer(obj, false), 'btn btn-small'));
+    const names = ed.project.project.scenes.map((sc) => sc.name);
+    // A name that isn't a scene (renamed, or typed by hand) stays listed, so it's visible.
+    const options = [...new Set(['', ...names, st.sceneName])];
+    const scene = selectRow('Scene', options, () => st.sceneName, (v) => (st.sceneName = v), (o) => o || '(none)');
+    const radius = numberRow('Radius', () => st.radius, (v) => (st.radius = v), { step: 1, min: 0 });
+    const target = textRow('Target', () => st.target, (v) => (st.target = v.trim()));
+    target.row.title = 'The object whose distance counts, by name (the player); empty: the active camera';
+    s.body.append(scene.row, radius.row, target.row);
+    this.add(scene.binding, radius.binding, target.binding);
+    const built = ed.project.project.buildScenes().some((sc) => sc.name === st.sceneName);
+    s.body.append(
+      el('p', {
+        class: 'hint',
+        text: st.sceneName && !built
+          ? `${st.sceneName} isn't in the build (File → Build…), so it can't be streamed in.`
+          : 'In Play, the scene loads under its own object here when the target comes within the radius (inner circle) and unloads past the outer one.',
+      }),
+    );
     return s.root;
   }
 

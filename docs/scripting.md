@@ -616,14 +616,44 @@ export default class LevelExit extends Script {
 | Member | |
 | --- | --- |
 | `loadScene(nameOrIndex)` | Starts a fresh copy of that scene. Resolves to the new `Scene`, or `null` (with a warning) |
+| `preload(nameOrIndex)` | Loads a scene in the background without showing it, so `loadScene()` of it is instant. Resolves to whether it loaded |
+| `loadAdditive(nameOrIndex, { position?, parent? })` | Loads a scene *into* the active one, under a new object named after it. Resolves to that object |
+| `unloadAdditive(rootOrName)` | Takes an additively loaded scene away again |
 | `sceneCount` / `sceneName(i)` | The build's scenes |
 | `activeSceneIndex` / `activeSceneName` | The scene loadScene() last loaded (-1 / null when Play started in one that isn't in the build) |
-| `isLoading` | A load is in progress |
-| `sceneLoaded` | Signal `(scene, index)` after a load |
+| `isLoading` / `progress` | A load is in progress / how far along the loads are together, 0…1 |
+| `additiveScenes` | The roots of the scenes loaded into the active one |
+| `sceneLoaded` / `sceneAdded` / `loadProgress` | Signals: `(scene, index)` after a load, `(root, index)` after an additive one, `(fraction)` as loads progress |
 
 The switch happens after the current frame at the earliest (imported models may have to load first), and the last
 call wins. The old scene stops (`onDisable` → `onDestroy`) and is thrown away, so keep game state that should survive
-in module-level variables of a script or pass it some other way. Loading the scene that's running restarts it.
+in module-level variables of a script or pass it some other way. Loading the scene that's running restarts it. A built
+game shows a progress bar while its first scene loads, and for any later load that takes a moment.
+
+```ts
+// On the title screen: get the first level ready while the player reads the menu, with a bar showing how far it is.
+const bar = this.scene.findByName('Loading')?.getComponent(Slider); // a Slider that isn't interactable
+sceneManager.loadProgress.connect((f) => {
+  if (bar) bar.value = f;
+});
+void sceneManager.preload('Level 1');
+```
+
+### Streaming
+
+Big levels can be split into scenes that come and go with the player. `loadAdditive()` adds a scene's objects to the
+running one, under their own root object (at `position`), and they run with it; that scene's own settings (sky,
+ambient light, gravity) are left out. `unloadAdditive()` takes them away again. A `SceneStreamer` component (**+ Add… →
+Scene Streamer**) does it by distance: its `sceneName` loads around its object when the `target` (an object by name, or
+the active camera) comes within `radius`, and unloads once the target is a quarter further away than that, so a chunk
+doesn't flicker in and out at the edge. Each chunk's scene must be in the build (ticked under **☰ → Build…**), after
+the first one, which is the scene the game starts with.
+
+```ts
+const root = await sceneManager.loadAdditive('Cave', { position: [40, 0, -10] });
+// …later
+if (root) sceneManager.unloadAdditive(root);
+```
 
 ## Transform
 

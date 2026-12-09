@@ -51,7 +51,7 @@ item to its design doc in `docs/design/` when it has one.
 - [x] Input actions: gamepad, touch
 - [x] GPU particles + editor
 - [x] Game UI system
-- [ ] Async loading + scene streaming
+- [x] Async loading + scene streaming
 - [ ] Audio mixer + buses
 - [ ] Save data, tweens, timers
 - [ ] Navmesh + pathfinding

@@ -28,6 +28,8 @@ import {
   Slider,
   VirtualStick,
   Layout2D,
+  SceneStreamer,
+  UNLOAD_MARGIN,
   RigidBody,
   characterCollider,
   resolvePath,
@@ -108,6 +110,7 @@ const COLLIDER_COLOR: Vec4 = [0.35, 1, 0.45, 0.85];
 const JOINT_COLOR: Vec4 = [1, 0.75, 0.25, 0.95];
 const WATER_COLOR: Vec4 = [0.3, 0.6, 1, 0.9];
 const PARTICLE_COLOR: Vec4 = [1, 0.62, 0.3, 0.95];
+const STREAMER_COLOR: Vec4 = [0.75, 0.55, 1, 0.9];
 const CAMERA_COLOR: Vec4 = [0.8, 0.75, 1, 0.9];
 const LIGHT_ICON_PX = 7;
 /** Depth of the camera helper's frustum icon. */
@@ -529,6 +532,22 @@ export class Editor {
     };
     apply(on);
     const label = `${on ? 'Add particle system to' : 'Remove particle system from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /** Adds a scene streamer to `obj`, or removes the one it has. Undoable. */
+  setSceneStreamer(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(SceneStreamer);
+    if (on === !!existing) return;
+    const streamer = existing ?? new SceneStreamer();
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !streamer.attached) obj.attachComponent(streamer, index);
+      else if (!attach && streamer.attached) obj.detachComponent(streamer);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add scene streamer to' : 'Remove scene streamer from'} ${obj.name}`;
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
   }
 
@@ -1463,7 +1482,7 @@ export class Editor {
     const scenes = pm.project.buildScenes();
     sceneManager.attach(
       this.engine,
-      { names: scenes.map((s) => s.name), load: (i) => pm.instantiate(scenes[i]) },
+      { names: scenes.map((s) => s.name), load: (i, progress) => pm.instantiate(scenes[i], progress) },
       scenes.findIndex((s) => s.id === pm.sceneId),
     );
     this.editScene = edit;
@@ -1719,6 +1738,14 @@ export class Editor {
       }
       const particles = sel.getComponent(ParticleSystem);
       if (particles) this.drawEmitter(sel, particles, overlay);
+      const streamer = sel.getComponent(SceneStreamer);
+      if (streamer) {
+        // Where its scene loads, and how far away it unloads again.
+        const p = sel.worldPosition();
+        const r = Math.max(0, streamer.radius);
+        overlay.circle(p, [0, 1, 0], r, STREAMER_COLOR, 1.5, true, 96);
+        overlay.circle(p, [0, 1, 0], r * UNLOAD_MARGIN, [STREAMER_COLOR[0], STREAMER_COLOR[1], STREAMER_COLOR[2], 0.4], 1, true, 96);
+      }
       if (!this.isScreenSpace(sel)) this.gizmo.draw(overlay, sel, vh);
     }
   }

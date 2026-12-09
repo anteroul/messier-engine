@@ -57,6 +57,9 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   `.mp3`, `.ogg`…, saved inside the project) or sound effects from a built-in
   synthesizer (lasers, coins, explosions, from a few parameters, no files), in
   2D or positioned in 3D relative to the camera, through the Web Audio API.
+- **Scene loading and streaming**: scenes load asynchronously with progress (built games show a bar), can be
+  preloaded while another plays, and can be streamed into the running one: `sceneManager.loadAdditive()` or a
+  `SceneStreamer` that brings a chunk of a big level in as the player comes near and takes it away behind them.
 - **Game UI**: buttons, toggles, sliders (and progress bars) and on-screen joysticks that draw like the 2D shapes, a
   layout that stacks them, and a UI system that gives them the mouse, every finger, the keyboard and gamepads (focus
   moves with the arrows or the D-pad), taking clicks on them from the game. Touch controls press input actions, and
@@ -647,7 +650,7 @@ Other clients take the same command in their configuration (`"command": "node"`,
 - **Change:** `create_object`, `place_asset` (models, prefabs, sounds), `duplicate_objects`, `delete_objects`,
   `update_object` (rename, show/hide, reparent), `set_transform`, `set_mesh`, a `set_…` tool per component (material,
   light, camera, rigid body, joint, character controller, water volume, particle system, 2D shape, 2D text, button,
-  toggle, slider, virtual stick, layout 2D, audio source, animator),
+  toggle, slider, virtual stick, layout 2D, scene streamer, audio source, animator),
   `remove_component`, `add_behaviour` / `update_behaviour` / `remove_behaviour`, `set_scene_settings` (sky, ambient,
   post-processing, gravity), `write_script` / `delete_script`, `create_scene`, `set_input_action` /
   `remove_input_action` (the project's input actions).
@@ -708,6 +711,7 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   overlay.ts            Immediate-mode helper geometry (gizmos, icons, boxes)
   shapes2d.ts           Shape2D / Text2D components (world or screen space)
   gameUI.ts             UI widgets (Button, Toggle, Slider, VirtualStick), Layout2D, and the ui system: pointers, touches, focus
+  sceneManager.ts       Loading scenes of the build: switching, progress, preloading, additive loads; streaming.ts: SceneStreamer
   particles.ts          ParticleSystem component: emission (rate, bursts, cycles) and updateParticles(); the GPU half is
                         particleRenderer.ts (ring buffers, the simulation pass, drawing after transparent meshes)
   draw2d.ts             2D tessellation (fill, stroke, ear clipping, glyph quads) and the draw2d immediate API

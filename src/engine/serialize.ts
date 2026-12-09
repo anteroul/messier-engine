@@ -16,6 +16,7 @@ import { JOINT_FIELDS, JOINT_TYPES, Joint } from './joint';
 import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
 import { PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from './particles';
+import { STREAMER_FIELDS, SceneStreamer } from './streaming';
 import { Sky, SKY_FIELDS, SKY_MODES } from './sky';
 import { ANTIALIASING_MODES, POST_FIELDS, PostProcessing } from './postProcessing';
 import type { AnimationClip } from './animation';
@@ -77,6 +78,8 @@ export interface ObjectData {
   slider?: Json;
   virtualStick?: Json;
   layout2d?: Json;
+  /** A SceneStreamer: the build scene it streams in, by distance. */
+  sceneStreamer?: Json;
   /** Shape2D fields plus `points` (flat x, y list). */
   shape2d?: Json;
   text2d?: Json;
@@ -436,6 +439,8 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (stick) d.virtualStick = pickData(stick, STICK_FIELDS);
   const layout = o.getComponent(Layout2D);
   if (layout) d.layout2d = pickData(layout, LAYOUT2D_FIELDS);
+  const streamer = o.getComponent(SceneStreamer);
+  if (streamer) d.sceneStreamer = pickData(streamer, STREAMER_FIELDS);
   const source = o.getComponent(AudioSource);
   if (source) {
     d.audioSource = pickData(source, AUDIO_SOURCE_FIELDS);
@@ -620,6 +625,7 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     if (!LAYOUT_ALIGNS.includes(l.align)) l.align = 'center';
     o.attachComponent(l);
   }
+  if (isObject(d.sceneStreamer)) o.attachComponent(assignKnown(new SceneStreamer(), d.sceneStreamer, STREAMER_FIELDS));
   if (isObject(d.audioSource)) {
     const src = assignKnown(new AudioSource(), d.audioSource, AUDIO_SOURCE_FIELDS);
     if (d.audioSource.clip !== undefined) {

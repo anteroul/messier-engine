@@ -1894,6 +1894,10 @@ if (entries['index.html']) {
   gamePage.on('pageerror', (e) => gameErrors.push(`pageerror: ${e.message}`));
   await gamePage.goto(`file://${OUT}/game/index.html`);
   await gamePage.waitForFunction(() => window.engine?.playing && window.engine.scene.findByName('Stands'), { timeout: 15000 }).catch(() => {});
+  check('built game: the loading bar is gone once the first scene plays', await gamePage.evaluate(() => {
+    const bar = document.getElementById('loading');
+    return !!bar && bar.hidden && !window.sceneManager.isLoading && window.sceneManager.progress === 1;
+  }));
   // The build starts in the Arcade. Left from the first stand wraps to the last one, Gem Rush.
   await sleep(500);
   await gamePage.keyboard.press('ArrowLeft');

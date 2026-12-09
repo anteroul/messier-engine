@@ -10,6 +10,7 @@ import { JOINT_FIELDS, Joint } from './joint';
 import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
 import { PARTICLE_FIELDS, ParticleSystem } from './particles';
+import { STREAMER_FIELDS, SceneStreamer } from './streaming';
 import { Behaviour } from './behaviours';
 import { CAMERA_FIELDS } from './camera';
 import { LIGHT_FIELDS } from './light';
@@ -51,6 +52,7 @@ const COMPONENTS: Record<string, { holder: Holder; fields: readonly string[] }> 
   slider: { holder: (o) => o.getComponent(Slider), fields: SLIDER_FIELDS },
   virtualStick: { holder: (o) => o.getComponent(VirtualStick), fields: STICK_FIELDS },
   layout2d: { holder: (o) => o.getComponent(Layout2D), fields: LAYOUT2D_FIELDS },
+  sceneStreamer: { holder: (o) => o.getComponent(SceneStreamer), fields: STREAMER_FIELDS },
   audioSource: { holder: (o) => o.getComponent(AudioSource), fields: AUDIO_SOURCE_FIELDS },
 };
 

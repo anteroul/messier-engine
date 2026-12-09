@@ -16,6 +16,7 @@ import { Time } from '../engine/time';
 import { updateAnimators } from '../engine/animator';
 import { updateParticles } from '../engine/particles';
 import { layoutUI, ui, updateUI } from '../engine/gameUI';
+import { updateStreaming } from '../engine/streaming';
 import { findObject, objectRef, round } from '../agent/describe';
 import { array, integer, number, object, string, tuple, type ObjectSchema } from '../agent/schema';
 
@@ -185,8 +186,8 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     };
     sceneManager.attach(stage as unknown as Engine, {
       names: build.map((e) => e.name),
-      load: async (i) => {
-        const s = await source.resources.instantiate(build[i], source.scripts, warnings);
+      load: async (i, progress) => {
+        const s = await source.resources.instantiate(build[i], source.scripts, warnings, progress);
         sceneIds.set(s, build[i].id);
         return s;
       },
@@ -249,6 +250,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
       active.updateBehaviours(Time.deltaTime, Time.time);
       updateAnimators(active, Time.deltaTime);
       active.lateUpdate(Time.deltaTime);
+      updateStreaming(active);
       // Emitters queue their steps; a screenshot afterwards simulates the last couple of seconds of them.
       updateParticles(active, Time.deltaTime);
       input.endFrame();
