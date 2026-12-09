@@ -16,6 +16,13 @@ Add a line under **Unreleased** with every user-visible change.
   what's wrong, by file and line: assets that don't load, scripts that don't compile or type-check, scenes that load
   with warnings, and build settings that point at missing scenes. `--json` prints the report for tools and coding
   agents; the exit code says whether the project is clean.
+- The `messier` command line does the rest of a project's work without the editor: `new` (a project to start from, with
+  an AGENTS.md for coding agents), `info`, `run` (plays a scene headlessly with scripted input and a seeded
+  `Math.random`, and reports script errors, console output and where objects ended up), `screenshot` (renders a scene
+  to a PNG through WebGPU for Node), `build` (the game as File → Build makes it) and `tool` (runs one agent tool).
+- `messier mcp <folder>`: a Model Context Protocol server, so coding agents read and edit a project's scenes and scripts
+  through validated tools (objects, transforms, every component's fields, behaviours, scripts that must compile, scene
+  settings, headless runs, screenshots, builds). Changes are saved to the scene files, which an open editor picks up.
 
 ## [0.12.0] - 2026-12-07
 

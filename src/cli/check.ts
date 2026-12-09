@@ -118,7 +118,7 @@ function fileOf(warning: string): { file?: string } {
 }
 
 /** The folder as loading sees it, with writes (asset ids for files without a .meta) kept in memory. */
-function readOnly(io: FolderIO): FolderIO & { created: string[] } {
+export function readOnly(io: FolderIO): FolderIO & { created: string[] } {
   const written = new Map<string, Uint8Array<ArrayBuffer>>();
   const created: string[] = [];
   return {

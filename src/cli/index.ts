@@ -1,0 +1,13 @@
+// Everything the command line's Node side (scripts/messier.mjs) uses, in one module: it's bundled once, so the engine's
+// singletons (input, sceneManager, the physics module) exist once.
+export { checkProject, formatReport, readOnly, type CheckReport, type Diagnostic } from './check';
+export { ProjectSession } from './session';
+export { McpServer, MCP_VERSIONS } from './mcp';
+export { projectTools } from './projectTools';
+export { runScene, type RunOptions, type RunReport } from './run';
+export { screenshot, decodeBitmap } from './screenshot';
+export { buildGame, zipGame, gameFileName } from './build';
+export { newProject, agentsGuide, templateScene, SCENE_TEMPLATES } from './newProject';
+export { encodePNG, decodePNG } from './png';
+export { runTool } from '../agent/tools';
+export { TSCONFIG_TEXT, TYPES_PATH, writeProjectFolder, writeTypeFiles } from '../engine/projectFolder';

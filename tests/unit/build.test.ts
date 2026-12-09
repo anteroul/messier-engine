@@ -5,7 +5,7 @@ import { Project, ProjectResources } from '@root/src/engine/project.ts';
 import { serializeScene } from '@root/src/engine/serialize.ts';
 import { SceneManager } from '@root/src/engine/sceneManager.ts';
 import type { Engine } from '@root/src/engine/engine.ts';
-import { createZip, crc32 } from '@root/src/editor/zip.ts';
+import { createZip, crc32 } from '@root/src/zip.ts';
 
 function sceneData(...names: string[]) {
   const s = new Scene();

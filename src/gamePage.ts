@@ -1,0 +1,54 @@
+// The page a build exports: one self-contained index.html with the game runtime (messier-player.js, see
+// scripts/player-plugin.mjs) inlined and the project's built scenes, scripts and assets embedded as a .messier file in
+// base64. It opens straight from the file system. Shared by the editor's Build dialog and `messier build`; no DOM.
+import type { Project } from './engine/project';
+
+/** The game's title: the build title, or the project name. */
+export function gameTitle(project: Project): string {
+  return project.build.title.trim() || project.name;
+}
+
+/** The exported page. `runtime` is a classic script; `projectBytes` an encoded .messier project. */
+export function gameHTML(title: string, runtime: string, projectBytes: Uint8Array): string {
+  // Inline scripts end at the first `</script`, wherever it is. In JS source, `<\/` means the same as `</`.
+  const script = runtime.replace(/<\/(script)/gi, '<\\/$1');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="generator" content="Messier Engine" />
+<title>${escapeHTML(title)}</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #dcdfe1; font: 15px/1.6 system-ui, sans-serif; }
+canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
+#error { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; white-space: pre-line; }
+#error[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div id="error" hidden></div>
+<script id="messier-project" type="application/octet-stream">${bytesToBase64(projectBytes)}</script>
+<script>${script}</script>
+</body>
+</html>
+`;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  return btoa(bin);
+}
+
+function escapeHTML(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/** True if any object in the tree has a camera component. */
+export function hasCamera(objects: unknown): boolean {
+  if (!Array.isArray(objects)) return false;
+  return objects.some((o) => o && typeof o === 'object' && ('camera' in o || hasCamera((o as { children?: unknown }).children)));
+}

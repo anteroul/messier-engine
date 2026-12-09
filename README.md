@@ -520,12 +520,30 @@ hover.compile(); // false on errors; see hover.diagnostics
 obj.attachComponent(hover.create({ speed: 0.5 })); // a Script component, with optional overrides
 ```
 
-## Checking a project from the command line
+## The command line
 
-`messier check` opens a project folder the way the editor does, without changing it, and reports what's wrong:
-files and assets that don't load, scripts that don't compile or type-check, scenes that load with warnings (a
-missing script or prefab, say) and build settings that point at missing scenes. It's meant for CI and for coding
-agents editing a project's files.
+`messier` works on a project folder without the editor, for CI, for scripts and for coding agents. It runs from this
+repository: `node scripts/messier.mjs <command>` (or `npm run messier -- <command>`); `folder` defaults to the current
+directory.
+
+| Command | What it does |
+| --- | --- |
+| `new <folder> [--name N] [--template starter\|empty]` | Creates a project: a `Main` scene (camera, sun, ground and a cube; or just a camera and a sun), the script types for code editors, and an `AGENTS.md` for coding agents |
+| `check [folder] [--json] [--no-typecheck]` | Opens the project without changing it and reports what's wrong (below) |
+| `info [folder] [--json]` | Scenes (which starts, which are in the build), scripts and their status, assets, the build title |
+| `run [folder] [--scene S] [--seconds N \| --frames N] [--input steps.json] [--watch path]… [--seed N] [--json]` | Plays a scene headlessly and reports script errors, console output and where objects ended up |
+| `screenshot [folder] [--scene S] [--out shot.png] [--width W --height H] [--seconds N] [--input steps.json]` | Renders a scene through its camera into a PNG, after playing it for `--seconds` |
+| `build [folder] [--out Game.zip\|game.html]` | Builds the game as **Build** does: one `index.html` with the runtime and the build scenes, zipped, or the bare page |
+| `tool [folder] <name> ['{json}']`, `tool --list` | Runs one of the MCP server's tools, e.g. `messier tool . set_transform '{"object": "Cube", "position": [0, 2, 0]}'` |
+| `mcp [folder]` | The MCP server for coding agents (below) |
+
+Exit codes: 0 when all is well, 1 when problems were found (a failed check, a script that threw during `run`, a tool
+error), 2 for bad usage or a folder that isn't a project.
+
+**`check`** opens a project folder the way the editor does, without changing it, and reports what's wrong: files and
+assets that don't load, scripts that don't compile or type-check, scenes that load with warnings (a missing script or
+prefab, say) and build settings that point at missing scenes. Images and sounds are checked for being there, not
+decoded.
 
 ```sh
 npm run messier -- check examples/Outpost          # one problem per line: file:line:col severity: message
@@ -533,9 +551,51 @@ npm run messier -- check path/to/project --json    # the same report as JSON
 npm run messier -- check . --no-typecheck          # skip type-checking (compile errors are still reported)
 ```
 
-It exits with 0 when the project is clean, 1 when it found errors or warnings, and 2 when the folder isn't a
-project. Images and sounds are checked for being there, not decoded. For now it runs from this repository
-(`node scripts/messier.mjs`).
+**`run`** plays a scene through the same phases as the editor's Play (fixed steps and physics, update, animators, late
+update), without rendering. `Math.random` is seeded (`--seed`, default 1), so a run with the same input plays the same
+way. Scripts can load other scenes of the build. `--input` is a JSON list of steps that press and release keys
+(`KeyboardEvent.code` names, and `MouseLeft`, `MouseRight`…) or move the mouse, by frame or time:
+
+```json
+[
+  { "time": 0, "down": ["KeyD"] },
+  { "time": 1.5, "up": ["KeyD"], "down": ["Space"] },
+  { "frame": 91, "up": ["Space"], "mouse": { "dx": 40, "dy": 0 } }
+]
+```
+
+**`screenshot`** renders with the engine's renderer on WebGPU for Node (Dawn), so it needs a GPU and the `webgpu`
+package: `npm install webgpu`, or the one in `tests/` after `cd tests && npm install`. On NixOS, run it inside
+`nix develop .#tests`, which provides the Vulkan loader. Node can't decode images, so textures other than PNGs show
+plain white, and 2D text isn't drawn.
+
+### MCP server for coding agents
+
+`messier mcp <folder>` serves a project over the [Model Context Protocol](https://modelcontextprotocol.io) (JSON-RPC on
+stdin and stdout), so agents such as Claude Code or Cursor read and edit scenes through validated tools instead of
+editing scene JSON by hand. For Claude Code:
+
+```sh
+claude mcp add messier -- node /path/to/messier-engine/scripts/messier.mjs mcp /path/to/MyGame
+```
+
+Other clients take the same command in their configuration (`"command": "node"`, `"args": ["…/scripts/messier.mjs",
+"mcp", "/path/to/MyGame"]`). The tools:
+
+- **Look:** `get_project`, `get_scene` (settings and objects, by path like `Player/Body` or id like `#12`),
+  `get_objects` (every component's fields), `find_objects`, `list_assets`, `read_script`, `check_project`.
+- **Change:** `create_object`, `place_asset` (models, prefabs, sounds), `duplicate_objects`, `delete_objects`,
+  `update_object` (rename, show/hide, reparent), `set_transform`, `set_mesh`, a `set_…` tool per component (material,
+  light, camera, rigid body, joint, character controller, water volume, 2D shape, 2D text, audio source, animator),
+  `remove_component`, `add_behaviour` / `update_behaviour` / `remove_behaviour`, `set_scene_settings` (sky, ambient,
+  post-processing, gravity), `write_script` / `delete_script`, `create_scene`.
+- **Try:** `run_scene` (as `messier run`), `screenshot` (the image itself, when a GPU is available), `build_game`.
+
+Scene tools take a `scene` (its name; default the start scene) and save the scene file after each change, which an
+editor with the folder open picks up. A value of the wrong type or a field that doesn't exist is refused with what was
+wrong, and a call that fails changes nothing; a script that doesn't compile is not written. A scene that loaded
+without some of its references (a deleted script, a missing model) isn't saved over unless the tool gets `force: true`,
+since saving would drop them. Files changed outside the server are read again before the next call.
 
 ## Project layout
 
@@ -601,7 +661,7 @@ src/editor/             Editor UI (plain DOM, no framework)
   assets.ts             The Assets panel
   thumbnails.ts         Asset previews (offscreen renders, scaled images, waveforms, clip curves)
   resize.ts             Drag handles on panel edges (sizes kept as CSS variables on #app)
-  build.ts zip.ts       Build Settings dialog, exported page, .zip writer
+  build.ts              Build Settings dialog (the exported page is src/gamePage.ts, the .zip writer src/zip.ts)
   scriptsView.ts        Scripts tab: script list, problems, usages, reference
   codeEditor.ts         Textarea-over-highlight code editor (indent, comments, error markers)
   gizmo.ts              Move/rotate/scale manipulator (picking + dragging + drawing)
@@ -618,7 +678,10 @@ src/aquarium/           The Aquarium example project (a reef whose creatures sho
 examples/Aquarium/      The Aquarium project folder, its own git repository (npm run generate:aquarium; ignored)
 src/waterworks/         The Waterworks example project (a physics platformer: controller, joints, water, CCD…)
 examples/Waterworks/    The Waterworks project folder, its own git repository (npm run generate:waterworks; ignored)
-src/cli/                The `messier` command line's engine-side logic (check.ts); scripts/messier.mjs runs it
+src/agent/              Agent tools, which the MCP server serves: tools.ts (with a ChangeSet per call, changes.ts),
+                        fields.ts (what each component's set_… tool takes), describe.ts (object paths, scene descriptions), schema.ts
+src/cli/                The `messier` command line's engine-side logic: check, session (a project folder for agents), mcp,
+                        run (headless plays), screenshot (+ png.ts), build, newProject; scripts/messier.mjs runs it
 src/outpost/           The Outpost example project (a first-person shooter built from an imported kit and prefabs)
 examples/Outpost/       The Outpost project folder, its own git repository (npm run generate:outpost; ignored)
 CHANGELOG.md            Changes per version; npm run release -- <patch|minor|major> cuts a version
