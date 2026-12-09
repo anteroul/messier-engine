@@ -18,6 +18,8 @@ export * from './scene';
 export * from './camera';
 export * from './behaviours';
 export * from './input';
+export * from './inputActions';
+export * from './gamepad';
 export * from './sfx';
 export * from './audioClip';
 export * from './audio';

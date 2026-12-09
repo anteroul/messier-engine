@@ -18,6 +18,9 @@ import { buildOutpostProject } from '@root/src/outpost/index.ts';
 
 const root = process.env.PROJECT_ROOT!;
 await initPhysics();
+// The scripts use Math.random() (drone timing, strafing and aim, rifle spread); seed it so every run plays the same.
+let seed = 1;
+Math.random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 // Node can't decode images; the loaders only need a texture to exist (as in scripts/example-project.mjs).
 Object.assign(globalThis, { createImageBitmap: async () => ({ width: 1, height: 1, close() {} }) });
 const readModelFile = async (uri: string) => {
@@ -161,10 +164,12 @@ function aimAt(target: Readonly<Vec3>): void {
   player().transform.position = [pos[0] * 0.6, 0, pos[2] * 0.6 + 5];
   run(0.2);
   let sawImpact = false, sawExplosion = false, sawBolt = false;
+  const effects = new Set<GameObject>();
   input.mouseButtons(1);
   run(6, () => {
     api().heal(100); // the drones shoot back; this checks the rifle, not the dodging
     if (target.scene) aimAt(target.worldPosition());
+    yard.traverse((o) => void ((o.name === 'Impact' || o.name === 'Explosion') && effects.add(o)));
     sawImpact ||= !!yard.findByName('Impact');
     sawExplosion ||= !!yard.findByName('Explosion');
     sawBolt ||= !!yard.findByName('Bolt');
@@ -179,7 +184,9 @@ function aimAt(target: Readonly<Vec3>): void {
   check('impacts and an explosion, instantiated from prefabs', sawImpact && sawExplosion);
   check('the drones fire bolts back', sawBolt);
   run(1, () => api().heal(100));
-  check('effects clean up after themselves', !yard.findByName('Impact') && !yard.findByName('Explosion'));
+  // The drones' bolts keep making impacts meanwhile; every effect seen while shooting is gone.
+  const left = [...effects].filter((o) => o.scene).length;
+  check('effects clean up after themselves', effects.size > 0 && left === 0, `${left} of ${effects.size} left`);
 }
 
 // ---- a barrel goes off: gone, and it shoves the crates near it

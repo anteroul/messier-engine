@@ -83,7 +83,8 @@ import { PreferencesDialog } from './preferencesDialog';
 import { ProfilerPanel } from './profilerPanel';
 import { TimelinePanel } from './timeline';
 import { bindPanelResizing } from './resize';
-import { bindMouse } from '../inputBinding';
+import { bindGamepads, bindPointer } from '../inputBinding';
+import { InputDialog } from './inputDialog';
 import { AssistantPanel } from './assistant/panel';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
@@ -136,6 +137,7 @@ export class Editor {
   readonly project: ProjectManager;
   /** File → Build: which scenes go in a game, and the export. */
   readonly build: BuildDialog;
+  readonly inputDialog: InputDialog;
   readonly preferencesDialog = new PreferencesDialog();
   /** The viewport's profiler overlay (F2). */
   readonly profiler = new ProfilerPanel();
@@ -209,9 +211,11 @@ export class Editor {
     this.project.onChange = () => {
       this.updateToolbar();
       if (this.build?.isOpen) this.build.refresh();
+      this.inputDialog?.refresh();
     };
     this.build = new BuildDialog(this);
-    document.body.append(this.build.root, this.preferencesDialog.root);
+    this.inputDialog = new InputDialog(this);
+    document.body.append(this.build.root, this.inputDialog.root, this.preferencesDialog.root);
     this.engine.showGrid = preferences.get().showGrid;
     audio.muted = preferences.get().muted; // before the toolbar exists
     this.applyPreferences(preferences.get());
@@ -1666,8 +1670,14 @@ export class Editor {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     canvas.addEventListener('pointerdown', (e) => {
-      // Not while a game has locked the pointer: capturing it would throw.
-      if (!document.pointerLockElement) canvas.setPointerCapture(e.pointerId);
+      // Not while a game has locked the pointer: capturing it would throw (as it does for a pointer already gone).
+      if (!document.pointerLockElement) {
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // A touch the browser cancelled.
+        }
+      }
       canvas.focus();
       const [x, y] = this.localPointer(e);
       this.pointerStart = [x, y];
@@ -1761,10 +1771,11 @@ export class Editor {
       { passive: false },
     );
 
-    // The game gets the mouse during Play, next to the editor's navigation in the free view. Pointer lock only
-    // through a scene camera, where the editor doesn't navigate. Bound after the handlers above: its pointerdown
-    // may request a pointer lock, and a pending lock makes setPointerCapture() throw.
-    bindMouse(canvas, { active: () => this.engine.playing, canLock: () => !!this.engine.viewObject });
+    // The game gets the mouse, touches and gamepads during Play, next to the editor's navigation in the free view.
+    // Pointer lock only through a scene camera, where the editor doesn't navigate. Bound after the handlers above:
+    // its pointerdown may request a pointer lock, and a pending lock makes setPointerCapture() throw.
+    bindPointer(canvas, { active: () => this.engine.playing, canLock: () => !!this.engine.viewObject });
+    bindGamepads({ active: () => this.engine.playing });
   }
 
   toggleProfiler(): void {
@@ -1812,9 +1823,10 @@ export class Editor {
         return;
       }
       // The dialogs are modal: no scene shortcuts behind them.
-      if (this.build.isOpen || this.preferencesDialog.isOpen) {
+      if (this.build.isOpen || this.inputDialog.isOpen || this.preferencesDialog.isOpen) {
         if (e.code === 'Escape') {
           this.build.close();
+          this.inputDialog.close();
           this.preferencesDialog.close();
         }
         return;
@@ -1957,6 +1969,7 @@ export class Editor {
       'new-scene': () => void this.project.newScene(),
       'delete-scene': () => void this.project.deleteScene(this.project.sceneId),
       'build-settings': () => this.build.open(),
+      'input-settings': () => this.inputDialog.open(),
       preferences: () => this.preferencesDialog.open(),
       help: () => (this.ui.help.hidden = !this.ui.help.hidden),
       'view-scene': () => this.setView('scene'),

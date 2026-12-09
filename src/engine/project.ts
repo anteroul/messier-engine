@@ -10,6 +10,7 @@ import { applySceneData, collectAssetIds, instantiatePrefab, sceneAssetIds, tagA
 import { isAnimFile, readAnimationClip } from './animFile';
 import { isPrefabFile, readPrefab, type PrefabData } from './prefab';
 import { isObject } from './data';
+import { copyAction, inputSettingsJSON, readInputSettings, type InputSettings } from './inputActions';
 
 // A project is a set of scenes plus the scripts and imported assets they share. On disk it is a folder (see
 // projectFolder.ts). Packed, as a built game carries it (and as single-file projects were saved before project
@@ -18,7 +19,7 @@ import { isObject } from './data';
 //   chunk 0: length | "JSON" | manifest (UTF-8, space padded to 4 bytes)
 //   chunk 1: length | "BIN\0" | asset file bytes, each 4-byte aligned (optional)
 // The manifest holds every scene's SceneData, the script sources, the build
-// settings, and for each asset file its { offset, length } in the BIN chunk.
+// settings, the input actions, and for each asset file its { offset, length } in the BIN chunk.
 
 export const PROJECT_FORMAT = 'messier-project';
 export const PROJECT_VERSION = 1;
@@ -75,6 +76,8 @@ export interface ProjectManifest {
   scenes: ProjectScene[];
   scripts: ScriptSource[];
   build: BuildSettings;
+  /** Left out when the project has no input actions of its own. */
+  input?: InputSettings;
   assets: AssetEntry[];
 }
 
@@ -84,6 +87,8 @@ export class Project {
   startScene = '';
   scripts: ScriptSource[] = [];
   build: BuildSettings = { title: '', scenes: [] };
+  /** The project's input actions, on top of the built-in ones (see inputActions.ts). */
+  input: InputSettings = { actions: [] };
   /**
    * Imported files. Kept in memory even when no scene uses them anymore (undo
    * can bring the objects back); only referenced assets are written out.
@@ -125,6 +130,7 @@ export class Project {
     p.startScene = p.scenes[0]?.id ?? '';
     p.scripts = this.scripts.map((s) => ({ ...s }));
     p.build = { title: this.build.title, scenes: p.scenes.map((s) => ({ id: s.id, enabled: true })) };
+    p.input = { actions: this.input.actions.map(copyAction) };
     const ids = this.usedAssetIds(p.scenes);
     p.assets = this.assets.filter((a) => ids.has(a.id));
     return p;
@@ -188,6 +194,7 @@ export class Project {
 
   /** The JSON part without file offsets. Cheap to compare for change detection. */
   manifest(): ProjectManifest {
+    const input = inputSettingsJSON(this.input);
     return {
       format: PROJECT_FORMAT,
       version: PROJECT_VERSION,
@@ -196,6 +203,7 @@ export class Project {
       scenes: this.scenes,
       scripts: this.scripts,
       build: this.build,
+      ...(input ? { input } : {}),
       assets: this.referencedAssets().map((a) => ({
         id: a.id,
         name: a.name,
@@ -287,6 +295,7 @@ export class Project {
         if (isObject(e) && typeof e.id === 'string') p.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
       }
     }
+    p.input = readInputSettings(json.input);
     for (const a of Array.isArray(json.assets) ? json.assets : []) {
       if (!isObject(a) || typeof a.id !== 'string' || !Array.isArray(a.files)) continue;
       const entry: AssetEntry = { id: a.id, name: typeof a.name === 'string' ? a.name : a.id, files: [] };

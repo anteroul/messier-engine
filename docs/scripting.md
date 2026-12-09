@@ -99,22 +99,84 @@ for `instantiate`; override it for deeper copies. Signal fields get a fresh sign
 
 ## Input
 
-`input` holds the keyboard and the mouse. Keys go by `KeyboardEvent.code` (`'KeyW'`, `'Space'`, `'ShiftLeft'`…), so
-bindings don't move with the layout. Mouse buttons are codes too: `'MouseLeft'`, `'MouseRight'`, `'MouseMiddle'`,
-`'MouseBack'` and `'MouseForward'`. They work everywhere a key does.
+`input` holds the keyboard, the mouse, gamepads and touches. Keys go by `KeyboardEvent.code` (`'KeyW'`, `'Space'`,
+`'ShiftLeft'`…), so bindings don't move with the layout. Mouse buttons and gamepad controls are codes too, and work
+everywhere a key does: `'MouseLeft'`, `'MouseRight'`, `'MouseMiddle'`, `'MouseBack'`, `'MouseForward'`, and the
+gamepad's (below).
 
 ```ts
 input.isDown('KeyW', 'ArrowUp');             // held
 input.pressed('Space', 'MouseLeft');         // went down since the last update (one update only)
 input.released('MouseRight');                // was let go since the last update
-input.axis('horizontal');                    // -1…1 from A/D and ←/→; also 'vertical' (S/W, ↓/↑)
+input.axis('horizontal');                    // -1…1 from A/D, ←/→, the left stick and the D-pad; also 'vertical'
+input.vector('move');                        // [x, y] from WASD, the arrows, the left stick and the D-pad, y up, at most 1 long
 input.axis(['MouseRight'], ['MouseLeft']);   // or your own negative and positive lists
+input.value('GamepadRightTrigger');          // how far a control is held, 0…1 (keys and buttons: 0 or 1)
 input.mousePosition;                         // [x, y] in CSS pixels from the view's top-left corner, y down
 input.mouseDelta;                            // [dx, dy] moved this frame (also while the pointer is locked)
 input.scroll;                                // [x, y] wheel this frame, about 1 per notch; y > 0 scrolls up
 input.mouseOver;                             // the pointer is over the view
 input.mouseRay();                            // world ray under the pointer through the rendered camera, or null
 ```
+
+### Actions
+
+An action names what the player does (`jump`, `fire`, `steer`) and is bound to keys, mouse buttons and gamepad
+controls, so a script works the same on a keyboard and a gamepad and players can rebind it. Define them under
+**☰ → Input…**: a *button* (`isDown` / `pressed` / `released`, with `value` 0…1), an *axis* (`axis()`, -1…1, from
+negative and positive controls) or a *vector* (`vector()`, `[x, y]` from left, right, down and up controls). Add a
+control by pressing it or by picking it from the list. Actions are saved in `project.json`, and their names go wherever
+a key code does:
+
+```ts
+if (input.pressed('jump')) this._vy = 5;
+const [x, y] = input.vector('move');         // built in: WASD, the arrow keys, the left stick and the D-pad
+const steer = input.axis('steer');           // a project's own axis
+```
+
+`horizontal`, `vertical` (axes) and `move` (a vector) are built in, and a project can rebind them. An action is pressed
+once when its first control goes down and released when its last one lets go; a tap between two updates is both
+pressed and released in the same one. Scripts can rebind for a session, for a controls menu:
+`input.setAction({ name: 'jump', type: 'button', controls: ['KeyK', 'GamepadSouth'] })`, `input.actions` lists them
+all, `input.pressedCodes` lists what went down this frame (for "press a key"), and `input.resetActions()` goes back to
+the project's.
+
+### Gamepads
+
+Any connected gamepad counts for the codes, read in the browser's standard layout:
+
+| Code | Xbox / PlayStation |
+| --- | --- |
+| `GamepadSouth`, `GamepadEast`, `GamepadWest`, `GamepadNorth` | A, B, X, Y / ✕, ○, □, △ |
+| `GamepadLeftShoulder`, `GamepadRightShoulder` | LB, RB / L1, R1 |
+| `GamepadLeftTrigger`, `GamepadRightTrigger` | LT, RT / L2, R2 (analog: held past halfway) |
+| `GamepadSelect`, `GamepadStart`, `GamepadHome` | View, Menu, Xbox / Share, Options, PS |
+| `GamepadLeftStickPress`, `GamepadRightStickPress` | the sticks clicked in (L3, R3) |
+| `GamepadDpadUp`, `GamepadDpadDown`, `GamepadDpadLeft`, `GamepadDpadRight` | the D-pad |
+| `GamepadLeftStickUp` … `GamepadLeftStickRight`, `GamepadRightStickUp` … | a stick's direction, 0…1 (held past halfway) |
+
+For local multiplayer, `input.gamepads` lists the pads and `input.gamepad(n)` is the `n`-th one (or null), with its own
+`isDown`, `pressed`, `released` and `value`, `stick('left')` (`[x, y]`, y up) and `trigger('right')`. Sticks read 0
+inside `input.deadzone` (0.15). `input.rumble(strong, weak, seconds)` shakes every pad that can, and
+`input.gamepad(n)?.rumble(…)` one. Browsers list a pad only after a button on it was pressed with the page in front, and
+only on `https`, `localhost` or a file; pads are read once a frame, so a press shorter than a frame can be missed.
+
+### Touch
+
+`input.touches` lists the fingers on the view, in the order they touched down: each has an `id`, `position` and
+`start` (CSS pixels, y down), `delta` (moved this frame), `began` (touched down this frame) and `ended` (lifted this
+frame, the last frame it's listed in). `input.screenRay(x, y)` is the world ray through a point. The first finger also
+acts as the mouse (`'MouseLeft'` and `mousePosition`), so games made for the mouse work on touch screens; pens are the
+mouse.
+
+```ts
+for (const t of input.touches) {
+  if (t.began && t.position[0] < 200) this._jump = true;          // a tap on the left edge
+  if (!t.ended) this._turn += t.delta[0] * 0.2;                    // drag to turn
+}
+```
+
+### The mouse
 
 Click an object by casting the ray into the scene:
 
@@ -136,8 +198,8 @@ next click. Esc always lets go first, and the next click locks it again until yo
 `input.pointerLocked` tells whether it's locked now. In the editor, the pointer only locks while Play looks through a
 scene camera. Stop lets go of it.
 
-During Play the game gets the mouse over the view. Right click, Back and Forward don't open the browser's menu or
-navigate (Firefox may still navigate on Back/Forward). Touch and pens count as `'MouseLeft'`.
+During Play the game gets the mouse, touches and gamepads. Right click, Back and Forward don't open the browser's menu
+or navigate (Firefox may still navigate on Back/Forward).
 
 ## Physics
 

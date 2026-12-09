@@ -61,6 +61,28 @@ async function folder(): Promise<MemoryFolder> {
   ]);
 }
 
+// ---- input actions bound to controls that don't exist, or named like one
+{
+  const io = await folder();
+  const manifest = JSON.parse(new TextDecoder().decode(await io.read('project.json')));
+  manifest.input = {
+    actions: [
+      { name: 'jump', type: 'button', controls: ['Space', 'GamepadSouth'] },
+      { name: 'fire', type: 'button', controls: ['Spacebar', 'MouseLeft'] },
+      { name: 'Enter', type: 'button', controls: ['KeyE'] },
+      { name: 'broken' },
+    ],
+  };
+  await io.write('project.json', JSON.stringify(manifest));
+  const report = await checkProject(io);
+  eq('each problem once, by project.json', formatReport(report).split('\n'), [
+    "project.json warning: skipped an input action that isn't { name, type: \"button\" | \"axis\" | \"vector\", … }",
+    'project.json warning: input action fire: unknown control "Spacebar"',
+    'project.json warning: input action "Enter" is the code of a control: give the action another name',
+    'FAILED (Check: 1 scene, 1 script, 0 assets; 0 errors, 3 warnings)',
+  ]);
+}
+
 // ---- infos alone don't fail a check; a folder that isn't a project does
 {
   const io = await folder();

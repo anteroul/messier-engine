@@ -7,6 +7,7 @@ import type { Mesh } from '../engine/mesh';
 import { getPrimitive, type PrimitiveKind } from '../engine/primitives';
 import type { AssetKind } from '../engine/projectFolder';
 import { worldBounds } from '../engine/raycast';
+import type { InputAction } from '../engine/inputActions';
 import { GameObject, type Scene } from '../engine/scene';
 import { Script } from '../engine/scripting';
 import { SFX_PRESETS, type SfxPresetName } from '../engine/sfx';
@@ -14,6 +15,7 @@ import { Shape2D } from '../engine/shapes2d';
 import { ChangeSet } from './changes';
 import { describeBehaviour, describeObject, describeScene, findObject, findObjects, objectRef, round } from './describe';
 import { COMPONENTS, fieldsSchema, POST_SPEC, SCENE_FIELDS, SKY_SPEC, type ComponentSpec, type FieldSpec } from './fields';
+import { INPUT_TOOLS } from './inputTools';
 import { array, boolean, integer, number, object, string, tuple, validate, type ObjectSchema } from './schema';
 
 // The tools agents use on a scene: the editor's assistant (on the open scene, each call one undo step) and the MCP
@@ -71,6 +73,10 @@ export interface AgentHost {
   deleteScript(name: string, changes: ChangeSet): Promise<string[]>;
   /** Problems the host knows of in a script (compile errors, runtime errors from the last run). */
   scriptProblems(name: string): ScriptProblem[];
+  /** The project's own input actions (a copy): those it adds or redefines on top of the built-in ones. */
+  inputActions(): InputAction[];
+  /** Replaces the project's input actions, kept with the project. The change is recorded in `changes`. */
+  setInputActions(actions: InputAction[], changes: ChangeSet): void;
 }
 
 export interface ToolContext {
@@ -837,4 +843,5 @@ export const SCENE_TOOLS: readonly AgentTool[] = [
   writeScript,
   deleteScript,
   setSceneSettings,
+  ...INPUT_TOOLS,
 ];

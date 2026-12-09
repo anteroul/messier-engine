@@ -17,6 +17,7 @@ import {
   fileName,
   fileStem,
   importAssetFile,
+  input,
   isAssetPath,
   isAudioFile,
   isScenePath,
@@ -32,6 +33,7 @@ import {
   newAssetId,
   prefabText,
   readPrefab,
+  readInputSettings,
   upgradeSceneData,
   quat,
   readScene,
@@ -847,6 +849,7 @@ export class ProjectManager {
     this.watcher?.stop();
     this.watcher = null;
     this.project = project;
+    input.setActions(project.input.actions);
     this.resources = resources ?? new ProjectResources(project);
     this.folder = folder?.io ?? null;
     this.folderHandle = folder?.handle ?? null;
@@ -1067,7 +1070,7 @@ export class ProjectManager {
         const raw = decode(await io.read('project.json'));
         const json: unknown = JSON.parse(raw);
         if (raw !== this.written.get('project.json') && typeof json === 'object' && json) {
-          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown } };
+          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown }; input?: unknown };
           if (typeof m.name === 'string') this.project.name = m.name;
           if (m.build && typeof m.build.title === 'string') this.project.build.title = m.build.title;
           if (m.build && Array.isArray(m.build.scenes)) {
@@ -1075,6 +1078,8 @@ export class ProjectManager {
               .filter((e): e is { id: string; enabled?: boolean } => typeof e?.id === 'string')
               .map((e) => ({ id: e.id, enabled: e.enabled !== false }));
           }
+          this.project.input = readInputSettings(m.input, warnings);
+          input.setActions(this.project.input.actions);
           this.written.set('project.json', manifestText(this.project));
         }
       } catch (err) {

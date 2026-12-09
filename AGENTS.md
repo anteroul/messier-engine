@@ -222,15 +222,26 @@ Engine.step(dt)                         src/engine/engine.ts
   component; `Engine.step` runs `updateAudioSources()` (`playOnStart` each time a source becomes live, live
   volume/pitch) and `audio.update()` (listener at the rendered camera, voices follow their owner, and voices whose
   owner isn't live in the running active scene stop). `setPlaying(false)` calls `audio.stopAll()`.
-- **Input** (`input.ts`): the `input` singleton holds keyboard state by
-  `KeyboardEvent.code`, and mouse buttons as the codes `Mouse*` in the same sets. The engine never listens to the DOM.
-  The editor forwards keydown/keyup in `bindKeyboard()`; the mouse goes through `bindMouse()` (`src/inputBinding.ts`,
-  shared by the editor, which forwards only during Play, and the player). Buttons come from `PointerEvent.buttons`, so
-  chords (which fire no pointerdown) count. `Engine.step` calls `input.endFrame()` after the update phases (so
-  `pressed`/`released`, `mouseDelta` and `scroll` last one frame, including its fixed steps), then `setView()` with the
-  rendered camera for `mouseRay()`, and `setPlaying` resets it. Pointer lock is only a request (`wantsPointerLock`):
-  browsers grant it inside a gesture, so `bindMouse()` locks on the next pointerdown; `reset()` lets go through the
-  host's `releasePointerLock`.
+- **Input** (`input.ts`, `gamepad.ts`, `inputActions.ts`): the `input` singleton holds keyboard state by
+  `KeyboardEvent.code`, and mouse buttons (`Mouse*`) and gamepad controls (`Gamepad*`) as codes in the same sets. The
+  engine never listens to the DOM. The editor forwards keydown/keyup in `bindKeyboard()`; the mouse and touches go
+  through `bindPointer()` and gamepads through `bindGamepads()` (`src/inputBinding.ts`, shared by the editor, which
+  forwards only during Play, and the player). Buttons come from `PointerEvent.buttons`, so chords (which fire no
+  pointerdown) count. Every finger goes to `input.touches` (`touchStart`/`touchMove`/`touchEnd`) and the primary one
+  also acts as the mouse. Gamepads are polled: `bindGamepads()` sets `input.gamepadSource` (`navigator.getGamepads()`),
+  and `Engine.step` calls `input.beginFrame()` before the update phases, which reads every pad (`GamepadState`, the
+  standard layout, sticks through a round dead zone with y up), and feeds the "any pad" state (the strongest value per
+  control) into the key sets on changes, so `pressed`/`released` work for pads; analog values come from `value()`.
+  Input actions (`InputAction`: button, axis or vector, with control lists per slot) are looked up by name before codes
+  in `isDown`/`pressed`/`released`/`value`/`axis`/`vector`; their edges come from `actionsHeld` (taken in `endFrame()`)
+  plus the frame's key presses, so a tap between updates counts. `DEFAULT_ACTIONS` (`horizontal`, `vertical`, `move`)
+  are built in; `project.input.actions` (project.json's `"input"`, written only when non-empty) adds or redefines
+  them through `input.setActions()`, which the editor, the player and `messier run` call on load. `Engine.step` calls
+  `input.endFrame()` after the update phases (so `pressed`/`released`, `mouseDelta`, `scroll` and ended touches last
+  one frame, including its fixed steps), then `setView()` with the rendered camera for `mouseRay()`, and `setPlaying`
+  resets it. Pointer lock is only a request (`wantsPointerLock`): browsers grant it inside a gesture, so
+  `bindPointer()` locks on the next pointerdown; `reset()` lets go through the host's `releasePointerLock`. The
+  editor's **☰ → Input…** dialog (`src/editor/inputDialog.ts`) edits the project's actions.
 - **Frame graph** (`frameGraph.ts`): `Renderer.render()` prepares uniforms and buffers, then declares the frame on a
   `FrameGraph`: the shadow map (persistent, owned by the renderer, a layer per cascade) and the canvas texture are *imported*; the
   `hdr color` (`rgba16float`), `main depth` (both multisampled with MSAA, one sample with TAA) and the multisampled
@@ -640,15 +651,16 @@ new problem it finds is a `Diagnostic` with a file when there is one; errors and
 frame changes.
 
 **Change the agent tools, the MCP server or the assistant.** `src/agent/` (engine-only) is the command layer both use:
-`tools.ts` (every tool validates its input against its schema and records its changes in a `ChangeSet`, so a failed
-call changes nothing), `fields.ts` (what each component's `set_…` tool takes: keep it in step with the engine's
-`*_FIELDS` lists; `tests/unit/agent.test.ts` fails otherwise) and `describe.ts` (paths like `Player/Body`, `Cube[1]`,
-`#id`). `src/cli/session.ts` runs them on a project folder (saving a changed scene, refusing to save one whose
-references didn't load unless `force`), `mcp.ts` speaks the protocol (stdout carries only JSON-RPC; scripts/messier.mjs
-sends the console to stderr). The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` +
-SSE; keep the conversation append-only and send each provider's replies back unchanged, thinking signatures and all),
-`editorHost.ts` (one undo step per tool call, no changes during Play), `panel.ts`. `tests/unit/assistant.test.ts`
-covers the wire formats; `test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
+`tools.ts` (every tool validates its input against its schema and records its changes in a `ChangeSet`, so a failed call
+changes nothing), `fields.ts` (what each component's `set_…` tool takes: keep it in step with the engine's `*_FIELDS`
+lists; `tests/unit/agent.test.ts` fails otherwise), `describe.ts` (paths like `Player/Body`, `Cube[1]`, `#id`) and
+`inputTools.ts` (the project's input actions, through `AgentHost.inputActions`/`setInputActions`). `src/cli/session.ts`
+runs them on a project folder (saving a changed scene, refusing to save one whose references didn't load unless
+`force`), `mcp.ts` speaks the protocol (stdout carries only JSON-RPC; scripts/messier.mjs sends the console to stderr).
+The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` + SSE; keep the conversation
+append-only and send each provider's replies back unchanged, thinking signatures and all), `editorHost.ts` (one undo
+step per tool call, no changes during Play), `panel.ts`. `tests/unit/assistant.test.ts` covers the wire formats;
+`test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
 
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use

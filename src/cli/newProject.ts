@@ -63,7 +63,7 @@ picks up changes made outside it.
 
 ## Layout
 
-- \`project.json\`: the project name, the start scene and the build settings (scene order).
+- \`project.json\`: the project name, the start scene, the build settings (scene order) and the input actions.
 - \`scenes/<Name>.messier\`: one scene each, as JSON (objects, components, settings).
 - \`scripts/<Name>.ts\`: one script each: \`export default class <Name> extends Script { … }\`, importing only from \`'messier'\`.
 - \`assets/**\`: imported models, images, sounds and prefabs; every file has a \`<file>.meta\` holding its id. Move or rename an asset
@@ -80,5 +80,7 @@ picks up changes made outside it.
   \`write_script\`, \`run_scene\`…), validating every value, instead of editing scene JSON by hand.
 - Units are meters with +Y up; rotations are Euler degrees (XYZ). Lights and cameras face their local -Z axis. Material and light
   colors are linear RGB, 2D colors display-space RGBA.
+- Read controls through input actions, so keyboards and gamepads both work: \`input.vector('move')\`, \`input.axis('horizontal')\`
+  (built in) or your own (\`input.pressed('jump')\`), defined in \`project.json\` under \`"input"\` (the MCP tool \`set_input_action\`).
 `;
 }

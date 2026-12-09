@@ -6,7 +6,9 @@ import type { AudioClip } from '../engine/audioClip';
 import type { Texture } from '../engine/material';
 import type { Mesh } from '../engine/mesh';
 import { isPrefabAsset, type Project, type ProjectResources, type ProjectScene } from '../engine/project';
-import { ASSETS_DIR, assetKind, joinPath, loadProjectFolder, scriptPath, sceneText, snapshotFolder, type FolderIO, type FolderSnapshot } from '../engine/projectFolder';
+import { ASSETS_DIR, PROJECT_MANIFEST, assetKind, joinPath, loadProjectFolder, manifestText, scriptPath, sceneText, snapshotFolder, type FolderIO, type FolderSnapshot } from '../engine/projectFolder';
+import { DEFAULT_ACTIONS, copyAction, type InputAction } from '../engine/inputActions';
+import type { ChangeSet } from '../agent/changes';
 import { prefabText } from '../engine/prefab';
 import { GameObject, Scene } from '../engine/scene';
 import { ScriptAsset, ScriptLibrary } from '../engine/scripting';
@@ -42,6 +44,8 @@ export class ProjectSession {
   /** Problems the last load found (missing files, assets that don't load). */
   loadWarnings: string[] = [];
   private snapshot: FolderSnapshot | null = null;
+  /** A tool changed what project.json holds (the input actions): it's written when the call succeeds. */
+  private manifestChanged = false;
   private readonly scenes = new Map<string, LoadedScene>();
   /** Type-check problems by script path, from the last write_script. */
   private readonly typeProblems = new Map<string, ScriptProblem[]>();
@@ -145,6 +149,14 @@ export class ProjectSession {
       }
       const rest = Object.fromEntries(Object.entries(input).filter(([k]) => k !== 'scene' && k !== 'force'));
       const { output, changes } = await runTool(tool, rest, this.host(entry, loaded.scene));
+      if (this.manifestChanged) {
+        // A call that failed took its change back already.
+        this.manifestChanged = false;
+        if (!output.isError) {
+          await this.io.write(PROJECT_MANIFEST, manifestText(this.project));
+          await this.noteWrites();
+        }
+      }
       if (!output.isError && !changes.empty && tool.scoped) {
         const warnings = await this.saveScene(entry, loaded.scene);
         if (warnings.length) return { ...output, text: `${output.text}\nSaved with warnings: ${warnings.join('; ')}` };
@@ -175,7 +187,19 @@ export class ProjectSession {
       writeScript: (name, source) => session.writeScript(name, source),
       deleteScript: (name) => session.deleteScript(name),
       scriptProblems: (name) => session.scriptProblems(name),
+      inputActions: () => session.project.input.actions.map(copyAction),
+      setInputActions: (actions, changes) => session.setInputActions(actions, changes),
     };
+  }
+
+  private setInputActions(actions: InputAction[], changes: ChangeSet): void {
+    const before = this.project.input.actions;
+    const apply = (list: InputAction[]) => {
+      this.project.input = { actions: list.map(copyAction) };
+      this.manifestChanged = true;
+    };
+    changes.custom(() => apply(actions), () => apply(before));
+    apply(actions);
   }
 
   assetInfos(): AssetInfo[] {
@@ -312,6 +336,8 @@ export class ProjectSession {
       }),
       assets: kinds,
       build: { title: p.build.title || p.name, scenes: p.buildScenes().map((s) => s.name) },
+      // Names only; get_input_actions has their controls.
+      inputActions: [...DEFAULT_ACTIONS.filter((d) => !p.input.actions.some((a) => a.name === d.name)), ...p.input.actions].map((a) => `${a.name} (${a.type})`),
       ...(this.loadWarnings.length ? { loadWarnings: this.loadWarnings } : {}),
     };
   }

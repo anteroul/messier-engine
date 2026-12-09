@@ -26,10 +26,26 @@ Add a line under **Unreleased** with every user-visible change.
 - The assistant (✦ AI in the toolbar, Ctrl+I): sign in to Anthropic, OpenAI, Google Gemini, OpenRouter (with its own
   sign-in page) or a local OpenAI-compatible server, and describe changes for the model to make in the open scene.
   Every tool call is one undo step, deleting asks first, and it can look at the scene through a screenshot.
+- Gamepads: any connected pad, read in the standard layout, with codes that go wherever a key's does
+  (`input.pressed('GamepadSouth')`, `'GamepadLeftStickUp'`…). Sticks and triggers are analog (`input.value()`, through a
+  dead zone), `input.gamepads` / `input.gamepad(n)` keep several pads apart for local multiplayer (`stick()`,
+  `trigger()`, their own `pressed`…), and `input.rumble()` shakes them. Built games and Play in the editor read them.
+- Touch: `input.touches` lists every finger on the view (position, where it started, this frame's movement, `began`,
+  `ended`), and `input.screenRay(x, y)` casts through any point. The first finger still acts as the mouse.
+- Input actions: name what the player does (`jump`, `steer`, `move`) and bind it to keys, mouse buttons and gamepad
+  controls under **☰ → Input…**, by pressing them or from a list; they're saved in `project.json`. Scripts read an
+  action wherever a key code goes (`input.pressed('jump')`), axes with `input.axis()` and directions with the new
+  `input.vector()`. `horizontal`, `vertical` and `move` are built in and can be rebound; scripts can rebind for a
+  session (`input.setAction()`, `resetActions()`, `pressedCodes` for "press a key").
+- `messier run` and `run_scene` press gamepad buttons and move sticks and triggers on a stand-in pad, and touch the
+  screen; the MCP server and the assistant get `get_input_actions`, `set_input_action` and `remove_input_action`;
+  `messier check` reports actions bound to controls that don't exist.
 
 ### Changed
 
 - The toolbar's Profiler button is an icon, and the toolbar is tighter on narrower windows, so Play and Build fit.
+- `input.axis('horizontal')` and `'vertical'` also read the left stick and the D-pad, so with a gamepad they give values
+  between -1 and 1, not just -1, 0 and 1.
 
 ## [0.12.0] - 2026-12-07
 

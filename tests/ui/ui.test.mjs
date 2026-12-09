@@ -578,6 +578,105 @@ await page.keyboard.press('Escape');
 await sleep(50);
 await state(() => delete globalThis.__mouse);
 
+// --- Input actions: ☰ → Input… adds an action, binding a key and a gamepad button by pressing them. During Play a
+// gamepad (a stand-in for the Gamepad API: headless Chromium has none) presses it and moves the stick, and fingers on
+// the canvas reach input.touches, the first one also as the mouse.
+await state(() => {
+  const pad = {
+    id: 'Test Pad (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard', timestamp: 0,
+    buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false, touched: false })), axes: [0, 0, 0, 0],
+  };
+  window.__pad = pad;
+  window.__press = (i, on) => (pad.buttons[i] = { value: on ? 1 : 0, pressed: on, touched: on });
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [pad, null, null, null], configurable: true });
+});
+await page.click('.file-menu summary');
+await page.click('[data-action="input-settings"]');
+await sleep(100);
+const dialog = await state(() => ({
+  open: !document.getElementById('input-dialog').hidden,
+  actions: [...document.querySelectorAll('#input-dialog .input-action')].map((b) => b.dataset.action),
+  pads: document.querySelector('#input-dialog .input-pads').textContent,
+}));
+check('☰ → Input… lists the built-in actions and the gamepad', dialog.open && dialog.actions.join() === 'horizontal,vertical,move' && dialog.pads.includes('Test Pad'), JSON.stringify(dialog));
+await page.type('#input-dialog .input-new input', 'jump');
+await page.click('#input-dialog .input-new button');
+await sleep(50);
+await page.select('[data-action="jump"] .input-add', 'listen');
+await sleep(50);
+await page.keyboard.press('Space');
+await sleep(50);
+await page.select('[data-action="jump"] .input-add', 'listen');
+await sleep(50);
+await state(() => window.__press(0, true));
+await sleep(150);
+await state(() => window.__press(0, false));
+const bound = await state(() => ({
+  actions: window.editor.project.project.input.actions,
+  chips: [...document.querySelectorAll('[data-action="jump"] .input-chip')].map((c) => c.title),
+}));
+check('pressing a key and a pad button binds them', JSON.stringify(bound.actions) === JSON.stringify([{ name: 'jump', type: 'button', controls: ['Space', 'GamepadSouth'] }]) &&
+  bound.chips.join() === 'Space,GamepadSouth', JSON.stringify(bound));
+await page.screenshot({ path: `${OUT}/ui-input-actions.png` });
+await page.keyboard.press('Escape');
+await sleep(50);
+check('Esc closes the dialog', await state(() => document.getElementById('input-dialog').hidden));
+
+await state(() => {
+  const ed = window.editor;
+  const s = ed.createScript('PadProbe', `import { Script, input } from 'messier';
+export default class PadProbe extends Script {
+  update(): void {
+    const log = (globalThis as any).__padLog ??= { jumps: 0, move: [0, 0], pads: '', touches: [], ended: 0, left: 0, at: [0, 0] };
+    if (input.pressed('jump')) log.jumps++;
+    const v = input.vector('move');
+    if (v[0] || v[1]) log.move = v;
+    log.pads = input.gamepads.map((p) => p.id).join();
+    for (const t of input.touches) {
+      if (t.began) log.touches.push(t.id);
+      if (t.ended) log.ended++;
+    }
+    if (input.pressed('MouseLeft')) log.left++;
+    log.at = [...input.mousePosition];
+  }
+}
+`);
+  ed.compileScript(s);
+  ed.addBehaviour(ed.engine.scene.findByName('Empty'), s.create());
+});
+await page.click('[data-action="play"]');
+await sleep(100);
+await state(() => window.__press(0, true));
+await sleep(100);
+await state(() => window.__press(0, false));
+await state(() => (window.__pad.axes[0] = 1));
+await sleep(100);
+await state(() => (window.__pad.axes[0] = 0));
+const touchBox = await (await page.$('#gpu-canvas')).boundingBox();
+await page.evaluate((box) => {
+  const canvas = document.getElementById('gpu-canvas');
+  const fire = (type, id, primary, x, y, buttons) =>
+    canvas.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', isPrimary: primary, clientX: box.x + x, clientY: box.y + y, buttons, bubbles: true }));
+  fire('pointerdown', 11, true, 40, 50, 1);
+  fire('pointerdown', 12, false, 200, 60, 1);
+  fire('pointermove', 12, false, 210, 70, 1);
+  return new Promise((done) => setTimeout(() => {
+    fire('pointerup', 12, false, 210, 70, 0);
+    fire('pointerup', 11, true, 40, 50, 0);
+    done();
+  }, 100));
+}, touchBox);
+await sleep(100);
+const pad = await state(() => globalThis.__padLog);
+check('a gamepad presses the jump action and the stick drives move during Play', pad.jumps === 1 && Math.abs(pad.move[0] - 1) < 1e-6 && pad.pads === 'Test Pad (STANDARD GAMEPAD)', JSON.stringify(pad));
+check('two fingers reach input.touches; the first also clicks as the mouse', pad.touches.join() === '11,12' && pad.ended === 2 && pad.left === 1 && Math.abs(pad.at[0] - 40) < 1, JSON.stringify(pad));
+await page.keyboard.press('Escape');
+await sleep(50);
+await state(() => {
+  delete globalThis.__padLog;
+  delete navigator.getGamepads; // back to the browser's own
+});
+
 // --- Cameras: add, align to view, look through (C), viewport ignores clicks meanwhile, pick by icon
 await page.click('.add-menu summary');
 await page.click('[data-action="add-camera"]');
@@ -1123,9 +1222,12 @@ const restored = await state(() => {
   const { engine, editor } = window;
   let lanternMeshes = 0;
   engine.scene.findByName('Lantern')?.traverse((o) => void (o.mesh && lanternMeshes++));
-  return { x: engine.scene.findByName('Torus').transform.position[0], lanternMeshes, scripts: engine.scene.scripts.scripts.map((s) => s.name).join(), name: editor.project.project.name };
+  return {
+    x: engine.scene.findByName('Torus').transform.position[0], lanternMeshes, scripts: engine.scene.scripts.scripts.map((s) => s.name).join(),
+    name: editor.project.project.name, actions: editor.project.project.input.actions.map((a) => a.name).join(),
+  };
 });
-check('autosave restores after reload', restored.x === 7.25 && restored.lanternMeshes === 4 && restored.scripts === `${DEMO_SCRIPTS},EmptyScript,Walker,MouseProbe` && restored.name === 'Demo', JSON.stringify(restored));
+check('autosave restores after reload', restored.x === 7.25 && restored.lanternMeshes === 4 && restored.scripts === `${DEMO_SCRIPTS},EmptyScript,Walker,MouseProbe,PadProbe` && restored.name === 'Demo' && restored.actions === 'jump', JSON.stringify(restored));
 await page.screenshot({ path: `${OUT}/ui-restored.png` });
 
 const firstScene = await state(() => window.editor.project.sceneId);

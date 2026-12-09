@@ -3,7 +3,7 @@
 // (they'd go to the play copy and vanish at Stop). Adds a screenshot tool, rendered offscreen from the editor's view
 // or the game camera.
 import {
-  AudioSource, Camera, GameObject, instantiatePrefab, ScriptAsset, Script, type AudioClip, type Mesh, type Texture,
+  AudioSource, Camera, GameObject, copyAction, input, instantiatePrefab, ScriptAsset, Script, type AudioClip, type InputAction, type Mesh, type Texture,
 } from '../../engine';
 import type { ChangeSet } from '../../agent/changes';
 import { objectRef } from '../../agent/describe';
@@ -101,7 +101,22 @@ export class EditorAgent {
           message: d.kind === 'runtime' ? `runtime: ${d.message}${d.object ? ` (on ${d.object})` : ''}` : d.message,
           ...(d.line ? { line: d.line, column: d.column } : {}),
         })),
+      inputActions: () => pm.project.input.actions.map(copyAction),
+      setInputActions: (actions, changes) => this.setInputActions(actions, changes),
     };
+  }
+
+  /** The project's input actions, in use at once (the Input dialog shows them through the project's change). */
+  private setInputActions(actions: InputAction[], changes: ChangeSet): void {
+    const pm = this.editor.project;
+    const before = pm.project.input.actions;
+    const apply = (list: InputAction[]) => {
+      pm.project.input = { actions: list.map(copyAction) };
+      input.setActions(pm.project.input.actions);
+      pm.markChanged();
+    };
+    changes.custom(() => apply(actions), () => apply(before));
+    apply(actions);
   }
 
   private instantiate(asset: AssetInfo, warnings: string[]): GameObject | null {

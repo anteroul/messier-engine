@@ -72,6 +72,39 @@ async function sampleProject(): Promise<Project> {
   eq('writing a loaded folder again keeps its paths', again.assets.map((a) => a.path), project.assets.map((a) => a.path));
 }
 
+// ---- input actions: in project.json and the packed form, only when the project has some
+{
+  const plain = await sampleProject();
+  const io = new MemoryFolder();
+  await writeProjectFolder(io, plain);
+  const manifest = JSON.parse(new TextDecoder().decode(await io.read('project.json')));
+  check('a project without actions writes no "input"', !('input' in manifest) && !('input' in plain.manifest()));
+
+  const p = await sampleProject();
+  p.input.actions = [
+    { name: 'jump', type: 'button', controls: ['Space', 'GamepadSouth'] },
+    { name: 'horizontal', type: 'axis', negative: ['KeyJ'], positive: ['KeyL'] },
+  ];
+  const io2 = new MemoryFolder();
+  await writeProjectFolder(io2, p);
+  const json = JSON.parse(new TextDecoder().decode(await io2.read('project.json')));
+  eq('project.json keeps them', json.input, { actions: p.input.actions });
+  const { project, warnings } = await loadProjectFolder(io2);
+  eq('and reads them back', [project.input.actions, warnings], [p.input.actions, []]);
+  const packed = Project.decode(p.encode());
+  eq('the packed form keeps them (built games use it)', packed.input.actions, p.input.actions);
+  const built = p.subset(p.buildScenes());
+  eq('so does the build subset', built.input.actions, p.input.actions);
+  built.input.actions[0] = { name: 'x', type: 'button', controls: [] };
+  eq('as a copy', p.input.actions[0].name, 'jump');
+
+  // A hand-edited project.json with a broken action loads the rest, with a warning.
+  json.input.actions.push({ name: 'broken' });
+  await io2.write('project.json', JSON.stringify(json));
+  const again = await loadProjectFolder(io2);
+  eq('a broken action is dropped with a warning', [again.project.input.actions.length, again.warnings.length], [2, 1]);
+}
+
 // ---- .meta files: moves keep ids, new files get one, copies get their own
 {
   const io = new MemoryFolder();
