@@ -32,6 +32,7 @@ export * from './physics';
 export * from './joint';
 export * from './characterController';
 export * from './water';
+export * from './particles';
 export * from './primitives';
 export * from './overlay';
 export * from './font';

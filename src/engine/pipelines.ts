@@ -105,7 +105,7 @@ export function allMeshVariantKeys(targets: Record<MeshPass, RenderTarget | read
  * The shader writes straight (not premultiplied) color with the opacity in alpha. The target's alpha is coverage (0
  * where nothing was drawn, which the tonemap pass fills with the background), so blending keeps it up to date.
  */
-const BLEND_STATES: Record<BlendMode, GPUBlendState | null> = {
+export const BLEND_STATES: Record<BlendMode, GPUBlendState | null> = {
   opaque: null,
   alpha: {
     color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },

@@ -44,11 +44,13 @@ relevant ones.
 
 ```
 Engine.step(dt)                         src/engine/engine.ts
+  input.beginFrame()                    gamepads are polled
   (playing) Time.beginFrame → N × scene.fixedUpdate (behaviours, then physics)
             scene.updateBehaviours → updateAnimators → scene.lateUpdate
+  updateParticles(scene, dt)            emitters queue their steps (game time in Play, real time in the editor)
   input.endFrame(); scene.updateMatrices()
   overlay.begin(); beforeRender hooks   editor builds gizmo/icons into OverlayBuilder
-  renderer.render(scene, camera, …)     uploads, then a frame graph: shadow cascades, light shadows → main (meshes, sky; HDR MSAA) → tonemap →
+  renderer.render(scene, camera, …)     uploads, then a frame graph: shadow cascades, light shadows, particles → main (meshes, sky, particles; HDR MSAA) → tonemap →
                                         overlay (grid, world 2D, overlay, HUD), compiled and executed in one encoder
   afterRender hooks                     editor reads RenderStats
   draw2d.clear(); scene.processDestroyed()  immediate 2D layer reset; deferred destroys (onDisable → onDestroy → detach)
@@ -212,6 +214,21 @@ Engine.step(dt)                         src/engine/engine.ts
   timeline panel (`src/editor/timeline.ts`, edits in `clipEditing.ts`, ghosts in `onionSkin.ts`) is the only previewer; code that keeps or
   copies scene objects goes through `Editor.withRestPose(fn)`. The inspector marks animated rows by matching section
   titles and row labels against `ANIMATED_ROWS` in `inspector.ts`, so a new animatable inspector row goes there too.
+- **Particles** (`particles.ts`, `particleRenderer.ts`, `shaders/particleSim.wgsl`, `shaders/particles.wgsl`): a
+  `ParticleSystem` component holds the emitter's settings and its emission only: `updateParticles()` (`Engine.step`
+  and `messier run`, after the late update) advances every live system by game time in Play and real time in the editor
+  (which previews every system, replaying one-shots), and each frame queues a `ParticleStep`: its seconds, the
+  particles the rate spawned over it and the bursts (`play()`, cycles, `emit()`) at its end. A running scene starts
+  `playOnStart` systems as they become live, like audio sources. Steps wait (the last two seconds of them) until the
+  renderer next draws the scene: `ParticleRenderer.prepare()` takes them (`_takeSteps()`), merges them down to 32, and
+  writes each into its own 256-byte uniform slot; the `particles` compute pass dispatches one slot after another over
+  the system's ring buffer (64-byte particles, `maxParticles` of them, rebuilt when that changes): bursts take the next
+  slots where the emitter is now, the rate's spawns are spread over the step's time and the emitter's path, the rest
+  age and move (gravity, drag, turbulence) and die. The main pass draws each system after the transparent meshes, back
+  to front, as six vertices per slot (an empty slot collapses), unlit, with the transparent meshes' blend states
+  (`BLEND_STATES`); with TAA they leave the velocity target alone. GPU buffers of systems that weren't drawn for a few
+  frames are freed. Simulation is visual only and isn't deterministic across GPUs; nothing reads it back. The editor
+  draws an icon per system (picking like a light's) and the selected one's emission shape.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
   context (master gain → compressor). Browsers only start audio after a user gesture and the engine never listens
   to the page, so the editor and `src/player.ts` call `audio.resume()` from their pointer/key handlers; before that
@@ -248,7 +265,8 @@ Engine.step(dt)                         src/engine/engine.ts
   `display color` (canvas format) are *transient*
   (`createTexture`, sized from the output size that `resizeIfNeeded()` sets). The passes: `shadow 0`… (one per cascade, each attaching its `layer`), `light shadow 0`… (one per point/spot layer,
   into `local shadow map`), `environment capture` and `environment filter` (compute, only in frames whose sky
-  changed); `main` (meshes
+  changed); `particles` (compute, when a particle system has steps to run: it writes buffers, which the graph doesn't
+  track, so it's a `sideEffect` declared before `main`); `main` (meshes
   and sky as linear radiance into `hdr color`, cleared to alpha 0 so the tonemap knows where nothing was drawn; with
   TAA also `velocity`, `rg16float`); `taa` (TAA only: resolves `hdr color` into one of two persistent, imported
   history textures, reading the other); `bloom prefilter`, `bloom down 1`…, `bloom up …0` (only while
@@ -433,14 +451,15 @@ Engine.step(dt)                         src/engine/engine.ts
   in a tenth of the new frame. The history starts over on a resize, a new scene or a different `Camera` object
   (`Renderer.resetHistory()` for cuts). Bloom thresholds after exposure, with a soft knee and a Karis average against
   fireflies, and the tonemap pass adds it before the curve (over the background, in display space).
-- **Shaders:** `common.wgsl` is *prepended* to `mesh`, `grid`, `overlay`, `sky` and `envCapture` (after it, `cube`).
+- **Shaders:** `common.wgsl` is *prepended* to `mesh`, `grid`, `overlay`, `sky`, `particles` and `envCapture` (after it, `cube`).
   It declares `@group(0) @binding(0) frame`, the sky texture and sampler, `PI` and `skyRadiance()`,
   so don't redeclare them. `meshData.wgsl` (the `Material`, `Object` and `SkinIn` structs) is prepended to `mesh` (after
   `common`) and `shadow`. `mesh` and `sky` output linear radiance with alpha 1; only `tonemap.wgsl` tone maps.
   `mipmap.wgsl`, `shape2d.wgsl`, `tonemap.wgsl`, `taa.wgsl` and `bloom.wgsl` are standalone (fullscreen passes with
   `layout: 'auto'`, a binding number per entry point's own inputs); `environment.wgsl` gets only `cube.wgsl`. The
   environment compute pipelines use `layout: 'auto'`, one entry point per group-0 binding set. Shaders load with Vite
-  `?raw` imports, and `tests/render/run.mjs` emulates that with an esbuild plugin.
+  `?raw` imports, and `tests/render/run.mjs` emulates that with an esbuild plugin. `particleSim.wgsl` is standalone, with
+  an explicit layout (its uniform takes a dynamic offset per step).
 - **Bind groups:** group 0 = frame (uniform, lights storage, shadow map,
   comparison sampler, sky texture, sky sampler, point/spot shadow map, its matrices storage, irradiance cube,
   specular cube, BRDF table, their sampler), group 1 = material, group 2 = objects (the instance array, the joint matrices, the morph deltas and the morph weights, read-only storage). The frame

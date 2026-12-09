@@ -10,6 +10,7 @@ import meshDataWGSL from './shaders/meshData.wgsl?raw';
 import tonemapWGSL from './shaders/tonemap.wgsl?raw';
 import bloomWGSL from './shaders/bloom.wgsl?raw';
 import taaWGSL from './shaders/taa.wgsl?raw';
+import { ParticleRenderer } from './particleRenderer';
 import { mat4, vec3, type Mat4, type Vec3 } from './math';
 import { VERTEX_STRIDE_BYTES, type Mesh } from './mesh';
 import { LINEAR_TEXTURE_SLOTS, TEXTURE_SLOTS, type Material, type Texture } from './material';
@@ -100,6 +101,8 @@ export interface RenderStats {
   shadowCasters: number;
   /** Shape2D/Text2D components drawn. */
   elements2D: number;
+  /** Particle systems drawn (each one draw call). */
+  particleSystems: number;
   /** Mesh pipelines built during the frame because they weren't prewarmed (each one a hitch). */
   pipelineBuilds: number;
 }
@@ -135,7 +138,7 @@ export class Renderer {
   readonly sampleCount = 4;
   width = 0;
   height = 0;
-  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, shadowCasters: 0, elements2D: 0, pipelineBuilds: 0 };
+  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, pipelineBuilds: 0 };
   /** Skip meshes outside the camera's view (and, in the shadow passes, outside their cascade). */
   frustumCulling = true;
 
@@ -207,6 +210,7 @@ export class Renderer {
   private frameSkyView!: GPUTextureView;
   /** The sky prefiltered for image-based lighting (see environment.ts). */
   private readonly environment: EnvironmentMaps;
+  private readonly particles: ParticleRenderer;
   private readonly shadowSampler: GPUSampler;
   private readonly skySampler: GPUSampler;
   /** One per shadow view (SHADOW_SLOTS): its matrix. */
@@ -557,6 +561,13 @@ export class Renderer {
     this.view2DGroups = [worldGroup, screenGroup];
 
     this.environment = new EnvironmentMaps(device, commonWGSL);
+    this.particles = new ParticleRenderer(
+      device,
+      this.frameLayout,
+      commonWGSL,
+      { hdr: HDR_FORMAT, velocity: VELOCITY_FORMAT, depth: DEPTH_FORMAT, sampleCount: this.sampleCount },
+      { gpu: (t) => this.ensureTexture(t), white: this.whiteTextureView, sampler: this.textureSampler },
+    );
     this.frameBindGroup = this.makeFrameBindGroup(null);
     this.shadowFrameBindGroups = Array.from({ length: SHADOW_SLOTS }, (_, i) =>
       device.createBindGroup({
@@ -915,7 +926,7 @@ export class Renderer {
     camera.aspect = this.width / this.height;
     const device = this.device;
     const stats = this.stats;
-    stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.lights = stats.shadowCasters = stats.elements2D = 0;
+    stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.lights = stats.shadowCasters = stats.elements2D = stats.particleSystems = 0;
     const builds = this.meshPipelines.builds;
 
     // Gather live renderables and lights from the scene's component registry.
@@ -1082,6 +1093,9 @@ export class Renderer {
     profiler.begin('2D');
     const [world2DCount, screen2DCount] = this.prepare2D(scene, camera, viewProj, options);
     profiler.end();
+    profiler.begin('particles');
+    this.particles.prepare(scene, camera);
+    profiler.end();
 
     // The frame: a shadow pass per cascade into its layer of the persistent shadow map (when a directional light casts
     // shadows), the main pass (meshes and sky as linear radiance into a multisampled HDR target), the tonemap pass (into
@@ -1121,6 +1135,7 @@ export class Renderer {
     const velocity = taa ? g.createTexture('velocity', { format: VELOCITY_FORMAT }) : null;
     const depth = g.createTexture('main depth', { format: DEPTH_FORMAT, sampleCount: mainSamples });
     const display = g.createTexture('display color', { format: this.format, sampleCount: this.sampleCount });
+    this.particles.addSimulation(g);
     g.addRenderPass('main', (pass) => {
       pass.read(shadowMap); // through the frame bind group
       if (localShadowMap) pass.read(localShadowMap);
@@ -1444,6 +1459,9 @@ export class Renderer {
       currentPipeline = null;
     }
     for (const b of list.transparent) draw(b);
+    const systems = this.particles.draw(pass, this.frameBindGroup, antialiasing);
+    stats.drawCalls += systems;
+    stats.particleSystems += systems;
   }
 
   /**

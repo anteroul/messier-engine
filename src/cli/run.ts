@@ -14,6 +14,7 @@ import { sceneManager } from '../engine/sceneManager';
 import type { ScriptLibrary } from '../engine/scripting';
 import { Time } from '../engine/time';
 import { updateAnimators } from '../engine/animator';
+import { updateParticles } from '../engine/particles';
 import { findObject, objectRef, round } from '../agent/describe';
 import { array, integer, number, object, string, tuple, type ObjectSchema } from '../agent/schema';
 
@@ -235,6 +236,8 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
       active.updateBehaviours(Time.deltaTime, Time.time);
       updateAnimators(active, Time.deltaTime);
       active.lateUpdate(Time.deltaTime);
+      // Emitters queue their steps; a screenshot afterwards simulates the last couple of seconds of them.
+      updateParticles(active, Time.deltaTime);
       input.endFrame();
       active.updateMatrices();
       active.processDestroyed();

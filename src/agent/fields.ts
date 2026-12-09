@@ -15,6 +15,7 @@ import { SFX_PRESETS } from '../engine/sfx';
 import { ANCHORS_2D, Shape2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, SPACES_2D, Text2D, TEXT2D_FIELDS } from '../engine/shapes2d';
 import { SKY_MODES } from '../engine/sky';
 import { WATER_FIELDS, WaterVolume } from '../engine/water';
+import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
 import { array, boolean, integer, number, string, tuple, type Schema } from './schema';
 
 // What agents may set on each built-in component: the fields a scene saves (the engine's *_FIELDS lists, which
@@ -34,6 +35,8 @@ export type FieldKind =
   | 'color4'
   /** A list of numbers of any length. */
   | 'numbers'
+  /** Two numbers, the least and the most: a random value between them. */
+  | 'range'
   /** An image asset: its path under assets/, name or id; '' removes it. */
   | 'texture'
   /** An imported sound asset or a synthesizer preset name. */
@@ -272,6 +275,52 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     },
   },
   {
+    key: 'particles',
+    tool: 'set_particles',
+    title: 'Particle System',
+    description:
+      'Emits particles from the object: camera-facing sprites, simulated on the GPU (visual only), that fly out, fall, slow, swirl, ' +
+      "grow or shrink and fade from their color to endColor. Shapes emit around the object's local +Y. In Play it starts by itself " +
+      '(playOnStart); scripts call play(), stop(), emit(count), clear(). Fire: cone, additive, gravity -0.1, orange fading to red; ' +
+      'smoke: alpha blend, grey, gravity -0.05, endSize 3; sparks: stretch 0.05, gravity 1; an explosion: rate 0, burst 100, ' +
+      'looping false, shape sphere.',
+    saved: PARTICLE_FIELDS,
+    fields: [
+      f('playOnStart', 'boolean', 'Starts emitting when it becomes live in a running scene'),
+      f('looping', 'boolean', 'Starts over after duration; otherwise it stops emitting (the particles live on)'),
+      f('duration', 'number', 'Seconds a cycle lasts', { min: 0.05 }),
+      f('rate', 'number', 'Particles emitted per second', positive),
+      f('burst', 'integer', 'Particles emitted at once when a cycle starts', positive),
+      f('maxParticles', 'integer', 'The most alive at once (new ones replace the oldest past it)', { min: 1, max: MAX_PARTICLES }),
+      f('lifetime', 'range', 'Seconds a particle lives: [min, max]', { min: 0.01 }),
+      f('speed', 'range', 'Start speed in m/s: [min, max]'),
+      f('size', 'range', 'Start size in meters: [min, max]', positive),
+      f('endSize', 'number', 'Size at the end of a life, times the start size (0 shrinks away, 3 billows)', positive),
+      f('rotation', 'range', 'Start rotation in degrees: [min, max]'),
+      f('spin', 'range', 'Spin in degrees per second: [min, max]'),
+      f('color', 'color4', 'Start color RGBA, linear 0–1: random between color and color2', unit),
+      f('color2', 'color4', 'The other end of the start color range', unit),
+      f('endColor', 'color4', 'The color particles fade to by the end of their life (alpha 0 fades out)', unit),
+      f('intensity', 'number', 'Brightness: above 1 glows with bloom', positive),
+      f('gravity', 'number', "Times the scene's gravity: 1 falls, a little below 0 rises"),
+      f('drag', 'number', 'How fast particles slow down, per second', positive),
+      f('noise', 'number', 'Turbulence: how hard swirls push particles (m/s²)', positive),
+      f('noiseScale', 'number', 'Size of the swirls in meters', { min: 0.01 }),
+      f('shape', 'enum', 'point: every way; sphere and hemisphere: from inside, outward; cone: from a disc of radius, within angle of +Y; box: from inside, up +Y', {
+        values: PARTICLE_SHAPES,
+      }),
+      f('radius', 'number', 'Sphere, hemisphere and cone: the radius particles start within', positive),
+      f('angle', 'number', 'Cone: how far directions spread from +Y, in degrees', { min: 0, max: 180 }),
+      f('box', 'vec3', 'Box: its size', positive),
+      f('stretch', 'number', 'Stretches particles along their motion by this many seconds of travel (sparks, rain); 0 keeps them round', positive),
+      f('blend', 'enum', 'additive adds light (fire, sparks, magic); alpha covers what is behind (smoke, dust)', { values: PARTICLE_BLENDS }),
+      f('space', 'enum', 'world: particles stay where they were emitted (trails, smoke); local: they move with the object', { values: PARTICLE_SPACES }),
+      f('texture', 'texture', "An image asset each particle is drawn with, times its color; '' for soft round dots", { extra: true }),
+    ],
+    get: (o) => o.getComponent(ParticleSystem),
+    create: () => new ParticleSystem(),
+  },
+  {
     key: 'shape2d',
     tool: 'set_shape2d',
     title: 'Shape 2D',
@@ -424,6 +473,8 @@ export function fieldSchema(spec: FieldSpec): Schema {
       return tuple(4, d, spec.min, spec.max);
     case 'numbers':
       return array(number(), d);
+    case 'range':
+      return tuple(2, d, spec.min, spec.max);
   }
 }
 
