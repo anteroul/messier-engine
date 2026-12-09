@@ -40,6 +40,10 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   parameters) besides the transform, with labels (`gotoAndPlay('open')`) and
   events that call script methods. The **Timeline** panel previews, keys and
   records `.anim` clips in the editor.
+- **Navigation**: a NavMesh Surface bakes the walkable area from the scene (Recast-style voxels: slopes, steps,
+  headroom and the agent's radius), and NavMesh Agents find paths over it (A* and string pulling), follow them and
+  steer round one another. Obstacles are cut out of it, again when they move, or steered round; scripts also ask for
+  paths, the nearest walkable point, clear straight walks and random places to wander to.
 - **Rigid body physics** on [Rapier](https://rapier.rs) (WebAssembly): a
   `RigidBody` component with box, sphere, capsule, convex hull and triangle
   mesh colliders, triggers, collision layers, collision and trigger events
@@ -268,6 +272,8 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   `input.vector('move')`): the built-in `horizontal`, `vertical` and `move`, which you can rebind, and your own
   buttons, axes and vectors. Add a control with ＋: *Press a key or button…* takes the next key, mouse button or
   gamepad control you press, or pick one from the list. They're saved in `project.json`.
+- **Navigation:** **＋ Add → Navigation** adds a NavMesh Surface (its navmesh shows in the viewport while it's
+  selected, baked again as the scene changes) and an agent; **+ Add…** on an object adds an agent or an obstacle.
 - **Save data:** what a game saves (`save.set()`) while you play it in the editor stays in this browser, per project;
   **☰ → Clear Save Data** forgets it, to try the game as a first-time player.
 - **Audio mixer:** **☰ → Audio Mixer…** sets up the project's buses: volume, mute, solo (while you listen) and a
@@ -604,7 +610,8 @@ error), 2 for bad usage or a folder that isn't a project.
 
 **`check`** opens a project folder the way the editor does, without changing it, and reports what's wrong: files and
 assets that don't load, scripts that don't compile or type-check, scenes that load with warnings (a missing script or
-prefab, say), build settings that point at missing scenes and input actions bound to controls that don't exist. Images
+prefab, say), build settings that point at missing scenes, input actions bound to controls that don't exist and NavMesh
+Agents with no NavMesh Surface of their type to walk on. Images
 and sounds are checked for being there, not decoded.
 
 ```sh
@@ -654,11 +661,11 @@ Other clients take the same command in their configuration (`"command": "node"`,
 
 - **Look:** `get_project`, `get_scene` (settings and objects, by path like `Player/Body` or id like `#12`),
   `get_objects` (every component's fields), `find_objects`, `list_assets`, `read_script`, `get_input_actions`,
-  `get_audio_buses`, `check_project`.
+  `get_audio_buses`, `check_project`, `bake_nav_mesh` (what's walkable), `find_path` (where an agent would walk).
 - **Change:** `create_object`, `place_asset` (models, prefabs, sounds), `duplicate_objects`, `delete_objects`,
   `update_object` (rename, show/hide, reparent), `set_transform`, `set_mesh`, a `set_…` tool per component (material,
   light, camera, rigid body, joint, character controller, water volume, particle system, 2D shape, 2D text, button,
-  toggle, slider, virtual stick, layout 2D, scene streamer, audio source, animator),
+  toggle, slider, virtual stick, layout 2D, scene streamer, audio source, animator, NavMesh surface, agent and obstacle),
   `remove_component`, `add_behaviour` / `update_behaviour` / `remove_behaviour`, `set_scene_settings` (sky, ambient,
   post-processing, gravity), `write_script` / `delete_script`, `create_scene`, `set_input_action` /
   `remove_input_action` (the project's input actions), `set_audio_bus` / `remove_audio_bus` (its mixer).
@@ -723,6 +730,8 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   shapes2d.ts           Shape2D / Text2D components (world or screen space)
   gameUI.ts             UI widgets (Button, Toggle, Slider, VirtualStick), Layout2D, and the ui system: pointers, touches, focus
   sceneManager.ts       Loading scenes of the build: switching, progress, preloading, additive loads; streaming.ts: SceneStreamer
+  navmesh.ts            Navmesh baking (voxels, filters, erosion, rectangles) and queries (A*, funnel, raycasts, moves)
+  navigation.ts         NavMeshSurface, NavMeshAgent (steering, avoidance), NavMeshObstacle, scene.navigation
   particles.ts          ParticleSystem component: emission (rate, bursts, cycles) and updateParticles(); the GPU half is
                         particleRenderer.ts (ring buffers, the simulation pass, drawing after transparent meshes)
   draw2d.ts             2D tessellation (fill, stroke, ear clipping, glyph quads) and the draw2d immediate API
@@ -767,7 +776,8 @@ examples/Aquarium/      The Aquarium project folder, its own git repository (npm
 src/waterworks/         The Waterworks example project (a physics platformer: controller, joints, water, CCD…)
 examples/Waterworks/    The Waterworks project folder, its own git repository (npm run generate:waterworks; ignored)
 src/agent/              Agent tools shared by the assistant and the MCP server: tools.ts (with a ChangeSet per call, changes.ts),
-                        fields.ts (what each component's set_… tool takes), describe.ts (object paths, scene descriptions), schema.ts
+                        fields.ts (what each component's set_… tool takes), describe.ts (object paths, scene descriptions), schema.ts,
+                        inputTools.ts, audioTools.ts, navigationTools.ts (project input actions, mixer buses, navmesh checks)
 src/cli/                The `messier` command line's engine-side logic: check, session (a project folder for agents), mcp,
                         run (headless plays), screenshot (+ png.ts), build, newProject; scripts/messier.mjs runs it
 src/outpost/           The Outpost example project (a first-person shooter built from an imported kit and prefabs)

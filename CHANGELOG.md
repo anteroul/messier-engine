@@ -58,6 +58,13 @@ Add a line under **Unreleased** with every user-visible change.
 - Scene loading reports progress (`sceneManager.progress`, the `loadProgress` signal), and built games show a progress
   bar while scenes load. `sceneManager.preload()` loads a scene in the background, so switching to it later is
   instant.
+- Navigation: a **NavMesh Surface** bakes the walkable area from the scene (floors no steeper than a slope, with
+  headroom, joined by steps, kept an agent's radius from walls), and **NavMesh Agents** walk paths over it, speeding up,
+  braking, turning and steering round one another (`agent.setDestination(point)`, `arrived`). **NavMesh Obstacles** are
+  cut out of it (again when they move) or steered round. `scene.navigation` finds paths, the nearest walkable point,
+  clear straight walks and random points. The editor shows the navmesh while a surface is selected (**＋ Add →
+  Navigation**); the MCP server and the assistant get `set_nav_mesh_surface`/`agent`/`obstacle`, `bake_nav_mesh` and
+  `find_path`, and `messier check` warns about agents with nothing to walk on.
 - Tweens and timers for scripts: `this.tween(target, { position: [0, 3, 0] }, 1, { ease: 'backOut' })` animates any
   numbers or lists of numbers (rotations turn the short way), with eight easing curves, delays, repeats and yoyo;
   `this.after(1, fn)` and `this.every(0.5, fn)` call later. Both can be awaited (`await this.after(1)`), run on game

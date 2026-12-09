@@ -18,6 +18,7 @@ import { describeBehaviour, describeObject, describeScene, findObject, findObjec
 import { COMPONENTS, fieldsSchema, POST_SPEC, SCENE_FIELDS, SKY_SPEC, type ComponentSpec, type FieldSpec } from './fields';
 import { INPUT_TOOLS } from './inputTools';
 import { AUDIO_TOOLS } from './audioTools';
+import { NAVIGATION_TOOLS } from './navigationTools';
 import { array, boolean, integer, number, object, string, tuple, validate, type ObjectSchema } from './schema';
 
 // The tools agents use on a scene: the editor's assistant (on the open scene, each call one undo step) and the MCP
@@ -851,4 +852,5 @@ export const SCENE_TOOLS: readonly AgentTool[] = [
   setSceneSettings,
   ...INPUT_TOOLS,
   ...AUDIO_TOOLS,
+  ...NAVIGATION_TOOLS,
 ];

@@ -6,6 +6,8 @@
 import { loadProjectFolder, scriptPath, type FolderIO } from '../engine/projectFolder';
 import { ScriptAsset, ScriptLibrary } from '../engine/scripting';
 import { actionProblem } from '../engine/inputActions';
+import { NavMeshAgent, NavMeshSurface } from '../engine/navigation';
+import type { Scene } from '../engine/scene';
 
 export type Severity = 'error' | 'warning' | 'info';
 
@@ -90,7 +92,8 @@ export async function checkProject(folder: FolderIO, options: CheckOptions = {})
   for (const entry of project.scenes) {
     const sceneWarnings: string[] = [];
     try {
-      await resources.instantiate(entry, scripts, sceneWarnings);
+      const scene = await resources.instantiate(entry, scripts, sceneWarnings);
+      for (const w of navigationProblems(scene)) diagnostics.push({ severity: 'warning', source: 'scene', file: entry.id, message: w });
     } catch (err) {
       diagnostics.push({ severity: 'error', source: 'scene', file: entry.id, message: (err as Error).message });
     }
@@ -147,4 +150,16 @@ export function readOnly(io: FolderIO): FolderIO & { created: string[] } {
       return w ? { size: w.byteLength, modified: Date.now() } : io.stat(path);
     },
   };
+}
+
+/** Agents with nothing to walk on: no NavMesh Surface of their agent type in the scene. */
+function navigationProblems(scene: Scene): string[] {
+  const types = new Set(scene.query(NavMeshSurface).map((s) => s.agentType));
+  const out: string[] = [];
+  for (const a of scene.query(NavMeshAgent)) {
+    if (types.has(a.agentType)) continue;
+    const kind = a.agentType ? ` of agent type "${a.agentType}"` : '';
+    out.push(`${a.gameObject.name}: its NavMesh Agent has no NavMesh Surface${kind} in the scene to walk on`);
+  }
+  return out;
 }

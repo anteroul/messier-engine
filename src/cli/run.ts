@@ -19,6 +19,7 @@ import { updateParticles } from '../engine/particles';
 import { layoutUI, ui, updateUI } from '../engine/gameUI';
 import { updateStreaming } from '../engine/streaming';
 import { clearTweens, updateTweens } from '../engine/tween';
+import { updateNavigation } from '../engine/navigation';
 import { MemoryStorage, save } from '../engine/saveData';
 import { findObject, objectRef, round } from '../agent/describe';
 import { array, integer, number, object, string, tuple, type ObjectSchema } from '../agent/schema';
@@ -262,6 +263,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
       }
       active.updateBehaviours(Time.deltaTime, Time.time);
       updateTweens(Time.deltaTime, Time.unscaledDeltaTime);
+      updateNavigation(active, Time.deltaTime);
       updateAnimators(active, Time.deltaTime);
       active.lateUpdate(Time.deltaTime);
       updateStreaming(active);

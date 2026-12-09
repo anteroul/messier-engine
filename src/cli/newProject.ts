@@ -84,5 +84,7 @@ picks up changes made outside it.
   (built in) or your own (\`input.pressed('jump')\`), defined in \`project.json\` under \`"input"\` (the MCP tool \`set_input_action\`).
 - Animate from scripts with \`this.tween(this.transform, { position: [0, 2, 0] }, 0.5)\`, wait with \`await this.after(1)\` or repeat with
   \`this.every(2, fn)\` (they stop with the behaviour), and keep progress between sessions with \`save.get('best', 0)\` / \`save.set('best', n)\`.
+- For characters that walk round walls: a NavMesh Surface (\`set_nav_mesh_surface\`) and NavMesh Agents (\`set_nav_mesh_agent\`); scripts call
+  \`agent.setDestination(point)\`. Check a level with \`bake_nav_mesh\` and \`find_path\`.
 `;
 }

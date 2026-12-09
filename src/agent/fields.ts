@@ -18,6 +18,9 @@ import { WATER_FIELDS, WaterVolume } from '../engine/water';
 import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
 import { STREAMER_FIELDS, SceneStreamer } from '../engine/streaming';
 import {
+  NAV_AGENT_FIELDS, NAV_GEOMETRIES, NAV_INCLUDES, NAV_OBSTACLE_FIELDS, NAV_OBSTACLE_SHAPES, NAV_SURFACE_FIELDS, NavMeshAgent, NavMeshObstacle, NavMeshSurface,
+} from '../engine/navigation';
+import {
   BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle,
   VirtualStick,
 } from '../engine/gameUI';
@@ -511,6 +514,74 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     ],
     get: (o) => o.getComponent(SceneStreamer),
     create: () => new SceneStreamer(),
+  },
+  {
+    key: 'navMeshSurface',
+    tool: 'set_nav_mesh_surface',
+    title: 'NavMesh Surface',
+    description:
+      "Bakes the walkable area (a navmesh) that NavMesh Agents of its agentType walk on, from the scene's geometry, when the game runs: " +
+      'floors no steeper than maxSlope with agentHeight of headroom, joined by steps up to stepHeight, kept agentRadius from walls and ' +
+      "edges. It bakes from what stands still: not agents, characters, moving bodies or obstacles. One is usually enough (on an empty, or " +
+      "on the level's root with include children). Check it with bake_nav_mesh and find_path.",
+    saved: NAV_SURFACE_FIELDS,
+    fields: [
+      f('agentType', 'string', 'Agents and queries of this agent type use it (default empty)'),
+      f('agentRadius', 'number', 'How far agents keep from walls and edges (meters)', positive),
+      f('agentHeight', 'number', 'Headroom agents need (meters)', { min: 0.05 }),
+      f('maxSlope', 'number', 'Steepest walkable slope (degrees)', { min: 0, max: 89 }),
+      f('stepHeight', 'number', 'Highest step agents climb (meters)', positive),
+      f('cellSize', 'number', 'Width of the voxels the scene is measured in (meters): smaller follows the geometry closer, bakes slower', { min: 0.01, max: 10 }),
+      f('cellHeight', 'number', 'Height of the voxels (meters)', { min: 0.01, max: 10 }),
+      f('minIslandArea', 'number', 'Walkable areas smaller than this are dropped, like the tops of props (square meters)', positive),
+      f('geometry', 'enum', 'meshes: render meshes; colliders: the shapes of static rigid bodies', { values: NAV_GEOMETRIES }),
+      f('include', 'enum', "scene: everything in the scene; children: only this object and what's under it", { values: NAV_INCLUDES }),
+    ],
+    get: (o) => o.getComponent(NavMeshSurface),
+    create: () => new NavMeshSurface(),
+  },
+  {
+    key: 'navMeshAgent',
+    tool: 'set_nav_mesh_agent',
+    title: 'NavMesh Agent',
+    description:
+      'Walks the object over the navmesh of its agentType while the game runs: scripts call setDestination(point) on it (getComponent(' +
+      'NavMeshAgent)) and it follows the path, accelerating and braking, turning its local -Z toward where it goes and steering round ' +
+      'other agents. It stands baseOffset below the object (the pivot of a character whose origin is its center: half its height).',
+    saved: NAV_AGENT_FIELDS,
+    fields: [
+      f('agentType', 'string', 'It walks on the NavMesh Surface of this agent type (default empty)'),
+      f('speed', 'number', 'Top speed (meters per second)', positive),
+      f('acceleration', 'number', 'How fast it speeds up and slows down (meters per second squared)', positive),
+      f('angularSpeed', 'number', 'How fast it turns (degrees per second)', positive),
+      f('stoppingDistance', 'number', 'It stops this far before its destination (meters)', positive),
+      f('autoBraking', 'boolean', 'Slows down to stop at the destination (off: arrives at speed, for waypoints)'),
+      f('updatePosition', 'boolean', 'It moves the object (off: scripts read nextPosition and move it)'),
+      f('updateRotation', 'boolean', 'It turns the object toward where it goes'),
+      f('avoidance', 'boolean', 'Steers round other agents and obstacles that do not carve'),
+      f('avoidancePriority', 'integer', 'Lower matters more: others give way to it', { min: 0, max: 99 }),
+      f('baseOffset', 'number', 'How far above the navmesh the object position is (meters)'),
+    ],
+    get: (o) => o.getComponent(NavMeshAgent),
+    create: () => new NavMeshAgent(),
+  },
+  {
+    key: 'navMeshObstacle',
+    tool: 'set_nav_mesh_obstacle',
+    title: 'NavMesh Obstacle',
+    description:
+      'A shape agents cannot walk through: cut out of the navmesh (carve, cut again when it moves) or, without carving, steered round ' +
+      '(for things that keep moving). An upright box, or a cylinder of diameter size[0] and height size[1], at center in the object space. ' +
+      "An obstacle's own meshes aren't baked into the navmesh.",
+    saved: NAV_OBSTACLE_FIELDS,
+    fields: [
+      f('shape', 'enum', 'box or cylinder', { values: NAV_OBSTACLE_SHAPES }),
+      f('center', 'vec3', 'Center in the object space'),
+      f('size', 'vec3', 'Box: its size; cylinder: diameter (x) and height (y). Scaled with the object'),
+      f('carve', 'boolean', 'Cut out of the navmesh (off: agents steer round it)'),
+    ],
+    get: (o) => o.getComponent(NavMeshObstacle),
+    create: () => new NavMeshObstacle(),
   },
   {
     key: 'audioSource',

@@ -365,6 +365,9 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
   gold.transform.scale = [1, 2, 3];
   src.findByName('Torus').rigidBody = new engine.RigidBody('static', { shape: 'capsule', radius: 0.3, height: 1.7, isTrigger: true, layer: 2, collidesWith: 0b101 });
   src.findByName('Floor').attachComponent(new engine.WaterVolume({ density: 3, flow: [0.5, 0, 0] }));
+  src.findByName('Floor').attachComponent(new engine.NavMeshSurface({ agentType: 'big', agentRadius: 0.9, geometry: 'colliders', include: 'children' }));
+  src.findByName('Gold Sphere').attachComponent(new engine.NavMeshAgent({ speed: 6, avoidance: false, baseOffset: 0.5 }));
+  src.findByName('Plastic Sphere').attachComponent(new engine.NavMeshObstacle({ shape: 'cylinder', size: [2, 3, 2], carve: false }));
   src.findByName('Torus').attachComponent(new engine.ParticleSystem({ rate: 25, shape: 'box', box: [2, 1, 3], lifetime: [0.5, 1], blend: 'alpha', space: 'local' }));
   src.findByName('Gold Sphere').rigidBody = new engine.RigidBody('dynamic', { shape: 'sphere', ccd: true });
   src.findByName('Plastic Sphere').attachComponent(new engine.CharacterController({ radius: 0.3, stepHeight: 0.5, collidesWith: 0b11 }));
@@ -415,6 +418,11 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
   const fx = dst.findByName('Torus').getComponent(engine.ParticleSystem);
   check('scene round-trip particle system', fx?.rate === 25 && fx.shape === 'box' && fx.box[2] === 3 && fx.lifetime[1] === 1 && fx.blend === 'alpha' && fx.space === 'local',
     JSON.stringify(fx && [fx.rate, fx.shape, fx.box, fx.lifetime, fx.blend, fx.space]));
+  const surface = dst.findByName('Floor').getComponent(engine.NavMeshSurface);
+  const walker = dst.findByName('Gold Sphere').getComponent(engine.NavMeshAgent);
+  const post = dst.findByName('Plastic Sphere').getComponent(engine.NavMeshObstacle);
+  check('scene round-trip navigation', surface?.agentType === 'big' && surface.agentRadius === 0.9 && surface.geometry === 'colliders' && surface.include === 'children' &&
+    walker?.speed === 6 && !walker.avoidance && walker.baseOffset === 0.5 && post?.shape === 'cylinder' && post.size[1] === 3 && !post.carve);
   const pond = dst.findByName('Floor').getComponent(engine.WaterVolume);
   check('scene round-trip water volume and CCD', pond?.density === 3 && pond.flow[0] === 0.5 && dst.findByName('Gold Sphere').rigidBody?.ccd === true,
     JSON.stringify(pond && [pond.density, pond.flow, dst.findByName('Gold Sphere').rigidBody?.ccd]));

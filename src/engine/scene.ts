@@ -9,6 +9,7 @@ import { CameraComponent } from './camera';
 import { Behaviour, HOOK_FIXED_UPDATE, HOOK_LATE_UPDATE, HOOK_UPDATE } from './behaviours';
 import { Clock } from './time';
 import { PhysicsWorld, RigidBody } from './physics';
+import { Navigation } from './navigation';
 import { ScriptLibrary } from './scripting';
 import { Signal } from './signal';
 import { Sky } from './sky';
@@ -531,6 +532,7 @@ export class Scene {
    */
   uiHeight = 0;
   readonly physics = new PhysicsWorld();
+  private _navigation: Navigation | null = null;
   /** TypeScript behaviour scripts available to this scene's objects (shared with clones). */
   readonly scripts: ScriptLibrary;
   /** The project's prefabs, for instantiate() and for saving instances. Set by whoever loads the scene; shared with clones. */
@@ -538,6 +540,11 @@ export class Scene {
 
   /** Emitted when a behaviour's hook throws (the behaviour is then paused). Without listeners the error is logged. */
   readonly behaviourError = new Signal<[behaviour: Behaviour, error: unknown, hook: string]>();
+
+  /** Path finding and other questions about this scene's navmeshes (NavMeshSurface). */
+  get navigation(): Navigation {
+    return (this._navigation ??= new Navigation(this));
+  }
 
   // Live components by class, for every class in each component's prototype chain below Component.
   private readonly _registry = new Map<ComponentClass<Component>, Component[]>();
