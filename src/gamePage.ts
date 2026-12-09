@@ -24,10 +24,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
 #error { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; white-space: pre-line; }
 #error[hidden] { display: none; }
+#loading { position: fixed; left: 50%; top: 50%; width: min(320px, 60vw); height: 6px; transform: translate(-50%, -50%); border-radius: 3px; background: #ffffff26; overflow: hidden; }
+#loading[hidden] { display: none; }
+#loading > div { width: 0; height: 100%; background: #22d3ee; transition: width 0.15s; }
 </style>
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
+<div id="loading" role="progressbar" aria-label="Loading" hidden><div></div></div>
 <div id="error" hidden></div>
 <script id="messier-project" type="application/octet-stream">${bytesToBase64(projectBytes)}</script>
 <script>${script}</script>

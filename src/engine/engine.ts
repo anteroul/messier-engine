@@ -8,6 +8,7 @@ import { updateAudioSources } from './audioSource';
 import { updateAnimators } from './animator';
 import { updateParticles } from './particles';
 import { layoutUI, ui, updateUI } from './gameUI';
+import { updateStreaming } from './streaming';
 import { draw2d } from './draw2d';
 import { Signal } from './signal';
 import { Time } from './time';
@@ -168,6 +169,8 @@ export class Engine {
       p.begin('late update');
       scene.lateUpdate(Time.deltaTime);
       p.end();
+      // Streamed scenes come and go by where things ended up this frame.
+      updateStreaming(scene);
     }
     // Particles follow game time in Play (a paused game freezes them); the editor previews them in real time.
     p.begin('particles');

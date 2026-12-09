@@ -55,6 +55,12 @@ Add a line under **Unreleased** with every user-visible change.
   actions, so on-screen touch controls drive the same `input.pressed('jump')` and `input.vector('move')`.
 - `scene.uiHeight` (**UI height** in the scene's settings): screen-space 2D is laid out for a view that tall and
   scaled to the real one.
+- Scene loading reports progress (`sceneManager.progress`, the `loadProgress` signal), and built games show a progress
+  bar while scenes load. `sceneManager.preload()` loads a scene in the background, so switching to it later is
+  instant.
+- Scene streaming: `sceneManager.loadAdditive()` loads a scene into the running one, under its own root object, and
+  `unloadAdditive()` takes it away; the `SceneStreamer` component (**+ Add… → Scene Streamer**) does that by distance,
+  so a big level can be split into chunks that come in as the player nears them and go behind them.
 - `input.pressAction()` / `releaseAction()` press actions from scripts, `input.consume()` hides a key's press from the
   game, `input.lastDevice` says whether the keyboard, the mouse, a gamepad or touch was used last, and touches taken by
   the UI are marked (`TouchPoint.ui`).

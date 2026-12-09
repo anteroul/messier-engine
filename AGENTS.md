@@ -404,7 +404,14 @@ Engine.step(dt)                         src/engine/engine.ts
   `messier-player.js` (the plugin bundles `src/player.ts` with a nested Vite build: served by the dev server,
   emitted by `vite build`, always minified and mangled) and writes a .zip with one `index.html`: that script
   inline plus `project.subset(buildScenes()).encode()` as base64. The player compiles the scripts and plays the
-  scenes through `sceneManager`. The editor attaches `sceneManager` during Play with the same build order, and
+  scenes through `sceneManager` (showing a progress bar while they load: `#loading` in the page, `sceneManager.loadProgress`).
+  `SceneSource.load(index, progress)` builds a fresh, not yet running scene (`ProjectResources.instantiate`, whose
+  `prepare()` reports the fraction of assets loaded); `sceneManager` switches to it (`loadScene`, last call wins),
+  keeps one ready (`preload`, taken by the next load of it), or moves its top-level objects under a new root in the
+  active scene (`loadAdditive`: reparenting across scenes re-registers components and starts behaviours, see
+  `_refreshState()`). `SceneStreamer`s (`streaming.ts`, `updateStreaming()` after the late update while playing, and
+  in `messier run`) load and unload their scenes additively by the target's distance, with a margin
+  (`UNLOAD_MARGIN`) against flicker. The editor attaches `sceneManager` during Play with the same build order, and
   handles `engine.sceneChanged` while playing as a runtime scene load. `src/player.ts` may only import the
   engine barrel and `src/inputBinding.ts` (which imports only the barrel); it's the whole game runtime. The page
   (`gameHTML()`) is `src/gamePage.ts` and the zip writer `src/zip.ts`, with no DOM, so `messier build` makes the same

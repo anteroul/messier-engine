@@ -605,9 +605,9 @@ export class ProjectManager {
   }
 
   /** A fresh copy of a project scene, for loading scenes at runtime during Play (see sceneManager). */
-  async instantiate(entry: ProjectScene): Promise<Scene> {
+  async instantiate(entry: ProjectScene, progress?: (fraction: number) => void): Promise<Scene> {
     const warnings: string[] = [];
-    const scene = await this.resources.instantiate(entry, this.editor.scene.scripts, warnings);
+    const scene = await this.resources.instantiate(entry, this.editor.scene.scripts, warnings, progress);
     this.report(warnings, `Loaded ${entry.name} without`);
     return scene;
   }
