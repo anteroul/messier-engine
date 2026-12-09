@@ -82,5 +82,7 @@ picks up changes made outside it.
   colors are linear RGB, 2D colors display-space RGBA.
 - Read controls through input actions, so keyboards and gamepads both work: \`input.vector('move')\`, \`input.axis('horizontal')\`
   (built in) or your own (\`input.pressed('jump')\`), defined in \`project.json\` under \`"input"\` (the MCP tool \`set_input_action\`).
+- Animate from scripts with \`this.tween(this.transform, { position: [0, 2, 0] }, 0.5)\`, wait with \`await this.after(1)\` or repeat with
+  \`this.every(2, fn)\` (they stop with the behaviour), and keep progress between sessions with \`save.get('best', 0)\` / \`save.set('best', n)\`.
 `;
 }

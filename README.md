@@ -72,7 +72,8 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   the editor's built-in code editor (syntax highlighting, live error markers,
   auto-indent). Scripts compile as you type and hot-reload into a running
   scene. The TypeScript-to-JavaScript step is a small built-in type stripper,
-  so there's no compiler dependency.
+  so there's no compiler dependency. Scripts get tweens (eased, delayed, repeating, yoyo), timers
+  (`await this.after(1)`) and save data that persists in the player's browser.
 - **Real-time editor**: hierarchy tree with drag-and-drop re-parenting, live
   inspector, move/rotate/scale gizmos with snapping, undo/redo, duplicate and
   delete, and a Play mode that runs behaviours (scripts) and restores the scene
@@ -267,6 +268,8 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   `input.vector('move')`): the built-in `horizontal`, `vertical` and `move`, which you can rebind, and your own
   buttons, axes and vectors. Add a control with ＋: *Press a key or button…* takes the next key, mouse button or
   gamepad control you press, or pick one from the list. They're saved in `project.json`.
+- **Save data:** what a game saves (`save.set()`) while you play it in the editor stays in this browser, per project;
+  **☰ → Clear Save Data** forgets it, to try the game as a first-time player.
 - **Audio mixer:** **☰ → Audio Mixer…** sets up the project's buses: volume, mute, solo (while you listen) and a
   low-pass filter, heard at once in Play. An Audio Source picks its bus in the inspector.
 - **UI:** **＋ Add → UI** adds a Button, Toggle, Slider, a Menu (buttons in a column under a Layout2D) or a Virtual
@@ -590,7 +593,7 @@ directory.
 | `new <folder> [--name N] [--template starter\|empty]` | Creates a project: a `Main` scene (camera, sun, ground and a cube; or just a camera and a sun), the script types for code editors, and an `AGENTS.md` for coding agents |
 | `check [folder] [--json] [--no-typecheck]` | Opens the project without changing it and reports what's wrong (below) |
 | `info [folder] [--json]` | Scenes (which starts, which are in the build), scripts and their status, assets, the build title |
-| `run [folder] [--scene S] [--seconds N \| --frames N] [--input steps.json] [--watch path]… [--seed N] [--json]` | Plays a scene headlessly and reports script errors, console output and where objects ended up |
+| `run [folder] [--scene S] [--seconds N \| --frames N] [--input steps.json] [--watch path]… [--seed N] [--save data.json] [--json]` | Plays a scene headlessly and reports script errors, console output, where objects ended up and the save data |
 | `screenshot [folder] [--scene S] [--out shot.png] [--width W --height H] [--seconds N] [--input steps.json]` | Renders a scene through its camera into a PNG, after playing it for `--seconds` |
 | `build [folder] [--out Game.zip\|game.html]` | Builds the game as **Build** does: one `index.html` with the runtime and the build scenes, zipped, or the bare page |
 | `tool [folder] <name> ['{json}']`, `tool --list` | Runs one of the MCP server's tools, e.g. `messier tool . set_transform '{"object": "Cube", "position": [0, 2, 0]}'` |
@@ -610,9 +613,11 @@ npm run messier -- check path/to/project --json    # the same report as JSON
 npm run messier -- check . --no-typecheck          # skip type-checking (compile errors are still reported)
 ```
 
-**`run`** plays a scene through the same phases as the editor's Play (fixed steps and physics, update, animators, late
-update), without rendering. `Math.random` is seeded (`--seed`, default 1), so a run with the same input plays the same
-way. Scripts can load other scenes of the build, and read the project's input actions. `--input` is a JSON list of
+**`run`** plays a scene through the same phases as the editor's Play (fixed steps and physics, update, tweens and
+timers, animators, late update), without rendering. `Math.random` is seeded (`--seed`, default 1), so a run with the
+same input plays the same way. Scripts can load other scenes of the build, and read the project's input actions. Save
+data starts empty, or as the JSON object `--save` names (`{ "best": 1200 }`), and the report shows what it holds at the
+end. `--input` is a JSON list of
 steps, by frame or time, that press and release keys and buttons (`KeyboardEvent.code` names, `MouseLeft`,
 `MouseRight`…, and gamepad controls such as `GamepadSouth`, pressed on a stand-in gamepad), move the mouse, push the
 gamepad's sticks (`[x, y]`, y up) and triggers, and touch the screen. Pointer and touch positions are CSS pixels in a
@@ -709,6 +714,8 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   animator.ts           Animator: crossfades, layers (masks, additive), state machines, blend trees
   behaviours.ts         Behaviour (lifecycle hooks) and the built-in behaviours
   signal.ts time.ts     Typed signals; Time (frame timing, fixed-step accumulator)
+  tween.ts              Tweens (easings, repeats, yoyo) and timers, owned by behaviours; updateTweens()
+  saveData.ts           Save data (save.get/set), stored where the host says (localStorage in browsers)
   camera.ts             Camera (the view the renderer draws from) and CameraComponent (scene cameras)
   mesh.ts material.ts light.ts primitives.ts
   physics.ts            RigidBody component, colliders, the Rapier world each scene keeps in sync

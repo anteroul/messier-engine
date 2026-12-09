@@ -47,7 +47,7 @@ Engine.step(dt)                         src/engine/engine.ts
   input.beginFrame()                    gamepads are polled
   layoutUI(scene); (playing) updateUI   Layout2D places children; the UI takes its share of the input first
   (playing) Time.beginFrame → N × scene.fixedUpdate (behaviours, then physics)
-            scene.updateBehaviours → updateAnimators → scene.lateUpdate
+            scene.updateBehaviours → updateTweens → updateAnimators → scene.lateUpdate → updateStreaming
   updateParticles(scene, dt)            emitters queue their steps (game time in Play, real time in the editor)
   input.endFrame(); scene.updateMatrices()
   overlay.begin(); beforeRender hooks   editor builds gizmo/icons into OverlayBuilder
@@ -93,7 +93,20 @@ Engine.step(dt)                         src/engine/engine.ts
   removals become nulls, and the lists are compacted afterwards.
   `GameObject.destroy` in a running scene marks the target at once and tears it
   down in `processDestroyed`. Lifecycle state lives in `_`-prefixed fields that
-  `Behaviour._sync()` manages; don't set them elsewhere.
+  `Behaviour._sync()` manages; don't set them elsewhere. Hooks may be `async`: whoever calls one (`_invoke`, the
+  physics `notify`, animation events, timers) passes a returned promise's rejection to `_fail`, so an error after an
+  `await` is reported like any other.
+- **Tweens, timers, save data** (`tween.ts`, `saveData.ts`): `tween()`, `after()` and `every()` (and a behaviour's
+  `this.tween/after/every`, owned by it) go into two module lists that `updateTweens()` advances while playing, on
+  game or unscaled time. Each frame an owner is *live* (advance), *waiting* (not in a scene yet, inactive, disabled,
+  or a behaviour paused by an error) or *gone* (destroyed, detached, or its scene stopped running: a scene switch or
+  Stop): gone ones are dropped *without resolving*, so code awaiting them stops like a coroutine. `clearTweens()`
+  (Play stopping, `messier run`) drops everything; it bumps a generation so an update a callback cleared ends there.
+  Tweens write lists into the target's own arrays, then assign them back (setters run); a transform's `rotation`
+  slerps. `save` (a `SaveData`) never touches browser storage itself: the host calls `setStorage(storage,
+  namespace)` (the player: `localStorage` by the game's title, since itch.io and the like change the path with each
+  upload; the editor: `editor/<project name>`, cleared by ☰ → Clear Save Data; `messier run`: memory, seeded from
+  `--save`). A refused write moves the values to memory with one warning.
 - **Physics** (`physics.ts`): the `RigidBody` component plus `scene.physics`
   (`PhysicsWorld`), simulated by [Rapier](https://rapier.rs) (`@dimforge/rapier3d-simd-compat`, its WebAssembly
   inlined as base64). Colliders are a box, sphere or capsule from the body's own sizes, or the convex hull or

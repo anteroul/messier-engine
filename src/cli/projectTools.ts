@@ -72,18 +72,30 @@ export function projectTools(session: ProjectSession, opts: ProjectToolOptions):
       description:
         'Plays a scene headlessly (no rendering) for a while and reports what happened: script errors, console output, and where objects ' +
         'ended up (watch lists the ones to report). input scripts key presses and the mouse by frame or time. Math.random is seeded, so ' +
-        'runs repeat. Nothing is saved. Use it to check a script or a physics setup works.',
+        'runs repeat. Nothing is saved to the project; the game\'s save data starts as save says and is in the report. Use it to check a ' +
+        'script or a physics setup works.',
       input: object(RUN_INPUT),
       mutates: false,
       scoped: true,
       async run(input, ctx) {
         const entry = session.entry(ctx.host.sceneName);
+        let saveData: Record<string, unknown> | undefined;
+        if (typeof input.save === 'string' && input.save.trim()) {
+          try {
+            const parsed: unknown = JSON.parse(input.save);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+            saveData = parsed as Record<string, unknown>;
+          } catch (err) {
+            return { text: `save must be a JSON object of keys and values (${(err as Error).message}). Nothing was run.`, isError: true };
+          }
+        }
         const { report, scene } = await runScene(runSource(session), entry, {
           seconds: input.seconds as number | undefined,
           frames: input.frames as number | undefined,
           input: input.input as InputStep[] | undefined,
           watch: input.watch as string[] | undefined,
           seed: input.seed as number | undefined,
+          save: saveData,
         });
         scene.setRunning(false);
         return json(report);

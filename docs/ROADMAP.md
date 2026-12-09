@@ -53,7 +53,7 @@ item to its design doc in `docs/design/` when it has one.
 - [x] Game UI system
 - [x] Async loading + scene streaming
 - [x] Audio mixer + buses
-- [ ] Save data, tweens, timers
+- [x] Save data, tweens, timers
 - [ ] Navmesh + pathfinding
 
 ## Phase 5: Scale

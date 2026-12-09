@@ -19,6 +19,7 @@ import {
   importAssetFile,
   audio,
   input,
+  save,
   isAssetPath,
   isAudioFile,
   isScenePath,
@@ -853,6 +854,14 @@ export class ProjectManager {
     this.project = project;
     input.setActions(project.input.actions);
     audio.setBuses(project.audio.buses);
+    // What Play saves stays in this browser, per project (☰ → Clear Save Data).
+    let storage: Storage | null = null;
+    try {
+      storage = localStorage;
+    } catch {
+      // Disabled storage: saves last until the page closes.
+    }
+    save.setStorage(storage, `editor/${project.name}`);
     this.resources = resources ?? new ProjectResources(project);
     this.folder = folder?.io ?? null;
     this.folderHandle = folder?.handle ?? null;

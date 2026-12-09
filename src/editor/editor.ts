@@ -5,6 +5,7 @@ import {
   AudioSource,
   SFX_PRESETS,
   audio,
+  save,
   type Texture,
   type TextureSlot,
   CameraComponent,
@@ -2148,6 +2149,11 @@ export class Editor {
       'build-settings': () => this.build.open(),
       'input-settings': () => this.inputDialog.open(),
       'mixer-settings': () => this.mixerDialog.open(),
+      'clear-save': () => {
+        const n = save.keys().length;
+        save.clear();
+        this.notify(n ? `Cleared the game's save data (${n} ${n === 1 ? 'value' : 'values'})` : 'No save data to clear', 'success');
+      },
       preferences: () => this.preferencesDialog.open(),
       help: () => (this.ui.help.hidden = !this.ui.help.hidden),
       'view-scene': () => this.setView('scene'),

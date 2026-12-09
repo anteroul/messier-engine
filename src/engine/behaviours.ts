@@ -2,6 +2,7 @@ import { hsvToRgb, quat, vec3, type Vec3 } from './math';
 import { Component } from './component';
 import type { Collision } from './physics';
 import type { GameObject, Scene } from './scene';
+import { after as afterTimer, every as everyTimer, tween as startTween, type Timer, type Tween, type TweenOptions } from './tween';
 
 type Hook = 'awake' | 'onEnable' | 'start' | 'update' | 'fixedUpdate' | 'lateUpdate' | 'onDisable' | 'onDestroy';
 
@@ -40,6 +41,27 @@ export abstract class Behaviour extends Component {
   onCollisionExit(_collision: Collision): void {}
   onTriggerEnter(_other: GameObject): void {}
   onTriggerExit(_other: GameObject): void {}
+
+  /**
+   * Calls `fn` once after `seconds` of game time (or just waits: `await this.after(1)`). It belongs to this behaviour:
+   * it waits while the behaviour is switched off and goes when it's destroyed.
+   */
+  after(seconds: number, fn?: () => unknown, options: { unscaled?: boolean } = {}): Timer {
+    return afterTimer(seconds, fn, { ...options, owner: this });
+  }
+
+  /** Calls `fn` every `seconds` of game time while this behaviour lives, until the timer is cancelled. */
+  every(seconds: number, fn: () => unknown, options: { unscaled?: boolean } = {}): Timer {
+    return everyTimer(seconds, fn, { ...options, owner: this });
+  }
+
+  /**
+   * Animates `target`'s properties to `to` over `seconds` (see `tween()`), belonging to this behaviour:
+   * `this.tween(this.transform, { position: [0, 2, 0] }, 0.5, { ease: 'backOut' })`.
+   */
+  tween(target: object, to: Record<string, number | readonly number[]>, seconds: number, options: TweenOptions = {}): Tween {
+    return startTween(target, to, seconds, { owner: this, ...options });
+  }
 
   // Lifecycle state, managed by _sync() and the scene's dispatch.
   _awoken = false;
@@ -147,10 +169,14 @@ export abstract class Behaviour extends Component {
     }
   }
 
-  /** Calls a hook, turning an exception into a failure report instead of breaking the frame. */
+  /**
+   * Calls a hook, turning an exception into a failure report instead of breaking the frame. An async hook
+   * (`async start()` awaiting a timer) is reported the same way when it throws after an await.
+   */
   _invoke(hook: Hook): void {
     try {
-      (this[hook] as () => void)();
+      const result: unknown = (this[hook] as () => unknown)();
+      if (result instanceof Promise) result.catch((err: unknown) => this._fail(err, hook));
     } catch (err) {
       this._fail(err, hook);
     }

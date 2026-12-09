@@ -58,6 +58,14 @@ Add a line under **Unreleased** with every user-visible change.
 - Scene loading reports progress (`sceneManager.progress`, the `loadProgress` signal), and built games show a progress
   bar while scenes load. `sceneManager.preload()` loads a scene in the background, so switching to it later is
   instant.
+- Tweens and timers for scripts: `this.tween(target, { position: [0, 3, 0] }, 1, { ease: 'backOut' })` animates any
+  numbers or lists of numbers (rotations turn the short way), with eight easing curves, delays, repeats and yoyo;
+  `this.after(1, fn)` and `this.every(0.5, fn)` call later. Both can be awaited (`await this.after(1)`), run on game
+  time (or `unscaled`, for pause menus), wait while their behaviour is switched off and stop with it. Lifecycle hooks
+  can be `async`; an error after an `await` pauses the behaviour like any other.
+- Save data: `save.set('best', 1200)` / `save.get('best', 0)` keep values between sessions, in the player's browser
+  for a built game (by its title, so updates keep them) and per project in the editor (**☰ → Clear Save Data**
+  forgets them). `messier run --save` and the `run_scene` tool start a run with given save data and report it.
 - The audio mixer: sounds play through named buses (an Audio Source's **Bus**, `audio.play(clip, { bus })`), each
   with a volume, mute, solo, a low-pass filter (muffled: under water, behind a wall) and `fadeTo()` for cross-fades and
   ducking. **☰ → Audio Mixer…** sets the project's buses up (saved in `project.json`); scripts reach any bus with

@@ -63,13 +63,17 @@ Hooks run only while the scene runs (Play). Override the ones you need:
 | `onCollisionEnter(c)` / `onCollisionExit(c)` | The object's rigid body starts / stops touching another (see [Physics](#physics)) |
 | `onTriggerEnter(other)` / `onTriggerExit(other)` | It starts / stops overlapping a trigger, or, on a trigger, another body does |
 
-Each frame: fixed steps → `update` → `lateUpdate` → transform sync → render → deferred destroys.
+Each frame: fixed steps → `update` → tweens and timers → animators → `lateUpdate` → transform sync → render →
+deferred destroys.
 
 - A behaviour is only dispatched for the per-frame hooks its class overrides, so an empty one costs nothing.
 - Adding components or objects inside a hook is safe: they wake at once and first update next frame.
 - `GameObject.destroy(objOrComponent)` is deferred: the target gets no more callbacks from that moment, and
   `onDisable` → `onDestroy` run at the end of the frame, when it's detached.
 - A hook that throws pauses that behaviour. Script errors show in the Scripts tab, mapped to the source line.
+- `start()`, the collision and trigger hooks and animation event handlers can be `async`, to wait for a
+  [timer or a tween](#tweens-and-timers): `async start() { await this.after(1); … }`. An error after an `await`
+  pauses the behaviour like any other.
 - Play runs a copy of the scene. Stop discards it, so everything a script did is undone.
 
 ## GameObjects and components
@@ -711,6 +715,89 @@ off(); // or hit.disconnect(fn)
 
 `Time.deltaTime`, `Time.time`, `Time.frameCount`, `Time.fixedDeltaTime` (or `Time.fixedRate` in Hz),
 `Time.timeScale` (0 pauses), `Time.maxSubsteps` and `Time.alpha` (fraction between fixed steps).
+`Time.unscaledDeltaTime` and `Time.unscaledTime` keep counting while the game is paused.
+
+## Tweens and timers
+
+A tween moves properties from where they are to where you say over some seconds: positions, rotations, scales,
+colors, intensities, any number or list of numbers on any object. A timer calls a function later. A behaviour's own
+(`this.tween()`, `this.after()`, `this.every()`) belong to it: they wait while it's switched off or its object is
+inactive, and are dropped when it's destroyed, Play stops or another scene loads. Both run on game time, which
+`Time.timeScale` slows down and pauses, unless `unscaled` is set (a pause menu's animations).
+
+```ts
+import { Script, Text2D } from 'messier';
+
+export default class Countdown extends Script {
+  async start(): Promise<void> {
+    const label = this.object.getComponent(Text2D)!;
+    for (const n of ['3', '2', '1']) {
+      label.text = n;
+      // Pop: up to 1.5× and back, in a fifth of a second.
+      this.tween(this.transform, { scale: [1.5, 1.5, 1.5] }, 0.1, { ease: 'easeOut', repeat: 1, yoyo: true });
+      await this.after(1); // if the object is destroyed meanwhile, nothing after this runs
+    }
+    label.text = 'Go!';
+    this.every(0.25, () => (label.enabled = !label.enabled)); // blink
+    this.after(2, () => (this.object.active = false));
+  }
+}
+```
+
+- `this.tween(target, to, seconds, options?)` animates `target`'s properties to the values in `to`, from where they
+  are when it starts. Options: `ease` (`'easeInOut'` by default, `'linear'`, `'easeIn'`, `'easeOut'`, `'sineInOut'`,
+  `'backOut'` (overshoots), `'elasticOut'`, `'bounceOut'`, or your own `(t) => number`), `delay` (seconds),
+  `repeat` (times it plays again; -1 forever), `yoyo` (repeats go back and forth) and `unscaled`. A transform's
+  `rotation` turns the short way round: `this.tween(this.transform, { rotation: quat.fromEulerDeg(0, 90, 0) }, 0.5)`.
+  Lists are written into the arrays the target has.
+- It returns a `Tween`: `stop()` (where it is), `stop(true)` (where it would end), `pause()`, `resume()`,
+  `isPlaying`. `await` it to wait for it: `true` when it played to its end, `false` when it was stopped.
+- `this.after(seconds, fn?)` calls `fn` once; `await this.after(2)` just waits. `this.every(seconds, fn)` calls `fn`
+  every `seconds` (the first time after `seconds`). Both return a `Timer`: `cancel()`, `isPending`, `fired`,
+  `remaining`. A cancelled timer never fires, and code awaiting it doesn't go on.
+- When its owner goes, a tween or timer is dropped without finishing: code awaiting it stops there, like a coroutine
+  that stops with its object. A callback that throws pauses its behaviour, like a hook that throws.
+- A behaviour's timers wait while it's switched off, so a timer can't switch its own behaviour (or its object) back
+  on: put that timer on another object, or use the free functions.
+- `tween()`, `after()` and `every()` imported from `'messier'` are the same without a behaviour: a tween of a
+  transform or a component belongs to its object, other tweens and timers to nothing (pass `{ owner }` to tie one to
+  an object or a behaviour), and they still stop with Play.
+- `EASINGS` holds the curves, to use elsewhere: `EASINGS.backOut(t)`.
+
+## Save data
+
+`save` keeps what a game remembers between sessions: high scores, progress, settings, rebound controls. Values are
+anything JSON can hold (numbers, strings, booleans, lists, plain objects), each stored the moment it's set.
+
+```ts
+import { Script, save } from 'messier';
+
+export default class Score extends Script {
+  score = 0;
+  private _best = 0;
+
+  start(): void {
+    this._best = save.get('best', 0); // 0 the first time
+  }
+
+  gameOver(): void {
+    if (this.score > this._best) save.set('best', (this._best = this.score));
+    save.set('games', save.get('games', 0) + 1);
+  }
+}
+```
+
+- `save.get(key, fallback)`, `save.set(key, value)` (`undefined` deletes it), `save.has(key)`, `save.delete(key)`,
+  `save.keys()`, `save.all()` (everything, as one object) and `save.clear()`.
+- A built game keeps it in the player's browser (local storage), by the game's title (Build settings; without one,
+  the project's name), so a new upload of the game keeps its players' saves. Give the game a title of its own:
+  games with the same title on one site share save data.
+- In the editor, what Play saves stays in this browser for the project, from one Play to the next.
+  **☰ → Clear Save Data** forgets it, to try the game as a first-time player.
+- `messier run --save data.json` (and the `run_scene` tool's `save`) starts a headless run with that save data,
+  and its report shows what the data holds at the end.
+- If the browser refuses to store it (storage full or blocked), values last until the page closes, with a warning
+  in the console.
 
 ## From code (outside the editor)
 

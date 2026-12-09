@@ -9,6 +9,7 @@ import { updateAnimators } from './animator';
 import { updateParticles } from './particles';
 import { layoutUI, ui, updateUI } from './gameUI';
 import { updateStreaming } from './streaming';
+import { clearTweens, updateTweens } from './tween';
 import { draw2d } from './draw2d';
 import { Signal } from './signal';
 import { Time } from './time';
@@ -29,7 +30,8 @@ type FrameCallback = (frame: FrameInfo) => void;
 
 /**
  * Owns the main loop. Each frame: gamepads are read and UI layouts placed; while playing, the UI handles its input, then
- * fixed steps (fixedUpdate, physics) → update → animators → lateUpdate; then particle emitters, input edges reset,
+ * fixed steps (fixedUpdate, physics) → update → tweens and timers → animators → lateUpdate → scene streaming; then
+ * particle emitters, input edges reset,
  * world matrices sync, hooks, render, and deferred destroys. Keys, the mouse and touches arrive as DOM events between
  * frames, so they're current before the frame starts.
  */
@@ -109,6 +111,8 @@ export class Engine {
     // Keys held across Play/Stop would otherwise stay down in the next session; so would a pressed button.
     input.reset();
     ui.reset();
+    // Tweens and timers belong to the session that started them.
+    clearTweens();
     // Stop silences everything, including sounds with no owner.
     if (!playing) audio.stopAll();
     if (playing) this.scene.physics.reset(this.scene);
@@ -162,6 +166,9 @@ export class Engine {
       p.end();
       p.begin('update');
       scene.updateBehaviours(Time.deltaTime, Time.time);
+      p.end();
+      p.begin('tweens');
+      updateTweens(Time.deltaTime, Time.unscaledDeltaTime);
       p.end();
       p.begin('animation');
       updateAnimators(scene, Time.deltaTime);
