@@ -17,6 +17,9 @@ import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
 import { PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from './particles';
 import { STREAMER_FIELDS, SceneStreamer } from './streaming';
+import {
+  NAV_AGENT_FIELDS, NAV_GEOMETRIES, NAV_INCLUDES, NAV_OBSTACLE_FIELDS, NAV_OBSTACLE_SHAPES, NAV_SURFACE_FIELDS, NavMeshAgent, NavMeshObstacle, NavMeshSurface,
+} from './navigation';
 import { Sky, SKY_FIELDS, SKY_MODES } from './sky';
 import { ANTIALIASING_MODES, POST_FIELDS, PostProcessing } from './postProcessing';
 import type { AnimationClip } from './animation';
@@ -80,6 +83,10 @@ export interface ObjectData {
   layout2d?: Json;
   /** A SceneStreamer: the build scene it streams in, by distance. */
   sceneStreamer?: Json;
+  /** Navigation: the walkable area it bakes, an agent walking it, an obstacle cut out of it. */
+  navMeshSurface?: Json;
+  navMeshAgent?: Json;
+  navMeshObstacle?: Json;
   /** Shape2D fields plus `points` (flat x, y list). */
   shape2d?: Json;
   text2d?: Json;
@@ -441,6 +448,12 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (layout) d.layout2d = pickData(layout, LAYOUT2D_FIELDS);
   const streamer = o.getComponent(SceneStreamer);
   if (streamer) d.sceneStreamer = pickData(streamer, STREAMER_FIELDS);
+  const surface = o.getComponent(NavMeshSurface);
+  if (surface) d.navMeshSurface = pickData(surface, NAV_SURFACE_FIELDS);
+  const agent = o.getComponent(NavMeshAgent);
+  if (agent) d.navMeshAgent = pickData(agent, NAV_AGENT_FIELDS);
+  const obstacle = o.getComponent(NavMeshObstacle);
+  if (obstacle) d.navMeshObstacle = pickData(obstacle, NAV_OBSTACLE_FIELDS);
   const source = o.getComponent(AudioSource);
   if (source) {
     d.audioSource = pickData(source, AUDIO_SOURCE_FIELDS);
@@ -627,6 +640,18 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     o.attachComponent(l);
   }
   if (isObject(d.sceneStreamer)) o.attachComponent(assignKnown(new SceneStreamer(), d.sceneStreamer, STREAMER_FIELDS));
+  if (isObject(d.navMeshSurface)) {
+    const s = assignKnown(new NavMeshSurface(), d.navMeshSurface, NAV_SURFACE_FIELDS);
+    if (!NAV_GEOMETRIES.includes(s.geometry)) s.geometry = 'meshes';
+    if (!NAV_INCLUDES.includes(s.include)) s.include = 'scene';
+    o.attachComponent(s);
+  }
+  if (isObject(d.navMeshAgent)) o.attachComponent(assignKnown(new NavMeshAgent(), d.navMeshAgent, NAV_AGENT_FIELDS));
+  if (isObject(d.navMeshObstacle)) {
+    const ob = assignKnown(new NavMeshObstacle(), d.navMeshObstacle, NAV_OBSTACLE_FIELDS);
+    if (!NAV_OBSTACLE_SHAPES.includes(ob.shape)) ob.shape = 'box';
+    o.attachComponent(ob);
+  }
   if (isObject(d.audioSource)) {
     const src = assignKnown(new AudioSource(), d.audioSource, AUDIO_SOURCE_FIELDS);
     if (typeof d.audioSource.bus === 'string') src.bus = d.audioSource.bus.trim();

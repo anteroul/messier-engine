@@ -8,6 +8,7 @@ import { Project } from '@root/src/engine/project.ts';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
 import { ScriptAsset, ScriptLibrary } from '@root/src/engine/scripting.ts';
 import { serializeScene } from '@root/src/engine/serialize.ts';
+import { NavMeshAgent, NavMeshSurface } from '@root/src/engine/navigation.ts';
 
 // `messier check` (src/cli/check.ts, scripts/messier.mjs): reports a project folder's problems without writing to it.
 
@@ -80,6 +81,24 @@ async function folder(): Promise<MemoryFolder> {
     'project.json warning: input action fire: unknown control "Spacebar"',
     'project.json warning: input action "Enter" is the code of a control: give the action another name',
     'FAILED (Check: 1 scene, 1 script, 0 assets; 0 errors, 3 warnings)',
+  ]);
+}
+
+// ---- an agent with nothing to walk on
+{
+  const scene = new Scene();
+  scene.add(new GameObject('Guard')).attachComponent(new NavMeshAgent());
+  scene.add(new GameObject('Bat')).attachComponent(new NavMeshAgent({ agentType: 'flyer' }));
+  scene.add(new GameObject('Navigation')).attachComponent(new NavMeshSurface());
+  const p = new Project();
+  p.name = 'Nav';
+  p.scenes = [{ id: 'scenes/Main.messier', name: 'Main', data: serializeScene(scene) }];
+  p.startScene = p.scenes[0].id;
+  const io = new MemoryFolder();
+  await writeProjectFolder(io, p);
+  eq('an agent without a surface of its type is a warning', formatReport(await checkProject(io)).split('\n'), [
+    'scenes/Main.messier warning: Bat: its NavMesh Agent has no NavMesh Surface of agent type "flyer" in the scene to walk on',
+    'FAILED (Nav: 1 scene, 0 scripts, 0 assets; 0 errors, 1 warning)',
   ]);
 }
 

@@ -1,5 +1,14 @@
 import {
   Animator,
+  NAV_GEOMETRIES,
+  NAV_INCLUDES,
+  NAV_OBSTACLE_SHAPES,
+  NavMeshAgent,
+  NavMeshObstacle,
+  NavMeshSurface,
+  type NavGeometry,
+  type NavInclude,
+  type NavObstacleShape,
   MeshRenderer,
   readAnimatorLayers,
   readAnimatorParameters,
@@ -140,6 +149,13 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
   },
   'Layout 2D': { Spacing: 'layout2d.spacing' },
   'Scene Streamer': { Radius: 'sceneStreamer.radius' },
+  'NavMesh Agent': {
+    Speed: 'navMeshAgent.speed', Acceleration: 'navMeshAgent.acceleration', 'Angular speed': 'navMeshAgent.angularSpeed',
+    'Stopping distance': 'navMeshAgent.stoppingDistance', 'Auto braking': 'navMeshAgent.autoBraking', 'Update position': 'navMeshAgent.updatePosition',
+    'Update rotation': 'navMeshAgent.updateRotation', Avoidance: 'navMeshAgent.avoidance', Priority: 'navMeshAgent.avoidancePriority',
+    'Base offset': 'navMeshAgent.baseOffset',
+  },
+  'NavMesh Obstacle': { Center: 'navMeshObstacle.center', Size: 'navMeshObstacle.size', Carve: 'navMeshObstacle.carve' },
   'Particle System': {
     Rate: 'particles.rate', Burst: 'particles.burst', Duration: 'particles.duration', Looping: 'particles.looping',
     'Play on start': 'particles.playOnStart', 'Max particles': 'particles.maxParticles', Radius: 'particles.radius',
@@ -618,12 +634,18 @@ export class InspectorPanel {
     if (water) out.push(this.buildWater(obj, water));
     const particles = obj.getComponent(ParticleSystem);
     if (particles) out.push(this.buildParticles(obj, particles));
+    const surface = obj.getComponent(NavMeshSurface);
+    if (surface) out.push(this.buildNavSurface(obj, surface));
+    const agent = obj.getComponent(NavMeshAgent);
+    if (agent) out.push(this.buildNavAgent(obj, agent));
+    const obstacle = obj.getComponent(NavMeshObstacle);
+    if (obstacle) out.push(this.buildNavObstacle(obj, obstacle));
 
     // --- Behaviours
     const scripts = ed.scene.scripts.scripts;
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source && joint && character && water && particles && streamer
+      source && joint && character && water && particles && streamer && surface && agent && obstacle
         ? null
         : el('optgroup', { label: 'Components' }, [
             source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
@@ -632,6 +654,9 @@ export class InspectorPanel {
             water ? null : el('option', { value: 'water', text: 'Water Volume' }),
             particles ? null : el('option', { value: 'particles', text: 'Particle System' }),
             streamer ? null : el('option', { value: 'streamer', text: 'Scene Streamer' }),
+            surface ? null : el('option', { value: 'nav-surface', text: 'NavMesh Surface' }),
+            agent ? null : el('option', { value: 'nav-agent', text: 'NavMesh Agent' }),
+            obstacle ? null : el('option', { value: 'nav-obstacle', text: 'NavMesh Obstacle' }),
           ]),
       el('optgroup', { label: 'Built-in' }, Object.keys(BEHAVIOURS).map((k) => el('option', { value: `builtin:${k}`, text: k }))),
       el('optgroup', { label: 'Scripts' }, [
@@ -648,6 +673,7 @@ export class InspectorPanel {
       else if (v === 'water') ed.setWaterVolume(obj, true);
       else if (v === 'particles') ed.setParticleSystem(obj, true);
       else if (v === 'streamer') ed.setSceneStreamer(obj, true);
+      else if (v === 'nav-surface' || v === 'nav-agent' || v === 'nav-obstacle') ed.setNavComponent(obj, v.slice(4) as 'surface' | 'agent' | 'obstacle', true);
       else if (v.startsWith('builtin:')) ed.addBehaviour(obj, createBehaviour(v.slice(8)));
       else if (v.startsWith('script:')) {
         const asset = scripts.find((sc) => `script:${sc.id}` === v);
@@ -946,6 +972,97 @@ export class InspectorPanel {
     s.body.append(radius.row, action.row, color.row, knob.row);
     this.add(radius.binding, action.binding, color.bindings, knob.bindings);
     s.body.append(el('p', { class: 'hint', text: 'Dragging it presses its action (a vector such as move) by how far it is pushed, for touch screens.' }));
+    return s.root;
+  }
+
+  private buildNavSurface(obj: GameObject, ns: NavMeshSurface): HTMLElement {
+    const ed = this.editor;
+    const bake = button('Bake', () => ed.bakeNavMesh(ns), 'btn btn-small');
+    bake.title = 'Bake it now (the viewport shows it while it is selected; the game bakes again when it starts)';
+    const s = section('NavMesh Surface', el('span', { class: 'group' }, [bake, button('✕', () => ed.setNavComponent(obj, 'surface', false), 'btn btn-small')]));
+    const type = textRow('Agent type', () => ns.agentType, (v) => (ns.agentType = v.trim()));
+    type.row.title = 'Agents (and queries) of this type walk on it; empty is the default type';
+    const radius = numberRow('Agent radius', () => ns.agentRadius, (v) => (ns.agentRadius = v), { step: 0.05, min: 0 });
+    radius.row.title = 'How far agents keep from walls and edges';
+    const height = numberRow('Agent height', () => ns.agentHeight, (v) => (ns.agentHeight = v), { step: 0.1, min: 0.05 });
+    height.row.title = 'Headroom agents need';
+    const slope = numberRow('Max slope °', () => ns.maxSlope, (v) => (ns.maxSlope = v), { step: 1, min: 0, max: 89 });
+    const step = numberRow('Step height', () => ns.stepHeight, (v) => (ns.stepHeight = v), { step: 0.05, min: 0 });
+    step.row.title = 'Highest step agents climb';
+    const cell = numberRow('Cell size', () => ns.cellSize, (v) => (ns.cellSize = v), { step: 0.05, min: 0.01, max: 10 });
+    cell.row.title = 'Width of the voxels the scene is measured in: smaller follows the geometry closer and bakes slower';
+    const cellH = numberRow('Cell height', () => ns.cellHeight, (v) => (ns.cellHeight = v), { step: 0.05, min: 0.01, max: 10 });
+    const island = numberRow('Min area m²', () => ns.minIslandArea, (v) => (ns.minIslandArea = v), { step: 0.5, min: 0 });
+    island.row.title = 'Walkable areas smaller than this are dropped: tops of props, gaps between them';
+    const geometry = selectRow('Bake from', [...NAV_GEOMETRIES], () => ns.geometry, (v) => (ns.geometry = v as NavGeometry), (o) => (o === 'meshes' ? 'Meshes' : 'Static colliders'));
+    const include = selectRow('Include', [...NAV_INCLUDES], () => ns.include, (v) => (ns.include = v as NavInclude), (o) => (o === 'scene' ? 'The whole scene' : 'This object and its children'));
+    s.body.append(type.row, radius.row, height.row, slope.row, step.row, cell.row, cellH.row, island.row, geometry.row, include.row);
+    this.add(type.binding, radius.binding, height.binding, slope.binding, step.binding, cell.binding, cellH.binding, island.binding, geometry.binding, include.binding);
+    const stats = el('p', { class: 'hint nav-stats' });
+    let shown = '';
+    this.add({
+      sync: () => {
+        const d = ns.data;
+        const text = !d
+          ? ns.baked
+            ? 'Nothing to walk on: no meshes found (static colliders, with Bake from colliders).'
+            : 'Not baked yet: select it to see it in the viewport, or press Bake. The game bakes it when it starts.'
+          : `${Math.round(d.stats.area).toLocaleString()} m² walkable in ${d.stats.islands} ${d.stats.islands === 1 ? 'area' : 'areas'}, ` +
+            `${d.stats.pieces} ${d.stats.pieces === 1 ? 'piece' : 'pieces'} · baked in ${Math.max(1, Math.round(d.stats.ms))} ms` +
+            (d.warnings.length ? `\n${d.warnings.join('\n')}` : '');
+        if (text !== shown) stats.textContent = shown = text;
+      },
+    });
+    s.body.append(
+      stats,
+      el('p', {
+        class: 'hint',
+        text: "Agents of its type walk on what it bakes from what stands still: not agents, characters, moving bodies or obstacles. It doesn't move with its object.",
+      }),
+    );
+    return s.root;
+  }
+
+  private buildNavAgent(obj: GameObject, a: NavMeshAgent): HTMLElement {
+    const ed = this.editor;
+    const s = section('NavMesh Agent', button('✕', () => ed.setNavComponent(obj, 'agent', false), 'btn btn-small'));
+    const type = textRow('Agent type', () => a.agentType, (v) => (a.agentType = v.trim()));
+    type.row.title = 'It walks on the NavMesh Surface of this type';
+    const speed = numberRow('Speed', () => a.speed, (v) => (a.speed = v), { step: 0.1, min: 0 });
+    const accel = numberRow('Acceleration', () => a.acceleration, (v) => (a.acceleration = v), { step: 0.5, min: 0 });
+    const turn = numberRow('Angular speed', () => a.angularSpeed, (v) => (a.angularSpeed = v), { step: 10, min: 0 });
+    turn.row.title = 'Degrees per second';
+    const stop = numberRow('Stopping distance', () => a.stoppingDistance, (v) => (a.stoppingDistance = v), { step: 0.05, min: 0 });
+    const brake = checkboxRow('Auto braking', () => a.autoBraking, (v) => (a.autoBraking = v));
+    brake.row.title = 'Slows down to stop at its destination (off: arrives at speed, for waypoints)';
+    const pos = checkboxRow('Update position', () => a.updatePosition, (v) => (a.updatePosition = v));
+    pos.row.title = 'Moves its object (off: scripts read nextPosition and move it)';
+    const rot = checkboxRow('Update rotation', () => a.updateRotation, (v) => (a.updateRotation = v));
+    rot.row.title = 'Turns its object (local −Z) toward where it goes';
+    const avoid = checkboxRow('Avoidance', () => a.avoidance, (v) => (a.avoidance = v));
+    avoid.row.title = "Steers round other agents and obstacles that don't carve";
+    const priority = numberRow('Priority', () => a.avoidancePriority, (v) => (a.avoidancePriority = Math.round(v)), { step: 1, min: 0, max: 99 });
+    priority.row.title = 'Lower matters more: others give way to it';
+    const offset = numberRow('Base offset', () => a.baseOffset, (v) => (a.baseOffset = v), { step: 0.05 });
+    offset.row.title = 'How far above the navmesh its object stands (half the height of a model centered on its object)';
+    s.body.append(type.row, speed.row, accel.row, turn.row, stop.row, brake.row, pos.row, rot.row, avoid.row, priority.row, offset.row);
+    this.add(type.binding, speed.binding, accel.binding, turn.binding, stop.binding, brake.binding, pos.binding, rot.binding, avoid.binding, priority.binding, offset.binding);
+    s.body.append(el('p', { class: 'hint', text: 'In Play it walks to where scripts send it: this.object.getComponent(NavMeshAgent).setDestination(point).' }));
+    return s.root;
+  }
+
+  private buildNavObstacle(obj: GameObject, o: NavMeshObstacle): HTMLElement {
+    const ed = this.editor;
+    const s = section('NavMesh Obstacle', button('✕', () => ed.setNavComponent(obj, 'obstacle', false), 'btn btn-small'));
+    const shape = selectRow('Shape', [...NAV_OBSTACLE_SHAPES], () => o.shape, (v) => (o.shape = v as NavObstacleShape), (v) => (v === 'box' ? 'Box' : 'Cylinder'));
+    const center = vec3Row('Center', () => o.center, (v) => (o.center = v), { step: 0.05 });
+    const size = vec3Row('Size', () => o.size, (v) => (o.size = v.map((c) => Math.max(0, c)) as typeof v), { step: 0.1 });
+    size.row.title = 'Box: its size; cylinder: diameter (x) and height (y)';
+    const carve = checkboxRow('Carve', () => o.carve, (v) => (o.carve = v));
+    carve.row.title = 'Cut out of the navmesh, again when it moves (off: agents steer round it)';
+    s.body.append(shape.row, center.row, size.row, carve.row);
+    this.add(shape.binding, center.bindings, size.bindings, carve.binding);
+    s.body.append(el('p', { class: 'hint', text: "Agents can't walk through it. Its object's meshes aren't baked into the navmesh: it stands for them." }));
     return s.root;
   }
 

@@ -431,6 +431,48 @@ export default class Saver extends Script {
   await s.call(t('delete_objects'), { objects: ['Saved'] });
 }
 
+// ---- navigation: a surface baked by the tools, paths found over it, an agent walking it in a run
+{
+  const io = await project();
+  const { s } = await session(io);
+  const tools = s.tools(projectTools(s, { check: async () => ({}) as never }));
+  const t = (name: string) => tools.find((x) => x.name === name)!;
+  check('without a surface, bake_nav_mesh says so', !!(await s.call(t('bake_nav_mesh'), {})).isError);
+  await s.call(t('create_object'), { name: 'Ground', mesh: 'plane', scale: [2, 1, 2] });
+  await s.call(t('create_object'), { name: 'Wall', mesh: 'cube', position: [-2, 1, 0], scale: [16, 2, 0.4] });
+  await s.call(t('create_object'), { name: 'Navigation' });
+  const added = await s.call(t('set_nav_mesh_surface'), { object: 'Navigation', agentRadius: 0.3 });
+  check('set_nav_mesh_surface', !added.isError, added.text);
+  const baked = JSON.parse((await s.call(t('bake_nav_mesh'), {})).text);
+  const surface = baked.surfaces[0];
+  check('bake_nav_mesh reports the walkable area', surface.object === 'Navigation' && surface.area > 300 && surface.islands === 1, JSON.stringify(baked));
+  const path = JSON.parse((await s.call(t('find_path'), { from: [-4, 0, -5], to: [-4, 0, 5] })).text);
+  check('find_path goes round the wall', path.found && !path.partial && path.length > 14 && path.points.some((p: number[]) => p[0] > 6), JSON.stringify(path));
+  const off = JSON.parse((await s.call(t('find_path'), { from: [-4, 0, -5], to: [-4, 20, 5] })).text);
+  check('a point off the navmesh is said to be', !off.found && off.reason.startsWith('to not within') && Array.isArray(off.nearestTo), JSON.stringify(off));
+  check('another agent type has no surface', !!(await s.call(t('find_path'), { from: [0, 0, 0], to: [1, 0, 1], agentType: 'big' })).isError);
+
+  const guard = `import { Script, NavMeshAgent } from 'messier';
+
+export default class Guard extends Script {
+  start() {
+    const agent = this.object.getComponent(NavMeshAgent)!;
+    agent.arrived.connect(() => console.log('arrived'), this);
+    agent.setDestination([-4, 0, 5]);
+  }
+}
+`;
+  check('a script steering an agent compiles', !(await s.call(t('write_script'), { name: 'Guard', source: guard })).isError);
+  await s.call(t('create_object'), { name: 'Walker', position: [-4, 0, -5] });
+  check('set_nav_mesh_agent', !(await s.call(t('set_nav_mesh_agent'), { object: 'Walker', speed: 5 })).isError);
+  await s.call(t('add_behaviour'), { object: 'Walker', behaviour: 'Guard' });
+  const ran = JSON.parse((await s.call(t('run_scene'), { seconds: 9, watch: ['Walker'] })).text);
+  const walker = ran.objects[0];
+  check('in a run, the agent walks round the wall to its destination', Math.hypot(walker.position[0] + 4, walker.position[2] - 5) < 0.2 && ran.log.some((l: { message: string }) => l.message === 'arrived'), JSON.stringify(ran));
+  const tags = JSON.parse((await s.call(t('find_objects'), { component: 'navMeshAgent' })).text);
+  check('find_objects by navigation component', JSON.stringify(tags).includes('Walker'), JSON.stringify(tags));
+}
+
 // ---- the MCP server: handshake, tool list, calls, errors
 {
   const io = await project();

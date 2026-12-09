@@ -47,7 +47,7 @@ Engine.step(dt)                         src/engine/engine.ts
   input.beginFrame()                    gamepads are polled
   layoutUI(scene); (playing) updateUI   Layout2D places children; the UI takes its share of the input first
   (playing) Time.beginFrame → N × scene.fixedUpdate (behaviours, then physics)
-            scene.updateBehaviours → updateTweens → updateAnimators → scene.lateUpdate → updateStreaming
+            scene.updateBehaviours → updateTweens → updateNavigation → updateAnimators → scene.lateUpdate → updateStreaming
   updateParticles(scene, dt)            emitters queue their steps (game time in Play, real time in the editor)
   input.endFrame(); scene.updateMatrices()
   overlay.begin(); beforeRender hooks   editor builds gizmo/icons into OverlayBuilder
@@ -107,6 +107,22 @@ Engine.step(dt)                         src/engine/engine.ts
   namespace)` (the player: `localStorage` by the game's title, since itch.io and the like change the path with each
   upload; the editor: `editor/<project name>`, cleared by ☰ → Clear Save Data; `messier run`: memory, seeded from
   `--save`). A refused write moves the values to memory with one warning.
+- **Navigation** (`navmesh.ts`, `navigation.ts`): `bakeNavMesh()` is Recast's pipeline in plain TypeScript (rasterize
+  triangles into span columns, filter low obstacles, ledges and low ceilings, compact cells with 4-way connections,
+  carve obstacles, erode by the radius with a chamfer distance field, drop small islands), then cuts the walkable
+  cells into rectangles with portals between them; paths are A* over rectangles (through portal midpoints) plus the
+  funnel algorithm. `NavMeshData` is immutable and keeps the compact field, so `carve()` (an obstacle moved) redoes
+  only the walkable part, keeping cell numbers (`sharesCellsWith()`); a new bake renumbers them. Heights come from the
+  surface at each cell's center, interpolated between connected cells. A `NavMeshSurface` bakes from what stands still
+  (`forEachInput()`: active meshes, or static colliders, minus agents, characters, non-static bodies and obstacles) and
+  hashes those inputs (`inputSignature()`, meshes by identity, matrices rounded): `_ready()` bakes when stale, every
+  call outside Play and once in Play, and `clone()` shares the bake, so the play copy of an unchanged scene reuses the
+  editor's preview. `updateNavigation()` (after the tweens, and in `messier run`) re-carves at most every 0.25 s and
+  moves agents: steer to the next corner (braking by √(2·a·d)), choose a velocity by sampling around the desired one
+  against time-to-collision with neighbours (Detour-like, reciprocal by priority), move with `moveAlong()` (slides
+  along edges), push overlaps apart, then write the object (`_written` notices moves by others) and turn local −Z
+  toward the velocity. `scene.navigation` answers queries per agent type. The editor bakes a selected surface for the
+  preview (`navPreview()`, a few times a second, not mid-drag) and draws `debugGeometry()`.
 - **Physics** (`physics.ts`): the `RigidBody` component plus `scene.physics`
   (`PhysicsWorld`), simulated by [Rapier](https://rapier.rs) (`@dimforge/rapier3d-simd-compat`, its WebAssembly
   inlined as base64). Colliders are a box, sphere or capsule from the body's own sizes, or the convex hull or
@@ -713,13 +729,14 @@ frame changes.
 `tools.ts` (every tool validates its input against its schema and records its changes in a `ChangeSet`, so a failed call
 changes nothing), `fields.ts` (what each component's `set_…` tool takes: keep it in step with the engine's `*_FIELDS`
 lists; `tests/unit/agent.test.ts` fails otherwise), `describe.ts` (paths like `Player/Body`, `Cube[1]`, `#id`),
-`inputTools.ts` (the project's input actions, through `AgentHost.inputActions`/`setInputActions`) and `audioTools.ts`
-(its mixer buses, `audioBuses`/`setAudioBuses`). `src/cli/session.ts` runs them on a project folder (saving a changed
-scene, refusing to save one whose references didn't load unless `force`), `mcp.ts` speaks the protocol (stdout carries
-only JSON-RPC; scripts/messier.mjs sends the console to stderr). The editor's assistant is `src/editor/assistant/`:
-provider adapters (raw `fetch` + SSE; keep the conversation append-only and send each provider's replies back unchanged,
-thinking signatures and all), `editorHost.ts` (one undo step per tool call, no changes during Play), `panel.ts`.
-`tests/unit/assistant.test.ts` covers the wire formats; `test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
+`inputTools.ts` (the project's input actions, through `AgentHost.inputActions`/`setInputActions`), `audioTools.ts` (its
+mixer buses, `audioBuses`/`setAudioBuses`) and `navigationTools.ts` (`bake_nav_mesh`, `find_path`: read-only, on the
+host's scene). `src/cli/session.ts` runs them on a project folder (saving a changed scene, refusing to save one whose
+references didn't load unless `force`), `mcp.ts` speaks the protocol (stdout carries only JSON-RPC; scripts/messier.mjs
+sends the console to stderr). The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` + SSE;
+keep the conversation append-only and send each provider's replies back unchanged, thinking signatures and all),
+`editorHost.ts` (one undo step per tool call, no changes during Play), `panel.ts`. `tests/unit/assistant.test.ts` covers
+the wire formats; `test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
 
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use

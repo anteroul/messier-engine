@@ -1,4 +1,8 @@
 import {
+  NavMeshAgent,
+  NavMeshObstacle,
+  NavMeshSurface,
+  type NavMeshData,
   Animator,
   type AnimationClip,
   AudioClip,
@@ -113,6 +117,11 @@ const JOINT_COLOR: Vec4 = [1, 0.75, 0.25, 0.95];
 const WATER_COLOR: Vec4 = [0.3, 0.6, 1, 0.9];
 const PARTICLE_COLOR: Vec4 = [1, 0.62, 0.3, 0.95];
 const STREAMER_COLOR: Vec4 = [0.75, 0.55, 1, 0.9];
+const NAV_FILL: Vec4 = [0.15, 0.7, 0.95, 0.3];
+const NAV_EDGE: Vec4 = [0.3, 0.85, 1, 0.9];
+const NAV_AGENT_COLOR: Vec4 = [0.3, 0.85, 1, 0.9];
+const NAV_PATH_COLOR: Vec4 = [1, 0.85, 0.25, 0.95];
+const NAV_OBSTACLE_COLOR: Vec4 = [1, 0.5, 0.3, 0.9];
 const CAMERA_COLOR: Vec4 = [0.8, 0.75, 1, 0.9];
 const LIGHT_ICON_PX = 7;
 /** Depth of the camera helper's frustum icon. */
@@ -538,6 +547,57 @@ export class Editor {
     apply(on);
     const label = `${on ? 'Add particle system to' : 'Remove particle system from'} ${obj.name}`;
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /** An empty with a NavMesh Surface: the walkable area of the whole scene, shown while it's selected. */
+  createNavSurface(parent?: GameObject): GameObject {
+    const obj = new GameObject('NavMesh Surface');
+    obj.attachComponent(new NavMeshSurface());
+    return this.addCreated(obj, parent);
+  }
+
+  /** A person-sized cylinder with a NavMesh Agent, standing on the floor in front of the view. */
+  createNavAgent(parent?: GameObject): GameObject {
+    const obj = new GameObject('Agent');
+    obj.mesh = getPrimitive('cylinder');
+    obj.material = new Material('Agent material', { baseColor: [0.2, 0.55, 0.9, 1], roughness: 0.5 });
+    obj.transform.scale = [0.8, 1.8, 0.8];
+    obj.attachComponent(new NavMeshAgent({ baseOffset: 0.9 }));
+    obj.transform.position = vec3.add(this.spawnPoint(0), [0, 0.9, 0]);
+    return this.addCreated(obj, parent);
+  }
+
+  /** Adds a navigation component to `obj` (an obstacle fitted to its mesh), or removes the one it has. Undoable. */
+  setNavComponent(obj: GameObject, kind: 'surface' | 'agent' | 'obstacle', on: boolean): void {
+    const existing = kind === 'surface' ? obj.getComponent(NavMeshSurface) : kind === 'agent' ? obj.getComponent(NavMeshAgent) : obj.getComponent(NavMeshObstacle);
+    if (on === !!existing) return;
+    let c = existing;
+    if (!c) {
+      if (kind === 'surface') c = new NavMeshSurface();
+      else if (kind === 'agent') c = new NavMeshAgent();
+      else {
+        const mesh = obj.mesh;
+        c = mesh
+          ? new NavMeshObstacle({ center: vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5), size: vec3.sub(mesh.boundsMax, mesh.boundsMin) })
+          : new NavMeshObstacle();
+      }
+    }
+    const comp = c;
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !comp.attached) obj.attachComponent(comp, index);
+      else if (!attach && comp.attached) obj.detachComponent(comp);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const noun = kind === 'surface' ? 'NavMesh surface' : kind === 'agent' ? 'NavMesh agent' : 'NavMesh obstacle';
+    this.history.push({ label: `${on ? `Add ${noun} to` : `Remove ${noun} from`} ${obj.name}`, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /** Bakes a NavMesh Surface now (the viewport shows it while it's selected). */
+  bakeNavMesh(surface: NavMeshSurface): void {
+    const data = surface.bake();
+    if (!data) this.notify(surface.include === 'children' ? 'Nothing to walk on under this object' : 'Nothing to walk on in the scene', 'error');
   }
 
   /** Adds a scene streamer to `obj`, or removes the one it has. Undoable. */
@@ -1751,8 +1811,74 @@ export class Editor {
         overlay.circle(p, [0, 1, 0], r, STREAMER_COLOR, 1.5, true, 96);
         overlay.circle(p, [0, 1, 0], r * UNLOAD_MARGIN, [STREAMER_COLOR[0], STREAMER_COLOR[1], STREAMER_COLOR[2], 0.4], 1, true, 96);
       }
+      if (sel.getComponent(NavMeshSurface) || sel.getComponent(NavMeshAgent) || sel.getComponent(NavMeshObstacle)) this.drawNavigation(sel, overlay);
       if (!this.isScreenSpace(sel)) this.gizmo.draw(overlay, sel, vh);
     }
+  }
+
+  /**
+   * The navmeshes a selected navigation object works with (its own surface; an agent's surfaces of its type; every
+   * one for an obstacle), the agent's outline and path, the obstacle's shape.
+   */
+  private drawNavigation(sel: GameObject, overlay: OverlayBuilder): void {
+    const own = sel.getComponent(NavMeshSurface);
+    const agent = sel.getComponent(NavMeshAgent);
+    const obstacle = sel.getComponent(NavMeshObstacle);
+    const surfaces = own ? [own] : this.scene.query(NavMeshSurface).filter((s) => !agent || s.agentType === agent.agentType);
+    for (const s of surfaces) {
+      const data = this.navPreview(s);
+      if (!data) continue;
+      const { triangles: t, edges: e } = data.debugGeometry();
+      for (let i = 0; i < t.length; i += 9) overlay.triangle([t[i], t[i + 1], t[i + 2]], [t[i + 3], t[i + 4], t[i + 5]], [t[i + 6], t[i + 7], t[i + 8]], NAV_FILL);
+      for (let i = 0; i < e.length; i += 6) overlay.line([e[i], e[i + 1], e[i + 2]], [e[i + 3], e[i + 4], e[i + 5]], NAV_EDGE, 1.5);
+    }
+    if (agent) {
+      const surface = surfaces[0] ?? null;
+      const r = surface?.agentRadius ?? 0.4;
+      const h = surface?.agentHeight ?? 1.8;
+      const base = vec3.sub(sel.worldPosition(), [0, agent.baseOffset, 0]);
+      const top = vec3.add(base, [0, h, 0]);
+      overlay.circle(base, [0, 1, 0], r, NAV_AGENT_COLOR, 1.5, true, 32);
+      overlay.circle(top, [0, 1, 0], r, NAV_AGENT_COLOR, 1.5, true, 32);
+      for (const [x, z] of [[r, 0], [-r, 0], [0, r], [0, -r]]) overlay.line(vec3.add(base, [x, 0, z]), vec3.add(top, [x, 0, z]), NAV_AGENT_COLOR, 1.5, true);
+      const path = agent.path;
+      if (path.length > 1) overlay.polyline(path.map((p) => vec3.add(p, [0, 0.05, 0])), NAV_PATH_COLOR, 2.5, true);
+    }
+    if (obstacle) {
+      const shape = obstacle.worldShape();
+      if (shape.shape === 'box') {
+        const [a, b, c] = shape.axes;
+        const corner = (i: number, j: number, k: number): Vec3 =>
+          vec3.add(shape.center, vec3.add(vec3.scale(a, i * shape.half[0]), vec3.add(vec3.scale(b, j * shape.half[1]), vec3.scale(c, k * shape.half[2]))));
+        overlay.wireBox([corner(-1, -1, -1), corner(1, -1, -1), corner(1, 1, -1), corner(-1, 1, -1), corner(-1, -1, 1), corner(1, -1, 1), corner(1, 1, 1), corner(-1, 1, 1)], NAV_OBSTACLE_COLOR, 1.5, true);
+      } else {
+        const lo = vec3.sub(shape.center, [0, shape.half[1], 0]);
+        const hi = vec3.add(shape.center, [0, shape.half[1], 0]);
+        overlay.circle(lo, [0, 1, 0], shape.radius, NAV_OBSTACLE_COLOR, 1.5, true, 40);
+        overlay.circle(hi, [0, 1, 0], shape.radius, NAV_OBSTACLE_COLOR, 1.5, true, 40);
+        for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const d: Vec3 = [x * shape.radius, 0, z * shape.radius];
+          overlay.line(vec3.add(lo, d), vec3.add(hi, d), NAV_OBSTACLE_COLOR, 1.5, true);
+        }
+      }
+    }
+  }
+
+  /** When each surface was last compared with the scene, for the preview. */
+  private navChecked = new WeakMap<NavMeshSurface, number>();
+
+  /**
+   * A surface's navmesh to show. Outside Play it's kept baked: again when the scene changed (checked a few times a
+   * second, and not in the middle of a drag). In Play it's the game's own.
+   */
+  private navPreview(s: NavMeshSurface): NavMeshData | null {
+    if (this.engine.playing) return s.data;
+    const now = performance.now();
+    if (!s.baked || (this.pointerMode !== 'gizmo' && now >= (this.navChecked.get(s) ?? 0))) {
+      this.navChecked.set(s, now + 400);
+      if (s.isStale) s.bake();
+    }
+    return s.data;
   }
 
   /** Selection outline of a screen-space object, drawn into the HUD layer (a layout's: its children's). */
@@ -2175,6 +2301,8 @@ export class Editor {
       'add-screen-text': () => this.createText2D(true),
       'add-audio': () => this.createAudioSource(),
       'add-particles': () => this.createParticles(),
+      'add-navmesh': () => this.createNavSurface(),
+      'add-agent': () => this.createNavAgent(),
       'add-button': () => this.createWidget('button'),
       'add-toggle': () => this.createWidget('toggle'),
       'add-slider': () => this.createWidget('slider'),

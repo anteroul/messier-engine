@@ -11,6 +11,7 @@ import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
 import { PARTICLE_FIELDS, ParticleSystem } from './particles';
 import { STREAMER_FIELDS, SceneStreamer } from './streaming';
+import { NAV_AGENT_FIELDS, NAV_OBSTACLE_FIELDS, NavMeshAgent, NavMeshObstacle } from './navigation';
 import { Behaviour } from './behaviours';
 import { CAMERA_FIELDS } from './camera';
 import { LIGHT_FIELDS } from './light';
@@ -53,6 +54,8 @@ const COMPONENTS: Record<string, { holder: Holder; fields: readonly string[] }> 
   virtualStick: { holder: (o) => o.getComponent(VirtualStick), fields: STICK_FIELDS },
   layout2d: { holder: (o) => o.getComponent(Layout2D), fields: LAYOUT2D_FIELDS },
   sceneStreamer: { holder: (o) => o.getComponent(SceneStreamer), fields: STREAMER_FIELDS },
+  navMeshAgent: { holder: (o) => o.getComponent(NavMeshAgent), fields: NAV_AGENT_FIELDS },
+  navMeshObstacle: { holder: (o) => o.getComponent(NavMeshObstacle), fields: NAV_OBSTACLE_FIELDS },
   audioSource: { holder: (o) => o.getComponent(AudioSource), fields: AUDIO_SOURCE_FIELDS },
 };
 

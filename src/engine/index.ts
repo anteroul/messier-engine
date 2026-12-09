@@ -28,6 +28,8 @@ export * from './audioSource';
 export * from './signal';
 export * from './time';
 export * from './tween';
+export * from './navmesh';
+export * from './navigation';
 export * from './saveData';
 export * from './scripting';
 export * from './typescript';

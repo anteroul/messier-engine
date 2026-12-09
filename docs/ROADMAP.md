@@ -54,7 +54,7 @@ item to its design doc in `docs/design/` when it has one.
 - [x] Async loading + scene streaming
 - [x] Audio mixer + buses
 - [x] Save data, tweens, timers
-- [ ] Navmesh + pathfinding
+- [x] Navmesh + pathfinding
 
 ## Phase 5: Scale
 

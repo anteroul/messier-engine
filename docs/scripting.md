@@ -274,6 +274,56 @@ ray (triggers don't count) as `{ gameObject, rigidBody, point, normal, distance 
 const below = this.scene.physics.raycast(this.object.worldPosition(), [0, -1, 0], { maxDistance: 2, ignore: this.object });
 ```
 
+## Navigation
+
+Agents that walk round walls to where they're sent: a **NavMesh Surface** bakes the walkable area (a navmesh) from
+the scene, and **NavMesh Agents** find paths over it and follow them. **＋ Add → Navigation** adds both; selecting a
+surface shows its navmesh in the viewport.
+
+```ts
+import { NavMeshAgent, Script, type GameObject } from 'messier';
+
+export default class Guard extends Script {
+  private agent!: NavMeshAgent;
+  private _stop = 0;
+  private points: GameObject[] = [];
+
+  start(): void {
+    this.agent = this.object.getComponent(NavMeshAgent)!;
+    this.points = this.find('Patrol')?.children ?? [];
+    this.agent.arrived.connect(() => this.after(1, () => this.next()), this); // wait a second at each point
+    this.next();
+  }
+
+  next(): void {
+    if (!this.points.length) return;
+    this._stop = (this._stop + 1) % this.points.length;
+    this.agent.setDestination(this.points[this._stop].worldPosition());
+  }
+}
+```
+
+- The surface bakes from what stands still when the game starts (or when first asked): the meshes of active objects
+  (**Bake from: Static colliders** uses static rigid bodies' shapes instead), but not agents, characters, moving
+  bodies or obstacles. **Include: This object and its children** bakes only a level's own objects. Floors no steeper
+  than **Max slope**, with **Agent height** of headroom, joined by steps up to **Step height**, stay walkable, kept
+  **Agent radius** from walls and edges. It doesn't follow the scene afterwards: after building a level from code,
+  call `surface.bake()`.
+- `agent.setDestination(point)` plans a path (false when the agent or the point isn't on the navmesh). A point it
+  can't reach gives a path as near as it gets: `agent.pathStatus` is `'partial'`. It walks at `speed`, speeding up and
+  slowing down by `acceleration`, stops `stoppingDistance` short, turns its local −Z (like a camera) toward where it
+  goes, and steers round other agents (lower `avoidancePriority` matters more). Then `arrived` fires.
+- `agent.remainingDistance`, `hasPath`, `path` (the corners left), `velocity` (to drive a walk animation),
+  `isStopped`, `resetPath()`, `warp(point)`. Its object stands `baseOffset` above the navmesh: half the height of a
+  model centered on its object. With `updatePosition` off the agent doesn't move its object: read `nextPosition` and
+  `desiredVelocity` (for a character controller or root motion), and set `nextPosition` to where the object went.
+- A **NavMesh Obstacle** (a box or a cylinder) is cut out of the navmesh, again whenever it moves (doors, crates
+  pushed around); with **Carve** off, agents steer round it instead (cheaper for things that keep moving).
+- Several kinds of agents (a giant and a mouse) need a surface each, with its own `agentType`, radius and height.
+- `this.scene.navigation` answers questions without an agent: `findPath(from, to)` (`points`, `length`, `partial`),
+  `samplePosition(point, maxDistance)` (the nearest walkable point), `raycast(from, to)` (whether a straight walk is
+  clear), `randomPoint({ near, radius })` (a reachable place to wander to). Each takes the agent type too.
+
 ## 2D shapes and text
 
 `Shape2D` and `Text2D` are components. With `space: 'world'` they lie on the object's local XY plane (facing +Z,

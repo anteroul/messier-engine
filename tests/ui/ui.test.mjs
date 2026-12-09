@@ -242,6 +242,50 @@ const fxBack = await state(() => window.editor.selected.components.some((c) => '
 check('✕ removes the particle system, undo brings it back', fxRemoved && fxBack);
 await state(() => window.editor.deleteSelected());
 
+// --- Navigation: ＋ Add → NavMesh Surface bakes the scene for the viewport while selected; an agent walks in Play
+await page.click('.add-menu summary');
+await page.click('[data-action="add-navmesh"]');
+await sleep(400);
+const navSurface = await state(() => {
+  const s = window.editor.selected?.components.find((c) => 'agentRadius' in c);
+  return { name: window.editor.selected?.name, area: s?.data?.stats.area ?? 0, stats: document.querySelector('#inspector .nav-stats')?.textContent ?? '' };
+});
+check('＋ Add → NavMesh Surface: baked and shown while selected', navSurface.name === 'NavMesh Surface' && navSurface.area > 20 && navSurface.stats.includes('m² walkable'), JSON.stringify(navSurface));
+await page.screenshot({ path: `${OUT}/ui-navmesh.png` });
+await page.click('.add-menu summary');
+await page.click('[data-action="add-agent"]');
+await sleep(100);
+check('＋ Add → NavMesh Agent', (await state(() => window.editor.selected?.components.some((c) => 'stoppingDistance' in c))) === true);
+await page.click('[data-action="play"]');
+await sleep(200);
+const walked = await page.evaluate(async () => {
+  const scene = window.engine.scene;
+  const o = scene.findByName('Agent');
+  const agent = o.components.find((c) => 'stoppingDistance' in c);
+  const from = agent.nextPosition;
+  let target = null;
+  for (const [dx, dz] of [[2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]]) {
+    const path = scene.navigation.findPath(from, [from[0] + dx, from[1], from[2] + dz]);
+    if (path && !path.partial && path.length > 1.5) {
+      target = path.points[path.points.length - 1];
+      break;
+    }
+  }
+  const ok = !!target && agent.setDestination(target);
+  await new Promise((r) => setTimeout(r, 1500));
+  const at = agent.nextPosition;
+  return { ok, onMesh: agent.isOnNavMesh, left: target ? Math.hypot(at[0] - target[0], at[2] - target[2]) : -1, moved: Math.hypot(at[0] - from[0], at[2] - from[2]) };
+});
+check('in Play the agent walks where it is sent', walked.ok && walked.onMesh && walked.moved > 1 && walked.left < 0.3, JSON.stringify(walked));
+await page.keyboard.press('Escape');
+await sleep(100);
+await state(() => {
+  for (const name of ['Agent', 'NavMesh Surface']) {
+    window.editor.select(window.engine.scene.findByName(name));
+    window.editor.deleteSelected();
+  }
+});
+
 // --- Scripts: create from the inspector, edit in the Scripts tab, attach
 await page.click('.add-menu summary');
 await page.click('[data-action="add-empty"]');
