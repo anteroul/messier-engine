@@ -90,7 +90,7 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   all in this repo; the other npm packages are build tools (Vite, TypeScript,
   WebGPU types).
 
-![Editor overview: the Twilight Heist example's castle garden at dusk in the viewport, watchtower lamps casting hedge and statue shadows under a low sun, and the inspector showing a shadow-casting spot light and its Searchlight script](docs/screenshot.png)
+![Editor overview in the light theme: the Outpost example's walled arena of crates, barrels and cover walls under a dusk sky in the viewport, with its HUD, the hierarchy of walls, the scene settings in the inspector, and the kit's prefabs in the Assets panel](docs/screenshot.png)
 
 ## Running on NixOS (flake)
 
