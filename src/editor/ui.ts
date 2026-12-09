@@ -151,6 +151,32 @@ export function vec3Row(
   return { row: row(label, ...controls), bindings };
 }
 
+/** A range: two numbers, the least and the most a random value can be. */
+export function rangeRow(
+  label: string,
+  get: () => readonly [number, number],
+  set: (v: [number, number]) => void,
+  opts: NumberOptions = {},
+): { row: HTMLElement; bindings: Binding[] } {
+  const bindings: Binding[] = [];
+  const controls = (['min', 'max'] as const).map((tag, i) => {
+    const n = numberInput(
+      () => get()[i],
+      (v) => {
+        const cur = [...get()] as [number, number];
+        cur[i] = v;
+        set(cur);
+      },
+      opts,
+    );
+    const t = el('span', { class: 'axis-tag range-tag', text: tag });
+    n.scrub(t);
+    bindings.push(n.binding);
+    return el('div', { class: 'vec-field' }, [t, n.input]);
+  });
+  return { row: row(label, ...controls), bindings };
+}
+
 export function sliderRow(label: string, get: () => number, set: (v: number) => void, min: number, max: number, step = 0.01): { row: HTMLElement; binding: Binding } {
   const slider = el('input', { type: 'range', min, max, step, class: 'slider' });
   const value = el('span', { class: 'slider-value' });

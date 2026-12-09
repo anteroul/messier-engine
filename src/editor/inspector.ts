@@ -15,6 +15,11 @@ import {
   CharacterController,
   JOINT_TYPES,
   WaterVolume,
+  ParticleSystem,
+  MAX_PARTICLES,
+  PARTICLE_BLENDS,
+  PARTICLE_SHAPES,
+  PARTICLE_SPACES,
   Joint,
   LAYER_COUNT,
   resolvePath,
@@ -58,11 +63,16 @@ import {
   type ColliderShape,
   type GameObject,
   type LightType,
+  type ParticleBlend,
+  type ParticleShape,
+  type ParticleSpace,
   type Projection,
   type Vec3,
+  type Vec4,
 } from '../engine';
 import {
-  button, checkboxRow, colorRow, el, numberRow, rgbaRow, row, section, selectRow, sliderRow, textAreaRow, textRow, vec3Row, type Binding,
+  button, checkboxRow, colorRow, el, numberInput, numberRow, rangeRow, rgbaRow, row, section, selectRow, sliderRow, textAreaRow, textRow, vec3Row,
+  type Binding,
 } from './ui';
 import type { Editor } from './editor';
 import { canPickFolders } from './folderIO';
@@ -100,6 +110,15 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     Bounciness: 'rigidBody.restitution', Mass: 'rigidBody.mass', 'Use gravity': 'rigidBody.useGravity', 'Linear damping': 'rigidBody.linearDamping',
     'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity', Trigger: 'rigidBody.isTrigger',
     Layer: 'rigidBody.layer', 'Collides with': 'rigidBody.collidesWith', 'Continuous (CCD)': 'rigidBody.ccd',
+  },
+  'Particle System': {
+    Rate: 'particles.rate', Burst: 'particles.burst', Duration: 'particles.duration', Looping: 'particles.looping',
+    'Play on start': 'particles.playOnStart', 'Max particles': 'particles.maxParticles', Radius: 'particles.radius',
+    'Angle °': 'particles.angle', Size: 'particles.size', 'Box size': 'particles.box', Lifetime: 'particles.lifetime',
+    Speed: 'particles.speed', 'End size ×': 'particles.endSize', 'Rotation °': 'particles.rotation', 'Spin °/s': 'particles.spin',
+    Color: 'particles.color', 'Color 2': 'particles.color2', 'End color': 'particles.endColor', Intensity: 'particles.intensity',
+    'Gravity ×': 'particles.gravity', Drag: 'particles.drag', Turbulence: 'particles.noise', 'Swirl size': 'particles.noiseScale',
+    Stretch: 'particles.stretch',
   },
   'Water Volume': {
     Center: 'waterVolume.center', Size: 'waterVolume.halfExtents', Density: 'waterVolume.density', 'Linear drag': 'waterVolume.linearDrag',
@@ -554,18 +573,21 @@ export class InspectorPanel {
     if (character) out.push(this.buildCharacter(obj, character));
     const water = obj.getComponent(WaterVolume);
     if (water) out.push(this.buildWater(obj, water));
+    const particles = obj.getComponent(ParticleSystem);
+    if (particles) out.push(this.buildParticles(obj, particles));
 
     // --- Behaviours
     const scripts = ed.scene.scripts.scripts;
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source && joint && character && water
+      source && joint && character && water && particles
         ? null
         : el('optgroup', { label: 'Components' }, [
             source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
             joint ? null : el('option', { value: 'joint', text: 'Joint' }),
             character ? null : el('option', { value: 'character', text: 'Character Controller' }),
             water ? null : el('option', { value: 'water', text: 'Water Volume' }),
+            particles ? null : el('option', { value: 'particles', text: 'Particle System' }),
           ]),
       el('optgroup', { label: 'Built-in' }, Object.keys(BEHAVIOURS).map((k) => el('option', { value: `builtin:${k}`, text: k }))),
       el('optgroup', { label: 'Scripts' }, [
@@ -580,6 +602,7 @@ export class InspectorPanel {
       else if (v === 'joint') ed.setJoint(obj, true);
       else if (v === 'character') ed.setCharacterController(obj, true);
       else if (v === 'water') ed.setWaterVolume(obj, true);
+      else if (v === 'particles') ed.setParticleSystem(obj, true);
       else if (v.startsWith('builtin:')) ed.addBehaviour(obj, createBehaviour(v.slice(8)));
       else if (v.startsWith('script:')) {
         const asset = scripts.find((sc) => `script:${sc.id}` === v);
@@ -997,6 +1020,125 @@ export class InspectorPanel {
     });
     this.add({ sync: () => boxes.forEach((b, i) => (b.checked = (rb.collidesWith & (1 << i)) !== 0)) });
     return row('Collides with', el('div', { class: 'layer-mask' }, boxes));
+  }
+
+  private buildParticles(obj: GameObject, ps: ParticleSystem): HTMLElement {
+    const ed = this.editor;
+    const restart = button('↻', () => {
+      ps.clear();
+      ps.play();
+    }, 'btn btn-small');
+    restart.title = 'Start the effect over';
+    restart.setAttribute('aria-label', 'Restart the particle system');
+    const s = section('Particle System', el('span', { class: 'group' }, [restart, button('✕', () => ed.setParticleSystem(obj, false), 'btn btn-small')]));
+    const sub = (text: string) => s.body.append(el('div', { class: 'section-sub', text }));
+    const put = (...rows: ({ row: HTMLElement; binding?: Binding; bindings?: Binding[] })[]) => {
+      for (const r of rows) {
+        s.body.append(r.row);
+        if (r.binding) this.add(r.binding);
+        if (r.bindings) this.add(r.bindings);
+      }
+    };
+    // A linear color, with its opacity: what the particles are tinted (and fade) with.
+    const color = (label: string, get: () => Vec4, set: (c: Vec4) => void) => {
+      const c = colorRow(label, () => linearToHex([get()[0], get()[1], get()[2]]), (hex) => {
+        const v = hexToLinear(hex);
+        set([v[0], v[1], v[2], get()[3]]);
+      });
+      const alpha = numberInput(() => get()[3], (a) => {
+        const v = get();
+        set([v[0], v[1], v[2], a]);
+      }, { step: 0.05, min: 0, max: 1, precision: 2 });
+      alpha.input.title = 'Opacity';
+      alpha.input.classList.add('alpha');
+      c.row.querySelector('.row-controls')!.append(alpha.input);
+      return { row: c.row, bindings: [c.binding, alpha.binding] };
+    };
+
+    sub('Emission');
+    const rate = numberRow('Rate', () => ps.rate, (v) => (ps.rate = v), { step: 1, min: 0 });
+    rate.row.title = 'Particles per second';
+    const burst = numberRow('Burst', () => ps.burst, (v) => (ps.burst = Math.round(v)), { step: 1, min: 0, precision: 0 });
+    burst.row.title = 'Particles at once when a cycle starts';
+    const duration = numberRow('Duration', () => ps.duration, (v) => (ps.duration = v), { step: 0.1, min: 0.05 });
+    duration.row.title = 'Seconds a cycle lasts';
+    const max = numberRow('Max particles', () => ps.maxParticles, (v) => (ps.maxParticles = Math.round(v)), { step: 100, min: 1, max: MAX_PARTICLES, precision: 0 });
+    put(
+      rate,
+      burst,
+      duration,
+      checkboxRow('Looping', () => ps.looping, (v) => (ps.looping = v)),
+      checkboxRow('Play on start', () => ps.playOnStart, (v) => (ps.playOnStart = v)),
+      max,
+    );
+
+    sub('Shape');
+    put(selectRow('Shape', [...PARTICLE_SHAPES], () => ps.shape, (v) => {
+      ps.shape = v as ParticleShape;
+      this.refresh();
+    }));
+    if (ps.shape === 'sphere' || ps.shape === 'hemisphere' || ps.shape === 'cone') put(numberRow('Radius', () => ps.radius, (v) => (ps.radius = v), { step: 0.05, min: 0 }));
+    if (ps.shape === 'cone') put(numberRow('Angle °', () => ps.angle, (v) => (ps.angle = v), { step: 1, min: 0, max: 180 }));
+    if (ps.shape === 'box') put(vec3Row('Box size', () => ps.box, (v) => (ps.box = v), { step: 0.1, min: 0 }));
+
+    sub('Particles');
+    put(
+      rangeRow('Lifetime', () => ps.lifetime, (v) => (ps.lifetime = v), { step: 0.1, min: 0.01 }),
+      rangeRow('Speed', () => ps.speed, (v) => (ps.speed = v), { step: 0.1 }),
+      rangeRow('Size', () => ps.size, (v) => (ps.size = v), { step: 0.01, min: 0 }),
+      numberRow('End size ×', () => ps.endSize, (v) => (ps.endSize = v), { step: 0.1, min: 0 }),
+      rangeRow('Rotation °', () => ps.rotation, (v) => (ps.rotation = v), { step: 5 }),
+      rangeRow('Spin °/s', () => ps.spin, (v) => (ps.spin = v), { step: 10 }),
+    );
+
+    sub('Color');
+    put(
+      color('Color', () => ps.color, (c) => (ps.color = c)),
+      color('Color 2', () => ps.color2, (c) => (ps.color2 = c)),
+      color('End color', () => ps.endColor, (c) => (ps.endColor = c)),
+      numberRow('Intensity', () => ps.intensity, (v) => (ps.intensity = v), { step: 0.1, min: 0 }),
+    );
+
+    sub('Forces');
+    const gravity = numberRow('Gravity ×', () => ps.gravity, (v) => (ps.gravity = v), { step: 0.1 });
+    gravity.row.title = "Times the scene's gravity: 1 falls, a little below 0 rises";
+    const noise = numberRow('Turbulence', () => ps.noise, (v) => (ps.noise = v), { step: 0.1, min: 0 });
+    noise.row.title = 'How hard swirls push the particles (m/s²)';
+    put(gravity, numberRow('Drag', () => ps.drag, (v) => (ps.drag = v), { step: 0.1, min: 0 }), noise, numberRow('Swirl size', () => ps.noiseScale, (v) => (ps.noiseScale = v), { step: 0.1, min: 0.01 }));
+
+    sub('Look');
+    const stretch = numberRow('Stretch', () => ps.stretch, (v) => (ps.stretch = v), { step: 0.01, min: 0 });
+    stretch.row.title = 'Stretches particles along their motion by this many seconds of travel (sparks, rain); 0 keeps them round';
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.value = '';
+      const texture = await ed.importImage(file);
+      if (texture) ed.setParticleTexture(obj, texture);
+    });
+    const texture = row(
+      'Texture',
+      el('span', { class: 'tex-name', text: ps.texture?.name ?? 'soft dot' }),
+      button('Load…', () => input.click(), 'btn btn-small'),
+      button('✕', () => ed.setParticleTexture(obj, null), 'btn btn-small'),
+      input,
+    );
+    put(
+      selectRow('Blend', [...PARTICLE_BLENDS], () => ps.blend, (v) => (ps.blend = v as ParticleBlend)),
+      stretch,
+      { row: texture },
+      selectRow('Space', [...PARTICLE_SPACES], () => ps.space, (v) => (ps.space = v as ParticleSpace)),
+    );
+    s.body.append(
+      el('p', {
+        class: 'hint',
+        text:
+          "Shapes emit around the object's local +Y. It previews here; in Play it starts by itself (Play on start) or from a script: " +
+          'play(), stop(), emit(count), clear().',
+      }),
+    );
+    return s.root;
   }
 
   private buildWater(obj: GameObject, w: WaterVolume): HTMLElement {

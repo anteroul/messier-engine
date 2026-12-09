@@ -11,6 +11,7 @@ import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
 import { JOINT_FIELDS, JOINT_TYPES, Joint } from './joint';
 import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
+import { PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from './particles';
 import { Sky, SKY_FIELDS, SKY_MODES } from './sky';
 import { ANTIALIASING_MODES, POST_FIELDS, PostProcessing } from './postProcessing';
 import type { AnimationClip } from './animation';
@@ -62,6 +63,8 @@ export interface ObjectData {
   joint?: Json;
   characterController?: Json;
   waterVolume?: Json;
+  /** ParticleSystem fields plus `texture` (a ref to an image asset). */
+  particles?: Json;
   /** Shape2D fields plus `points` (flat x, y list). */
   shape2d?: Json;
   text2d?: Json;
@@ -396,6 +399,13 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (character) d.characterController = pickData(character, CHARACTER_FIELDS);
   const water = o.getComponent(WaterVolume);
   if (water) d.waterVolume = pickData(water, WATER_FIELDS);
+  const particles = o.getComponent(ParticleSystem);
+  if (particles) {
+    d.particles = pickData(particles, PARTICLE_FIELDS);
+    const tex = particles.texture;
+    if (tex?.ref) d.particles.texture = copyRef(tex.ref);
+    else if (tex) warnings.push(`${o.name}: particle texture "${tex.name}" was created at runtime and can't be saved`);
+  }
   const shape = o.getComponent(Shape2D);
   if (shape) {
     d.shape2d = pickData(shape, SHAPE2D_FIELDS);
@@ -548,6 +558,18 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   }
   if (isObject(d.characterController)) o.attachComponent(assignKnown(new CharacterController(), d.characterController, CHARACTER_FIELDS));
   if (isObject(d.waterVolume)) o.attachComponent(assignKnown(new WaterVolume(), d.waterVolume, WATER_FIELDS));
+  if (isObject(d.particles)) {
+    const ps = assignKnown(new ParticleSystem(), d.particles, PARTICLE_FIELDS);
+    if (!PARTICLE_SHAPES.includes(ps.shape)) ps.shape = 'cone';
+    if (!PARTICLE_BLENDS.includes(ps.blend)) ps.blend = 'additive';
+    if (!PARTICLE_SPACES.includes(ps.space)) ps.space = 'world';
+    const ref = d.particles.texture;
+    if (ref !== undefined) {
+      ps.texture = isResourceRef(ref) ? res.texture(ref) : null;
+      if (!ps.texture) warnings.push(`${o.name}: particle texture not found`);
+    }
+    o.attachComponent(ps);
+  }
   if (isObject(d.shape2d)) {
     const sh = assignKnown(new Shape2D(), d.shape2d, SHAPE2D_FIELDS);
     const pts = d.shape2d.points;

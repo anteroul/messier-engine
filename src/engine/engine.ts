@@ -6,6 +6,7 @@ import { input } from './input';
 import { audio } from './audio';
 import { updateAudioSources } from './audioSource';
 import { updateAnimators } from './animator';
+import { updateParticles } from './particles';
 import { draw2d } from './draw2d';
 import { Signal } from './signal';
 import { Time } from './time';
@@ -26,8 +27,9 @@ type FrameCallback = (frame: FrameInfo) => void;
 
 /**
  * Owns the main loop. Each frame: gamepads are read; while playing, fixed steps (fixedUpdate, physics) → update →
- * animators → lateUpdate; then input edges reset, world matrices sync, hooks, render, and deferred destroys. Keys, the
- * mouse and touches arrive as DOM events between frames, so they're current before the frame starts.
+ * animators → lateUpdate; then particle emitters, input edges reset, world matrices sync, hooks, render, and deferred
+ * destroys. Keys, the mouse and touches arrive as DOM events between frames, so they're current before the frame
+ * starts.
  */
 export class Engine {
   /** Emitted after the active scene changes. */
@@ -160,6 +162,10 @@ export class Engine {
       scene.lateUpdate(Time.deltaTime);
       p.end();
     }
+    // Particles follow game time in Play (a paused game freezes them); the editor previews them in real time.
+    p.begin('particles');
+    updateParticles(scene, this.playing ? Time.deltaTime : dt);
+    p.end();
     input.endFrame();
     p.begin('matrices');
     scene.updateMatrices();

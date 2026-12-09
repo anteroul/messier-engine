@@ -21,6 +21,7 @@ import {
   CharacterController,
   Joint,
   WaterVolume,
+  ParticleSystem,
   RigidBody,
   characterCollider,
   resolvePath,
@@ -100,6 +101,7 @@ const SELECTION_COLOR: Vec4 = [0.13, 0.83, 0.93, 0.9]; // --accent
 const COLLIDER_COLOR: Vec4 = [0.35, 1, 0.45, 0.85];
 const JOINT_COLOR: Vec4 = [1, 0.75, 0.25, 0.95];
 const WATER_COLOR: Vec4 = [0.3, 0.6, 1, 0.9];
+const PARTICLE_COLOR: Vec4 = [1, 0.62, 0.3, 0.95];
 const CAMERA_COLOR: Vec4 = [0.8, 0.75, 1, 0.9];
 const LIGHT_ICON_PX = 7;
 /** Depth of the camera helper's frustum icon. */
@@ -498,6 +500,43 @@ export class Editor {
   }
 
   /** An object with an AudioSource playing a synthesized blip, in front of the view. */
+  /** A particle system that sprays sparks upward. */
+  createParticles(parent?: GameObject): GameObject {
+    const obj = new GameObject('Particles');
+    obj.attachComponent(new ParticleSystem());
+    obj.transform.position = this.spawnPoint(0.5);
+    return this.addCreated(obj, parent);
+  }
+
+  /** Adds a particle system to `obj`, or removes the one it has. Undoable. */
+  setParticleSystem(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(ParticleSystem);
+    if (on === !!existing) return;
+    const ps = existing ?? new ParticleSystem();
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !ps.attached) obj.attachComponent(ps, index);
+      else if (!attach && ps.attached) obj.detachComponent(ps);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add particle system to' : 'Remove particle system from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /** Sets the image every particle of `obj`'s system is drawn with (null: soft dots). Undoable. */
+  setParticleTexture(obj: GameObject, texture: Texture | null): void {
+    const ps = obj.getComponent(ParticleSystem);
+    if (!ps || ps.texture === texture) return;
+    const before = ps.texture;
+    const apply = (t: Texture | null) => {
+      ps.texture = t;
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(texture);
+    this.history.push({ label: `Particle texture ${obj.name}`, undo: () => apply(before), redo: () => apply(texture) });
+  }
+
   createAudioSource(parent?: GameObject): GameObject {
     const obj = new GameObject('Audio Source');
     obj.attachComponent(new AudioSource({ clip: AudioClip.synth(SFX_PRESETS.blip, 'blip') }));
@@ -1474,14 +1513,73 @@ export class Editor {
     return o === this.scene.root;
   }
 
-  /** Visible objects drawn with a helper icon: lights and cameras. */
+  /** Visible objects drawn with a helper icon: lights, cameras and particle systems. */
   private visibleHelpers(): GameObject[] {
     const out: GameObject[] = [];
     this.scene.traverse((o) => {
       if (!o.visible) return false;
-      if (o.light || o.camera) out.push(o);
+      if (o.light || o.camera || o.getComponent(ParticleSystem)) out.push(o);
     });
     return out;
+  }
+
+  /** A particle system's icon: a burst of short rays, of constant screen size. */
+  private drawParticleIcon(o: GameObject, overlay: OverlayBuilder): void {
+    const m = o.worldMatrix;
+    const pos: Vec3 = [m[12], m[13], m[14]];
+    const r = overlay.pixelSize(pos) * LIGHT_ICON_PX * (o === this.selected ? 1.6 : 1.25);
+    for (const d of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.58, 0.58, 0.58], [-0.58, 0.58, 0.58], [0.58, 0.58, -0.58], [-0.58, 0.58, -0.58]] as Vec3[]) {
+      overlay.line(vec3.addScaled(pos, d, -r), vec3.addScaled(pos, d, r), PARTICLE_COLOR, 1.5, true);
+    }
+  }
+
+  /** Where the selected particle system emits from: its shape around the object's local +Y. */
+  private drawEmitter(o: GameObject, ps: ParticleSystem, overlay: OverlayBuilder): void {
+    const m = o.computeWorldMatrix();
+    const at = (p: Vec3) => vec3.transformPoint(m, p);
+    const ring = (y: number, r: number, n = 48) =>
+      Array.from({ length: n }, (_, i): Vec3 => at([Math.cos((i / n) * Math.PI * 2) * r, y, Math.sin((i / n) * Math.PI * 2) * r]));
+    const arc = (axis: 'x' | 'z', r: number, from: number, to: number, n = 24) =>
+      Array.from({ length: n + 1 }, (_, i): Vec3 => {
+        const a = from + ((to - from) * i) / n;
+        return at(axis === 'x' ? [0, Math.sin(a) * r, Math.cos(a) * r] : [Math.cos(a) * r, Math.sin(a) * r, 0]);
+      });
+    const color = PARTICLE_COLOR;
+    const r = Math.max(1e-3, ps.radius);
+    switch (ps.shape) {
+      case 'point': {
+        const s = overlay.pixelSize(at([0, 0, 0])) * 12;
+        overlay.line(at([0, 0, 0]), at([0, s, 0]), color, 1.5, true);
+        break;
+      }
+      case 'sphere':
+        overlay.polyline(ring(0, r), color, 1.2, true, true);
+        overlay.polyline(arc('x', r, 0, Math.PI * 2, 48), color, 1.2, true);
+        overlay.polyline(arc('z', r, 0, Math.PI * 2, 48), color, 1.2, true);
+        break;
+      case 'hemisphere':
+        overlay.polyline(ring(0, r), color, 1.2, true, true);
+        overlay.polyline(arc('x', r, 0, Math.PI), color, 1.2, true);
+        overlay.polyline(arc('z', r, 0, Math.PI), color, 1.2, true);
+        break;
+      case 'cone': {
+        // The disc particles start on, and how far they spread over a meter of travel.
+        const spread = Math.tan((Math.min(85, Math.max(0, ps.angle)) * Math.PI) / 180);
+        const top = r + spread;
+        overlay.polyline(ring(0, r), color, 1.2, true, true);
+        overlay.polyline(ring(1, top), [color[0], color[1], color[2], 0.5], 1, true, true);
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2;
+          overlay.line(at([Math.cos(a) * r, 0, Math.sin(a) * r]), at([Math.cos(a) * top, 1, Math.sin(a) * top]), [color[0], color[1], color[2], 0.5], 1, true);
+        }
+        break;
+      }
+      case 'box': {
+        const h = vec3.scale(ps.box, 0.5);
+        overlay.wireBox(boxCorners(vec3.scale(h, -1), h).map(at), color, 1.2, true);
+        break;
+      }
+    }
   }
 
   /** Frustum icon of constant screen size; the selected camera also shows its actual view volume. */
@@ -1526,6 +1624,7 @@ export class Editor {
     if (this.showHelpers) {
       for (const o of this.visibleHelpers()) {
         if (o.camera) this.drawCamera(o, overlay);
+        if (!o.light && !o.camera) this.drawParticleIcon(o, overlay);
         if (!o.light) continue;
         const pos: Vec3 = [o.worldMatrix[12], o.worldMatrix[13], o.worldMatrix[14]];
         const c = o.light.color;
@@ -1578,6 +1677,8 @@ export class Editor {
         const local = boxCorners(vec3.sub(water.center, water.halfExtents), vec3.add(water.center, water.halfExtents));
         overlay.wireBox(local.map((p) => vec3.transformPoint(m, p)), WATER_COLOR, 1.5, true);
       }
+      const particles = sel.getComponent(ParticleSystem);
+      if (particles) this.drawEmitter(sel, particles, overlay);
       if (!this.isScreenSpace(sel)) this.gizmo.draw(overlay, sel, vh);
     }
   }
@@ -1990,6 +2091,7 @@ export class Editor {
       'add-text': () => this.createText2D(false),
       'add-screen-text': () => this.createText2D(true),
       'add-audio': () => this.createAudioSource(),
+      'add-particles': () => this.createParticles(),
       mute: () => this.setMuted(!audio.muted),
     };
     const root = document.body;

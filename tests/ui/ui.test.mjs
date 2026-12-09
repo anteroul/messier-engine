@@ -197,6 +197,51 @@ await page.keyboard.down('Control');
 await page.keyboard.press('KeyZ');
 await page.keyboard.up('Control');
 
+// --- Particles: ＋ Add → Particle System previews in the viewport (the renderer draws it), the inspector's rows follow
+// the shape, the play copy starts by itself, and removing it from the inspector is undoable
+await page.click('.add-menu summary');
+await page.click('[data-action="add-particles"]');
+await sleep(500);
+const particles = await state(() => {
+  const o = window.editor.selected;
+  const ps = o?.components.find((c) => 'maxParticles' in c);
+  return { name: o?.name, alive: ps?.particleCount ?? 0, drawn: window.engine.renderer.stats.particleSystems, rows: document.querySelector('#inspector')?.innerText.includes('Lifetime') };
+});
+check('＋ Add → Particle System: a fountain previewing in the viewport', particles.name === 'Particles' && particles.alive > 0 && particles.drawn >= 1 && particles.rows, JSON.stringify(particles));
+await page.evaluate(() => {
+  const select = [...document.querySelectorAll('#inspector .row')]
+    .find((r) => r.querySelector('.row-label')?.textContent === 'Shape' && r.closest('.section')?.textContent.startsWith('Particle System'))?.querySelector('select');
+  select.value = 'box';
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await sleep(50);
+const boxRows = await state(() => ({ shape: window.editor.selected.components.find((c) => 'maxParticles' in c)?.shape, text: document.querySelector('#inspector')?.innerText }));
+check('the shape picks its rows', boxRows.shape === 'box' && boxRows.text.includes('Box size') && !boxRows.text.includes('Angle °'), boxRows.shape);
+await page.evaluate(() => [...document.querySelectorAll('#inspector .section-header')].find((h) => h.textContent.startsWith('Particle System'))?.scrollIntoView());
+await sleep(300);
+await page.screenshot({ path: `${OUT}/ui-particles.png` });
+await page.click('[data-action="play"]');
+await sleep(300);
+const fxPlaying = await state(() => {
+  const ps = window.engine.scene.findByName('Particles')?.components.find((c) => 'maxParticles' in c);
+  return { playing: window.engine.playing, emitting: ps?.isPlaying, drawn: window.engine.renderer.stats.particleSystems };
+});
+check('in Play the copy starts by itself (play on start)', fxPlaying.playing && fxPlaying.emitting && fxPlaying.drawn >= 1, JSON.stringify(fxPlaying));
+await page.keyboard.press('Escape');
+await sleep(100);
+await state(() => window.editor.select(window.engine.scene.findByName('Particles')));
+await sleep(50);
+await page.evaluate(() => [...document.querySelectorAll('#inspector .section-header')].find((h) => h.textContent.startsWith('Particle System'))?.querySelector('button:last-child')?.click());
+await sleep(50);
+const fxRemoved = await state(() => !window.editor.selected.components.some((c) => 'maxParticles' in c));
+await page.$eval('#gpu-canvas', (e) => e.focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyZ');
+await page.keyboard.up('Control');
+const fxBack = await state(() => window.editor.selected.components.some((c) => 'maxParticles' in c));
+check('✕ removes the particle system, undo brings it back', fxRemoved && fxBack);
+await state(() => window.editor.deleteSelected());
+
 // --- Scripts: create from the inspector, edit in the Scripts tab, attach
 await page.click('.add-menu summary');
 await page.click('[data-action="add-empty"]');

@@ -49,7 +49,7 @@ item to its design doc in `docs/design/` when it has one.
 ## Phase 4: Game systems
 
 - [x] Input actions: gamepad, touch
-- [ ] GPU particles + editor
+- [x] GPU particles + editor
 - [ ] Game UI system
 - [ ] Async loading + scene streaming
 - [ ] Audio mixer + buses

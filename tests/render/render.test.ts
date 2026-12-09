@@ -365,6 +365,7 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
   gold.transform.scale = [1, 2, 3];
   src.findByName('Torus').rigidBody = new engine.RigidBody('static', { shape: 'capsule', radius: 0.3, height: 1.7, isTrigger: true, layer: 2, collidesWith: 0b101 });
   src.findByName('Floor').attachComponent(new engine.WaterVolume({ density: 3, flow: [0.5, 0, 0] }));
+  src.findByName('Torus').attachComponent(new engine.ParticleSystem({ rate: 25, shape: 'box', box: [2, 1, 3], lifetime: [0.5, 1], blend: 'alpha', space: 'local' }));
   src.findByName('Gold Sphere').rigidBody = new engine.RigidBody('dynamic', { shape: 'sphere', ccd: true });
   src.findByName('Plastic Sphere').attachComponent(new engine.CharacterController({ radius: 0.3, stepHeight: 0.5, collidesWith: 0b11 }));
   src.findByName('Torus').attachComponent(new engine.Joint('slider', { target: '../Floor', axis: [0, 1, 0], useLimits: true, motorForce: 5 }));
@@ -411,6 +412,9 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
     JSON.stringify(pill && [pill.shape, pill.radius, pill.height, pill.isTrigger, pill.layer, pill.collidesWith]));
   const hero = dst.findByName('Plastic Sphere').getComponent(engine.CharacterController);
   check('scene round-trip character controller', hero?.radius === 0.3 && hero.stepHeight === 0.5 && hero.collidesWith === 0b11, JSON.stringify(hero && [hero.radius, hero.stepHeight, hero.collidesWith]));
+  const fx = dst.findByName('Torus').getComponent(engine.ParticleSystem);
+  check('scene round-trip particle system', fx?.rate === 25 && fx.shape === 'box' && fx.box[2] === 3 && fx.lifetime[1] === 1 && fx.blend === 'alpha' && fx.space === 'local',
+    JSON.stringify(fx && [fx.rate, fx.shape, fx.box, fx.lifetime, fx.blend, fx.space]));
   const pond = dst.findByName('Floor').getComponent(engine.WaterVolume);
   check('scene round-trip water volume and CCD', pond?.density === 3 && pond.flow[0] === 0.5 && dst.findByName('Gold Sphere').rigidBody?.ccd === true,
     JSON.stringify(pond && [pond.density, pond.flow, dst.findByName('Gold Sphere').rigidBody?.ccd]));
@@ -1700,7 +1704,7 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   for (let i = 0; i < 20 && profiler.gpuSupported && profiler.gpu.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
   profiler.enabled = false;
   const names = profiler.sections.map((s: any) => `${s.depth}:${s.name}`);
-  check('profiler: the renderer reports its CPU sections', !profErr && names.join() === '0:render,1:prepare,2:cull + batch,1:2D,1:passes' && profiler.cpuMs > 0,
+  check('profiler: the renderer reports its CPU sections', !profErr && names.join() === '0:render,1:prepare,2:cull + batch,1:2D,1:particles,1:passes' && profiler.cpuMs > 0,
     profErr?.message ?? `${names.join()} ${profiler.cpuMs.toFixed(2)} ms`);
   const gpuNames = profiler.gpu.map((g: any) => g.name).join();
   if (profiler.gpuSupported) {
@@ -1710,6 +1714,143 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   } else {
     console.log('SKIP profiler: GPU time per pass (no timestamp-query on this device)');
   }
+}
+
+// ---- particles: every pipeline builds; a system simulated on the GPU draws where it emits and moves its particles on,
+// with MSAA and with TAA, added or blended by alpha; clear() empties it; a local-space system moves with its object.
+// Saved as particles.png (a fountain, to look at).
+{
+  const { ParticleSystem, updateParticles, Material, createPlane } = engine;
+  const device = renderer.device;
+  const particles = (renderer as any).particles;
+  device.pushErrorScope('validation');
+  particles.allPipelines();
+  const pipeErr = await device.popErrorScope();
+  check('every particle pipeline builds', !pipeErr, pipeErr?.message ?? '');
+
+  const s = new Scene();
+  s.background = [0, 0, 0];
+  s.post.bloom = 0;
+  const cam = new Camera();
+  cam.position = [0, 0, 6];
+  cam.target = [0, 0, 0];
+  cam.aspect = W / H;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const bgra = (fakeContext as any).format === 'bgra8unorm';
+  const readFrame = async () => {
+    const out = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const e = device.createCommandEncoder();
+    e.copyTextureToBuffer({ texture: current! }, { buffer: out, bytesPerRow: bpr }, [W, H]);
+    device.queue.submit([e.finish()]);
+    await out.mapAsync(GPUMapMode.READ);
+    const px = new Uint8Array(out.getMappedRange()).slice();
+    out.destroy();
+    return px;
+  };
+  const rgbAt = (px: Uint8Array, p: [number, number, number]) => {
+    const q = cam.worldToScreen(p, W, H)!;
+    const o = Math.round(q[1]) * bpr + Math.round(q[0]) * 4;
+    return bgra ? [px[o + 2], px[o + 1], px[o]] : [px[o], px[o + 1], px[o + 2]];
+  };
+  const red = (c: number[]) => c[0] > 120 && c[1] < 0.6 * c[0] && c[2] < 0.6 * c[0];
+  // One frame as the engine runs it: the emitters advance, then the renderer simulates and draws.
+  const frame = async (dt = 1 / 60) => {
+    updateParticles(s, dt);
+    device.pushErrorScope('validation');
+    const stats = renderer.render(s, cam, { time: 0 });
+    const err = await device.popErrorScope();
+    return { stats, err };
+  };
+
+  const emitter = new GameObject('Emitter');
+  const ps = new ParticleSystem({
+    shape: 'cone', angle: 0, radius: 0, speed: [1, 1], size: [0.5, 0.5], lifetime: [10, 10], rate: 0, burst: 0,
+    color: [1, 0.1, 0.05, 1], color2: [1, 0.1, 0.05, 1], endColor: [1, 0.1, 0.05, 1], intensity: 1, gravity: 0,
+  });
+  emitter.attachComponent(ps);
+  s.add(emitter);
+  s.updateMatrices();
+  const first = await frame();
+  check('a system with nothing emitted yet draws nothing, and is drawn', !first.err && first.stats.particleSystems === 1 && !red(rgbAt(await readFrame(), [0, 0, 0])),
+    first.err?.message ?? JSON.stringify(first.stats));
+  ps.emit(1);
+  const emitted = await frame(0);
+  check('an emitted particle is drawn where it was spawned', !emitted.err && red(rgbAt(await readFrame(), [0, 0, 0])), emitted.err?.message ?? '');
+  for (let i = 0; i < 60; i++) await frame();
+  const moved = await readFrame();
+  check('a second later it has moved a meter up (+Y, 1 m/s), simulated step by step on the GPU', red(rgbAt(moved, [0, 1, 0])) && !red(rgbAt(moved, [0, 0, 0])),
+    `${rgbAt(moved, [0, 1, 0])} at 1 m, ${rgbAt(moved, [0, 0, 0])} at 0`);
+  s.post.antialiasing = 'taa';
+  const taa = await frame(0);
+  check('with TAA too', !taa.err && red(rgbAt(await readFrame(), [0, 1, 0])), taa.err?.message ?? '');
+  s.post.antialiasing = 'msaa';
+  ps.clear();
+  await frame(0);
+  check('clear() empties it', !red(rgbAt(await readFrame(), [0, 1, 0])));
+
+  // Local space: particles move with the object.
+  ps.space = 'local';
+  ps.speed = [0, 0];
+  ps.emit(1);
+  await frame(0);
+  emitter.transform.position = [-1.5, 0, 0];
+  s.updateMatrices();
+  await frame(0);
+  const local = await readFrame();
+  check('local space: a particle moves with its object', red(rgbAt(local, [-1.5, 0, 0])) && !red(rgbAt(local, [0, 0, 0])));
+  ps.space = 'world';
+  ps.clear();
+  ps.emit(1);
+  await frame(0);
+  emitter.transform.position = [1.5, 0, 0];
+  s.updateMatrices();
+  await frame(0);
+  const world = await readFrame();
+  check('world space: it stays where it was emitted', red(rgbAt(world, [-1.5, 0, 0])) && !red(rgbAt(world, [1.5, 0, 0])));
+
+  // Alpha blending covers what's behind by the particle's alpha.
+  const wall = new GameObject('Wall');
+  wall.mesh = createPlane(20);
+  wall.material = new Material('wall', { baseColor: [0, 0, 1, 1], unlit: true });
+  wall.transform.rotation = quat.fromEulerDeg(90, 0, 0);
+  wall.transform.position = [0, 0, -1];
+  s.add(wall);
+  ps.clear();
+  ps.blend = 'alpha';
+  ps.color = ps.color2 = ps.endColor = [1, 0, 0, 0.5];
+  emitter.transform.position = [0, 0, 0];
+  s.updateMatrices();
+  ps.emit(1);
+  const blended = await frame(0);
+  const mix = rgbAt(await readFrame(), [0, 0, 0]);
+  const wallOnly = rgbAt(await readFrame(), [1.2, 1.2, -1]);
+  // Half of each in linear light, which tone mapping and gamma show as about 0.85 of the full colors.
+  check('alpha: half red over the blue wall', !blended.err && mix[0] > 100 && mix[1] < 40 && mix[2] > 100 && mix[2] < wallOnly[2] - 10, blended.err?.message ?? `${mix} over ${wallOnly}`);
+
+  // A fountain of sparks over the wall, for the eye.
+  s.remove(emitter);
+  const fountain = new GameObject('Fountain');
+  fountain.attachComponent(new ParticleSystem({ maxParticles: 2000, stretch: 0.04 }));
+  fountain.transform.position = [0, -1.6, 0];
+  s.add(fountain);
+  s.post.bloom = 0.35;
+  s.updateMatrices();
+  for (let i = 0; i < 120; i++) await frame();
+  const look = await readFrame();
+  let bright = 0;
+  for (let i = 0; i < look.length; i += 4) if (look[i] + look[i + 1] + look[i + 2] > 400) bright++;
+  check('the default system sprays a fountain of sparks', bright > 200, `${bright} bright pixels`);
+  const raw = Buffer.alloc((W * 4 + 1) * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = y * bpr + x * 4, d = y * (W * 4 + 1) + 1 + x * 4;
+      raw[d] = look[o + (bgra ? 2 : 0)];
+      raw[d + 1] = look[o + 1];
+      raw[d + 2] = look[o + (bgra ? 0 : 2)];
+      raw[d + 3] = 255;
+    }
+  }
+  writeFileSync(`${OUT}/particles.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
 await new Promise((r) => setTimeout(r, 100));

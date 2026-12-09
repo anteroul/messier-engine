@@ -40,6 +40,13 @@ Add a line under **Unreleased** with every user-visible change.
 - `messier run` and `run_scene` press gamepad buttons and move sticks and triggers on a stand-in pad, and touch the
   screen; the MCP server and the assistant get `get_input_actions`, `set_input_action` and `remove_input_action`;
   `messier check` reports actions bound to controls that don't exist.
+- GPU particles: a `ParticleSystem` component (**＋ Add → Particle System**) emits sprites that the GPU simulates and
+  draws, up to 100,000 per system. They start from a point, sphere, hemisphere, cone or box around the object's +Y,
+  with a rate and bursts in looping or one-shot cycles, ranges for lifetime, speed, size, rotation and spin, gravity,
+  drag and turbulence, size and color over their life, stretching along their motion, an optional texture, additive or
+  alpha blending, and world or local space. The editor previews every system live, draws its emitter's shape and has
+  an inspector section for it; scripts call `play()`, `stop()`, `emit(count)` and `clear()`. Systems save with scenes,
+  can be overridden in prefabs and animated by timelines, and agents set them with `set_particles`.
 
 ### Changed
 

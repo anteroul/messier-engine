@@ -14,6 +14,9 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   lights or two point lights at once, nearest first).
 - **Transparency**: alpha-blended (glass, water) and additive (fire, glows)
   materials, sorted back to front.
+- **GPU particles**: particle systems simulated and drawn on the GPU (tens of thousands each): cone, sphere, box and
+  point emitters, bursts, gravity, drag, turbulence, size and color over a lifetime, velocity stretching, textures,
+  additive or alpha blending, in world or local space. The editor previews them live.
 - **2D shapes and text**: rectangles (optionally rounded), ellipses, regular
   polygons and arbitrary paths, filled and outlined, plus signed-distance-field
   text that stays sharp at any size, with outlines, alignment and wrapping.
@@ -256,6 +259,9 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   `input.vector('move')`): the built-in `horizontal`, `vertical` and `move`, which you can rebind, and your own
   buttons, axes and vectors. Add a control with ＋: *Press a key or button…* takes the next key, mouse button or
   gamepad control you press, or pick one from the list. They're saved in `project.json`.
+- **Particles:** **＋ Add → Particle System** (or **+ Add… → Particle System** on an object) makes an emitter that
+  previews in the viewport while you tune it; ↻ in its inspector section starts it over. Its shape is drawn when it's
+  selected, and its icon picks it. In Play it starts by itself (*Play on start*) or from a script.
 - **Environment:** with nothing selected, the inspector edits the sky,
   exposure, how far the sun's shadows reach (*Shadows to*) and in how many
   *Cascades*, and the grid.
@@ -632,7 +638,8 @@ Other clients take the same command in their configuration (`"command": "node"`,
   `check_project`.
 - **Change:** `create_object`, `place_asset` (models, prefabs, sounds), `duplicate_objects`, `delete_objects`,
   `update_object` (rename, show/hide, reparent), `set_transform`, `set_mesh`, a `set_…` tool per component (material,
-  light, camera, rigid body, joint, character controller, water volume, 2D shape, 2D text, audio source, animator),
+  light, camera, rigid body, joint, character controller, water volume, particle system, 2D shape, 2D text, audio source,
+  animator),
   `remove_component`, `add_behaviour` / `update_behaviour` / `remove_behaviour`, `set_scene_settings` (sky, ambient,
   post-processing, gravity), `write_script` / `delete_script`, `create_scene`, `set_input_action` /
   `remove_input_action` (the project's input actions).
@@ -674,7 +681,8 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   profiler.ts           Frame profiler: nested CPU sections, GPU pass times; gpuTimer.ts: timestamp queries per pass
   shaders/*.wgsl        common (frame structs, sky lookup), meshData (material, object), mesh (PBR), sky, tonemap
                         (bloom + exposure + ACES), taa (temporal resolve), bloom (prefilter, down/upsample), shadow (opaque
-                        and alpha-tested), grid, overlay, mipmap, shape2d (2D + SDF text)
+                        and alpha-tested), grid, overlay, mipmap, shape2d (2D + SDF text), particles and particleSim
+                        (particle quads; the compute pass that spawns and moves them)
   scene.ts              GameObject (components, groups, destroy/instantiate), Scene (registry, lifecycle)
   transform.ts          Transform: hierarchy, cached local/world matrices, world-space helpers
   component.ts          Component base class; meshRenderer.ts: MeshRenderer
@@ -691,6 +699,8 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   physics.ts            RigidBody component, colliders, the Rapier world each scene keeps in sync
   overlay.ts            Immediate-mode helper geometry (gizmos, icons, boxes)
   shapes2d.ts           Shape2D / Text2D components (world or screen space)
+  particles.ts          ParticleSystem component: emission (rate, bursts, cycles) and updateParticles(); the GPU half is
+                        particleRenderer.ts (ring buffers, the simulation pass, drawing after transparent meshes)
   draw2d.ts             2D tessellation (fill, stroke, ear clipping, glyph quads) and the draw2d immediate API
   font.ts               SDF glyph atlas (rasterize, distance transform, shelf packing) and text layout
   raycast.ts            Ray/AABB/triangle/sphere tests, scene picking, world bounds

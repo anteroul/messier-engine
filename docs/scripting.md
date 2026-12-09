@@ -375,6 +375,45 @@ export default class Blaster extends Script {
   makes variations.
 - The listener is the camera the picture is rendered from. `audio.muted` and `audio.masterVolume` mix everything.
 
+## Particles
+
+A `ParticleSystem` (**＋ Add → Particle System**, or **+ Add… → Particle System** on an object) emits camera-facing
+sprites that the GPU simulates and draws, so thousands cost the CPU nothing. Particles fly out from a shape around the
+object's local +Y (`point`, `sphere`, `hemisphere`, `cone`, `box`), fall with `gravity` (times the scene's), slow with
+`drag`, swirl with `noise`, grow or shrink to `endSize` and fade from `color` (random up to `color2`) to `endColor`
+over their `lifetime`. `additive` blending adds light (fire, sparks, magic), `alpha` covers what's behind (smoke,
+dust); `stretch` draws them along their motion (sparks, rain); a `texture` replaces the soft round dot. In `world`
+space they stay where they were emitted (trails), in `local` space they move with the object. The editor previews every
+system; in Play one starts by itself (`playOnStart`). They're only drawn: scripts can't read where particles are.
+
+```ts
+import { ParticleSystem, Script, input } from 'messier';
+
+export default class Blaster extends Script {
+  private _sparks: ParticleSystem | null = null;
+
+  start(): void {
+    this._sparks = this.scene.findByName('Sparks')?.getComponent(ParticleSystem) ?? null;
+  }
+
+  update(): void {
+    const sparks = this._sparks;
+    const ray = input.pressed('MouseLeft') ? input.mouseRay() : null;
+    const hit = ray && this.scene.physics.raycast(ray.origin, ray.dir);
+    if (sparks && hit) {
+      sparks.transform.position = hit.point; // a burst spawns where the emitter is now
+      sparks.emit(30);
+    }
+  }
+}
+```
+
+`play()` starts a cycle (its `burst`, then `rate` per second for `duration` seconds, over again while `looping`),
+`stop()` stops emitting (the particles alive live out their lives; `stop(true)` takes them away too), `emit(count)`
+spawns some at once, playing or not, and `clear()` removes them all. `isPlaying` tells whether it's emitting and
+`particleCount` how many may still be alive (an upper bound), so an effect can be destroyed once
+`!fx.isPlaying && fx.particleCount === 0`. Every setting can change while it plays, and timelines can animate them.
+
 ## Animation
 
 Imported models with animations get an `Animator` on their root holding every clip of the file, and dragging an
