@@ -67,7 +67,10 @@ export const EXPANDED_KEYS = ['id', 'instanceOf', 'missingPrefab'] as const;
 /** The instance root's own values, saved on the instance itself rather than as overrides. */
 const ROOT_KEYS = new Set(['name', 'position', 'rotation', 'scale']);
 /** Object keys holding a component's fields, compared field by field. Everything else is compared whole. */
-const COMPONENT_KEYS = new Set(['material', 'light', 'camera', 'rigidBody', 'joint', 'characterController', 'waterVolume', 'particles', 'shape2d', 'text2d', 'audioSource', 'animator']);
+const COMPONENT_KEYS = new Set([
+  'material', 'light', 'camera', 'rigidBody', 'joint', 'characterController', 'waterVolume', 'particles', 'shape2d', 'text2d', 'button', 'toggle',
+  'slider', 'virtualStick', 'layout2d', 'audioSource', 'animator',
+]);
 const NOT_COMPARED = new Set<string>(['children', ...EXPANDED_KEYS]);
 
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;

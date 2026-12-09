@@ -324,6 +324,50 @@ draw2d.text('Paused', draw2d.width / 2, 40, { size: 32, align: 'center', bold: t
 draw2d.measureText('Paused', { size: 32 }); // { width, height }
 ```
 
+## UI
+
+Widgets are 2D components that draw themselves (screen space by default, so a HUD; **＋ Add → UI** in the editor):
+`Button` (a label; `clicked`), `Toggle` (a checkbox; `checked`, `changed`), `Slider` (a value between `min` and `max`
+on a bar; `changed`; with `interactable` off it's a progress or health bar) and `VirtualStick` (an on-screen joystick).
+`Layout2D` on a parent stacks its 2D children in a `column` or a `row`. While the scene runs, the `ui` system hands
+them the pointer before the scripts' updates: a click or a tap that lands on a widget is the widget's, so the game
+doesn't see it (`input.pressed('MouseLeft')` stays false, and that finger's `TouchPoint.ui` is true).
+
+```ts
+import { Button, Script, Slider, audio, sceneManager, ui } from 'messier';
+
+export default class PauseMenu extends Script {
+  start(): void {
+    const resume = this.scene.findByName('Resume')!.getComponent(Button)!;
+    resume.clicked.connect(() => this.close());
+    this.scene.findByName('Quit')?.getComponent(Button)?.clicked.connect(() => void sceneManager.loadScene('Title'));
+    this.scene.findByName('Volume')?.getComponent(Slider)?.changed.connect((v) => (audio.masterVolume = v));
+    ui.focus(resume); // so a gamepad or the keyboard can work the menu at once
+    ui.cancelled.connect(() => this.close()); // Esc or B / ○
+  }
+
+  close(): void {
+    this.object.setActive(false);
+  }
+}
+```
+
+With the focus on a widget, arrows, the D-pad and the left stick move it to the nearest widget that way (Tab to the
+next), Enter, Space or A / ✕ press it, left and right move a focused slider, and Esc or B / ○ fire `ui.cancelled`; the
+keys the UI used don't reach the game. A pointer press clears the focus. `ui.pointerOverUI` says whether the mouse is
+over a widget (or one is held), for games that act on clicks themselves.
+
+**Touch controls:** a `Button` with an `action` holds that input action while it's pressed, so `input.pressed('jump')`
+works for a tap on it as for Space; a `VirtualStick` presses its `action` (the built-in `move` by default) by how far
+it's pushed. Each finger is its own pointer, so steering and jumping work at once. Scripts can press actions
+themselves: `input.pressAction('fire')`, `input.releaseAction('fire')` (`pressAction('move', x, y)` for a vector).
+`input.lastDevice` (`'keyboard'`, `'mouse'`, `'gamepad'` or `'touch'`) tells what the player used last, to show the
+right button prompts or touch controls only on touch screens.
+
+**Sizes:** screen space is in CSS pixels from the anchor. Set the scene's **UI height** (inspector, nothing selected:
+`scene.uiHeight`) to lay the UI out for a view that tall: it's scaled to the real view, so it keeps its proportions on
+a phone or a 4K screen.
+
 ## Scene
 
 ```ts

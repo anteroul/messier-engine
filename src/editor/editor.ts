@@ -11,6 +11,7 @@ import {
   DEG2RAD,
   draw2d,
   pickScreen2D,
+  uiScale,
   Renderer2D,
   Shape2D,
   Text2D,
@@ -22,6 +23,11 @@ import {
   Joint,
   WaterVolume,
   ParticleSystem,
+  Button,
+  Toggle,
+  Slider,
+  VirtualStick,
+  Layout2D,
   RigidBody,
   characterCollider,
   resolvePath,
@@ -159,6 +165,8 @@ export class Editor {
   cameraView = false;
 
   private pointerMode: PointerMode = 'none';
+  /** What a 'drag2d' gesture moves (a HUD element, or the layout one belongs to). */
+  private dragging2D: GameObject | null = null;
   private pointerStart: [number, number] = [0, 0];
   private pointerLast: [number, number] = [0, 0];
   private readonly keys = new Set<string>();
@@ -1004,6 +1012,28 @@ export class Editor {
   }
 
   /** World-space text in front of the view, or (`screen`) a HUD label near the top-left corner of the viewport. */
+  /**
+   * A UI widget on the screen: a button, toggle or slider in the middle, a virtual stick in the bottom-left corner, or
+   * a menu (a column of buttons under a Layout2D).
+   */
+  createWidget(kind: 'button' | 'toggle' | 'slider' | 'stick' | 'menu', parent?: GameObject): GameObject {
+    let obj: GameObject;
+    if (kind === 'menu') {
+      obj = new GameObject('Menu');
+      obj.attachComponent(new Layout2D({ spacing: 12 }));
+      for (const label of ['Play', 'Options', 'Quit']) obj.add(new GameObject(label)).attachComponent(new Button({ text: label, width: 220 }));
+    } else if (kind === 'stick') {
+      obj = new GameObject('Virtual Stick');
+      obj.attachComponent(new VirtualStick());
+      // Pixels from the bottom-left corner, y up.
+      obj.transform.position = [110, 110, 0];
+    } else {
+      obj = new GameObject(kind === 'button' ? 'Button' : kind === 'toggle' ? 'Toggle' : 'Slider');
+      obj.attachComponent(kind === 'button' ? new Button() : kind === 'toggle' ? new Toggle() : new Slider());
+    }
+    return this.addObject(obj, parent);
+  }
+
   createText2D(screen: boolean, parent?: GameObject): GameObject {
     const obj = new GameObject(screen ? 'Screen Text' : 'Text');
     if (screen) {
@@ -1026,10 +1056,20 @@ export class Editor {
     if (Math.hypot(f[0], f[2]) > 1e-3) obj.transform.rotation = quat.lookRotation(vec3.normalize([f[0], 0, f[2]]));
   }
 
-  /** Whether the object draws in screen space (and so has no gizmo in the 3D view). */
+  /**
+   * Whether the object draws in screen space (and so has no gizmo in the 3D view): a screen-space 2D renderer, or a
+   * Layout2D stacking screen-space children.
+   */
   isScreenSpace(obj: GameObject | null): boolean {
-    const r = obj?.getComponent(Renderer2D);
-    return !!r && r.space === 'screen' && !obj!.mesh;
+    if (!obj || obj.mesh) return false;
+    const r = obj.getComponent(Renderer2D);
+    if (r) return r.space === 'screen';
+    return !!obj.getComponent(Layout2D) && obj.children.some((c) => c.getComponent(Renderer2D)?.space === 'screen');
+  }
+
+  /** What dragging a HUD element moves: the element, or the layout that places it. */
+  private dragTarget2D(o: GameObject): GameObject {
+    return o.parent?.getComponent(Layout2D) ? o.parent : o;
   }
 
   createEmpty(parent?: GameObject): GameObject {
@@ -1683,10 +1723,11 @@ export class Editor {
     }
   }
 
-  /** Selection outline of a screen-space object, drawn into the HUD layer. */
+  /** Selection outline of a screen-space object, drawn into the HUD layer (a layout's: its children's). */
   private outlineScreen2D(o: GameObject, active: boolean): void {
     const c = this.ui.canvas;
-    for (const r of o.getComponents(Renderer2D)) {
+    const renderers = o.getComponent(Layout2D) && !o.getComponent(Renderer2D) ? o.children.flatMap((ch) => ch.getComponents(Renderer2D)) : o.getComponents(Renderer2D);
+    for (const r of renderers) {
       if (r.space !== 'screen' || !r.isActiveAndEnabled) continue;
       const m = r.targetMatrix(c.clientWidth, c.clientHeight);
       const [x0, y0, x1, y1] = r.localBounds();
@@ -1760,8 +1801,9 @@ export class Editor {
     if (this.pointerMode === 'gizmo' && this.selected) {
       this.gizmo.end();
       this.commitTransformEdit(this.selected);
-    } else if (this.pointerMode === 'drag2d' && this.selected) {
-      this.commitTransformEdit(this.selected);
+    } else if (this.pointerMode === 'drag2d' && this.dragging2D) {
+      this.commitTransformEdit(this.dragging2D);
+      this.dragging2D = null;
     }
     this.pointerMode = 'none';
   }
@@ -1792,11 +1834,12 @@ export class Editor {
           this.gizmo.begin(handle, this.selected, this.rayAt(x, y), x, y, canvas.clientHeight);
           return;
         }
-        // Dragging the selected HUD element moves it in pixels.
+        // Dragging the selected HUD element (or a layout, by one of its children) moves it in pixels.
         const hud = e.shiftKey ? null : pickScreen2D(this.scene, x, y, canvas.clientWidth, canvas.clientHeight)?.gameObject;
-        if (hud && hud === this.selected) {
+        if (hud && (hud === this.selected || this.dragTarget2D(hud) === this.selected)) {
           this.pointerMode = 'drag2d';
-          this.beginTransformEdit(hud);
+          this.dragging2D = this.dragTarget2D(hud);
+          this.beginTransformEdit(this.dragging2D);
           return;
         }
         this.pointerMode = e.shiftKey ? 'pan' : 'click';
@@ -1826,10 +1869,11 @@ export class Editor {
           canvas.style.cursor = 'grabbing';
           break;
         case 'drag2d':
-          if (this.selected) {
-            // Screen space is y up from the anchor; pointer deltas are y down.
-            const p = this.selected.worldPosition();
-            this.selected.setWorldPosition([p[0] + dx, p[1] - dy, p[2]]);
+          if (this.dragging2D) {
+            // Screen space is y up from the anchor, in units the scene's uiHeight scales; pointer deltas are pixels, y down.
+            const k = uiScale(this.scene.uiHeight, canvas.clientHeight);
+            const p = this.dragging2D.worldPosition();
+            this.dragging2D.setWorldPosition([p[0] + dx / k, p[1] - dy / k, p[2]]);
           }
           canvas.style.cursor = 'grabbing';
           break;
@@ -2092,6 +2136,11 @@ export class Editor {
       'add-screen-text': () => this.createText2D(true),
       'add-audio': () => this.createAudioSource(),
       'add-particles': () => this.createParticles(),
+      'add-button': () => this.createWidget('button'),
+      'add-toggle': () => this.createWidget('toggle'),
+      'add-slider': () => this.createWidget('slider'),
+      'add-stick': () => this.createWidget('stick'),
+      'add-menu': () => this.createWidget('menu'),
       mute: () => this.setMuted(!audio.muted),
     };
     const root = document.body;

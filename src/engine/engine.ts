@@ -7,6 +7,7 @@ import { audio } from './audio';
 import { updateAudioSources } from './audioSource';
 import { updateAnimators } from './animator';
 import { updateParticles } from './particles';
+import { layoutUI, ui, updateUI } from './gameUI';
 import { draw2d } from './draw2d';
 import { Signal } from './signal';
 import { Time } from './time';
@@ -26,10 +27,10 @@ export interface FrameInfo {
 type FrameCallback = (frame: FrameInfo) => void;
 
 /**
- * Owns the main loop. Each frame: gamepads are read; while playing, fixed steps (fixedUpdate, physics) → update →
- * animators → lateUpdate; then particle emitters, input edges reset, world matrices sync, hooks, render, and deferred
- * destroys. Keys, the mouse and touches arrive as DOM events between frames, so they're current before the frame
- * starts.
+ * Owns the main loop. Each frame: gamepads are read and UI layouts placed; while playing, the UI handles its input, then
+ * fixed steps (fixedUpdate, physics) → update → animators → lateUpdate; then particle emitters, input edges reset,
+ * world matrices sync, hooks, render, and deferred destroys. Keys, the mouse and touches arrive as DOM events between
+ * frames, so they're current before the frame starts.
  */
 export class Engine {
   /** Emitted after the active scene changes. */
@@ -80,6 +81,8 @@ export class Engine {
   setActiveScene(scene: Scene): void {
     const prev = this._scene;
     if (scene === prev) return;
+    // Pointers held and the focus belong to the old scene's widgets.
+    ui.reset();
     if (this.playing) {
       prev.setRunning(false);
       scene.physics.reset(scene);
@@ -102,8 +105,9 @@ export class Engine {
     if (playing === this.playing) return;
     this.playing = playing;
     Time.reset();
-    // Keys held across Play/Stop would otherwise stay down in the next session.
+    // Keys held across Play/Stop would otherwise stay down in the next session; so would a pressed button.
     input.reset();
+    ui.reset();
     // Stop silences everything, including sounds with no owner.
     if (!playing) audio.stopAll();
     if (playing) this.scene.physics.reset(this.scene);
@@ -142,8 +146,11 @@ export class Engine {
     // Profiler sections (no-ops unless profiler.enabled): the frame's phases, in order.
     const p = profiler;
     const scene = this._scene;
-    // Keys and the mouse arrive as events between frames; gamepads are read now.
+    // Keys and the mouse arrive as events between frames; gamepads are read now. Layouts place their children, and
+    // while playing the UI takes its share of the input before the scripts see it.
     input.beginFrame();
+    layoutUI(scene);
+    if (this.playing) updateUI(scene);
     if (this.playing) {
       p.begin('fixed update');
       const steps = Time.beginFrame(dt);

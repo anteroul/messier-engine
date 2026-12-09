@@ -525,6 +525,11 @@ export class Scene {
   shadowDistance = 50;
   /** Shadow map cascades over that distance (1–4): more keeps near shadows sharper the farther it reaches. */
   shadowCascades = 4;
+  /**
+   * Screen-space 2D (HUD and UI) is laid out for a view this many CSS pixels tall and scaled to the real one, so it
+   * keeps its proportions on any screen. 0: not scaled (a unit is a CSS pixel).
+   */
+  uiHeight = 0;
   readonly physics = new PhysicsWorld();
   /** TypeScript behaviour scripts available to this scene's objects (shared with clones). */
   readonly scripts: ScriptLibrary;
@@ -570,6 +575,7 @@ export class Scene {
     s.exposure = this.exposure;
     s.shadowDistance = this.shadowDistance;
     s.shadowCascades = this.shadowCascades;
+    s.uiHeight = this.uiHeight;
     s.physics.gravity = [...this.physics.gravity];
     s.physics.iterations = this.physics.iterations;
     s.prefabs = this.prefabs;

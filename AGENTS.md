@@ -45,6 +45,7 @@ relevant ones.
 ```
 Engine.step(dt)                         src/engine/engine.ts
   input.beginFrame()                    gamepads are polled
+  layoutUI(scene); (playing) updateUI   Layout2D places children; the UI takes its share of the input first
   (playing) Time.beginFrame → N × scene.fixedUpdate (behaviours, then physics)
             scene.updateBehaviours → updateAnimators → scene.lateUpdate
   updateParticles(scene, dt)            emitters queue their steps (game time in Play, real time in the editor)
@@ -214,6 +215,20 @@ Engine.step(dt)                         src/engine/engine.ts
   timeline panel (`src/editor/timeline.ts`, edits in `clipEditing.ts`, ghosts in `onionSkin.ts`) is the only previewer; code that keeps or
   copies scene objects goes through `Editor.withRestPose(fn)`. The inspector marks animated rows by matching section
   titles and row labels against `ANIMATED_ROWS` in `inspector.ts`, so a new animatable inspector row goes there too.
+- **Game UI** (`gameUI.ts`): the widgets (`Button`, `Toggle`, `Slider`, `VirtualStick`) are `Widget2D`s, 2D renderers
+  that build their own geometry into the 2D batch like `Shape2D` (screen space by default) and take events from the
+  `ui` singleton (`UISystem`): `_pointerDown/Move/Up` in local units, `_submit`, `_adjust` (arrows). `Engine.step` runs
+  `layoutUI()` every frame (so `Layout2D` places children in the editor too) and, while playing, `updateUI()` right after
+  `input.beginFrame()`, before any script: every touch is a pointer of its own (the mouse only while no finger is
+  down, since the first finger also acts as it), a pointer holds the widget it went down on until it's let go, and the
+  press is taken from the game (`input.consume('MouseLeft')`, which hides a press and its release from scripts;
+  `input.claimTouch()`, `TouchPoint.ui`). Keyboard and gamepad focus (`ui.focus()`, arrows, D-pad and left stick,
+  Tab, Enter/Space/A to submit, Esc/B for `ui.cancelled`) only acts while a widget has it, and consumes the keys it
+  uses. On-screen controls press input actions through `input.pressAction()` / `releaseAction()` (added to the
+  action's value; a release takes effect after the update, so a tap is always seen). Screen-space 2D scales by the
+  scene's `uiHeight` in `Renderer2D.targetMatrix()`, which drawing, HUD picking, UI hit tests and the editor's drag
+  (`uiScale()`) all go through. `ui.reset()` on Play, Stop and scene changes. `messier run` measures input positions
+  in a 1280 × 720 view (`RUN_VIEW`) and runs the same two calls.
 - **Particles** (`particles.ts`, `particleRenderer.ts`, `shaders/particleSim.wgsl`, `shaders/particles.wgsl`): a
   `ParticleSystem` component holds the emitter's settings and its emission only: `updateParticles()` (`Engine.step`
   and `messier run`, after the late update) advances every live system by game time in Play and real time in the editor

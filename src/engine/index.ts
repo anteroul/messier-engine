@@ -38,6 +38,7 @@ export * from './overlay';
 export * from './font';
 export * from './draw2d';
 export * from './shapes2d';
+export * from './gameUI';
 export * from './raycast';
 export * from './renderer';
 export * from './profiler';

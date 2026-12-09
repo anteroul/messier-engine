@@ -1853,6 +1853,48 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   writeFileSync(`${OUT}/particles.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
+// ---- game UI: every widget builds its geometry and draws in the HUD (glyphs are the stand-in boxes). Saved as ui.png.
+{
+  const { Button, Toggle, Slider, VirtualStick, Layout2D } = engine;
+  const device = renderer.device;
+  const s = new Scene();
+  s.background = [0.1, 0.12, 0.15];
+  s.post.bloom = 0;
+  const menu = s.add(new GameObject('Menu'));
+  menu.attachComponent(new Layout2D({ spacing: 10 }));
+  menu.add(new GameObject('Play')).attachComponent(new Button({ text: 'Play' }));
+  menu.add(new GameObject('Sound')).attachComponent(new Toggle({ text: 'Sound', checked: true }));
+  menu.add(new GameObject('Volume')).attachComponent(new Slider({ value: 0.7 }));
+  menu.add(new GameObject('Loading')).attachComponent(new Slider({ value: 0.3, interactable: false, height: 10 }));
+  s.add(new GameObject('Stick')).attachComponent(new VirtualStick()).transform.position = [100, 100, 0];
+  engine.layoutUI(s);
+  const cam = new Camera();
+  device.pushErrorScope('validation');
+  const st = renderer.render(s, cam, { time: 0 });
+  const uiErr = await device.popErrorScope();
+  check('every widget draws', !uiErr && st.elements2D === 5, uiErr?.message ?? JSON.stringify(st));
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const out = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const e = device.createCommandEncoder();
+  e.copyTextureToBuffer({ texture: current! }, { buffer: out, bytesPerRow: bpr }, [W, H]);
+  device.queue.submit([e.finish()]);
+  await out.mapAsync(GPUMapMode.READ);
+  const px = new Uint8Array(out.getMappedRange()).slice();
+  out.destroy();
+  const bgra = (fakeContext as any).format === 'bgra8unorm';
+  const raw = Buffer.alloc((W * 4 + 1) * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = y * bpr + x * 4, d = y * (W * 4 + 1) + 1 + x * 4;
+      raw[d] = px[o + (bgra ? 2 : 0)];
+      raw[d + 1] = px[o + 1];
+      raw[d + 2] = px[o + (bgra ? 0 : 2)];
+      raw[d + 3] = 255;
+    }
+  }
+  writeFileSync(`${OUT}/ui.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+
 await new Promise((r) => setTimeout(r, 100));
 check('no uncaptured GPU errors', errors.length === 0, errors.join(' | '));
 console.log(failures ? `${failures} FAILURE(S)` : 'ALL PASSED');

@@ -34,7 +34,10 @@ const tool = (name: string): AgentTool => SCENE_TOOLS.find((t) => t.name === nam
   }
   eq('sky fields', SKY_SPEC.filter((f) => !f.extra).map((f) => f.key), [...SKY_FIELDS]);
   eq('post-processing fields', POST_SPEC.map((f) => f.key), [...POST_FIELDS]);
-  const settings = Object.keys(serializeScene(new Scene()).settings).filter((k) => !['sky', 'post', 'physics'].includes(k));
+  // Every setting a scene can save, the ones saved only when set included.
+  const full = new Scene();
+  full.uiHeight = 720;
+  const settings = Object.keys(serializeScene(full).settings).filter((k) => !['sky', 'post', 'physics'].includes(k));
   eq('scene settings', SCENE_FIELDS.map((f) => f.key), settings);
   check('audio source fields', COMPONENTS.find((c) => c.key === 'audioSource')!.saved === AUDIO_SOURCE_FIELDS);
   // Every component's default values are valid input for its own tool: the schemas describe what the engine holds.
@@ -336,6 +339,33 @@ export default class Pad extends Script {
     'trigger',
   ]);
   check('unknown codes are pressed but reported', JSON.stringify(report.warnings ?? []).includes('Spacebar'), JSON.stringify(report.warnings));
+  // A UI button in the run's 1280 × 720 view, clicked at its middle: the script hears it, the game's click doesn't happen.
+  const ui = `import { Button, Script, input } from 'messier';
+export default class Clicky extends Script {
+  start() {
+    this.object.getComponent(Button)?.clicked.connect(() => console.log('clicked'));
+  }
+  update() {
+    if (input.pressed('MouseLeft')) console.log('game click');
+  }
+}
+`;
+  check('a script listening to a button compiles', !(await s.call(t('write_script'), { name: 'Clicky', source: ui })).isError);
+  const created = await s.call(t('create_object'), { name: 'Ok' });
+  check('an object for the button', !created.isError, created.text);
+  check('set_button adds one', !(await s.call(t('set_button'), { object: 'Ok', text: 'OK' })).isError);
+  await s.call(t('add_behaviour'), { object: 'Ok', behaviour: 'Clicky' });
+  const clicked = await s.call(t('run_scene'), {
+    seconds: 0.2,
+    input: [
+      { frame: 1, mouse: { x: 640, y: 360 }, down: ['MouseLeft'] },
+      { frame: 3, up: ['MouseLeft'] },
+      { frame: 5, mouse: { x: 100, y: 100 }, down: ['MouseLeft'] },
+      { frame: 6, up: ['MouseLeft'] },
+    ],
+  });
+  eq('a scripted click on the button reaches its script, one elsewhere the game', JSON.parse(clicked.text).log.map((l: { message: string }) => l.message), ['clicked', 'game click']);
+
   const plain = await s.call(t('run_scene'), { seconds: 0.1 });
   check('a run without gamepad steps has no gamepad', !JSON.parse(plain.text).log?.length && !(await s.call(t('run_scene'), { seconds: 0.1, input: [{ frame: 0, down: ['Space'] }] })).text.includes('Scripted'));
 }

@@ -18,6 +18,7 @@ import { MATERIAL_FIELDS } from './material';
 import { RIGID_BODY_FIELDS } from './physics';
 import type { GameObject } from './scene';
 import { SHAPE2D_FIELDS, Shape2D, TEXT2D_FIELDS, Text2D } from './shapes2d';
+import { BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle, VirtualStick } from './gameUI';
 
 /** A resolved field: where it lives and how to read and write it as numbers (at most 4: arrays longer than that aren't fields). */
 export interface FieldBinding {
@@ -45,6 +46,11 @@ const COMPONENTS: Record<string, { holder: Holder; fields: readonly string[] }> 
   particles: { holder: (o) => o.getComponent(ParticleSystem), fields: PARTICLE_FIELDS },
   shape2d: { holder: (o) => o.getComponent(Shape2D), fields: SHAPE2D_FIELDS },
   text2d: { holder: (o) => o.getComponent(Text2D), fields: TEXT2D_FIELDS },
+  button: { holder: (o) => o.getComponent(Button), fields: BUTTON_FIELDS },
+  toggle: { holder: (o) => o.getComponent(Toggle), fields: TOGGLE_FIELDS },
+  slider: { holder: (o) => o.getComponent(Slider), fields: SLIDER_FIELDS },
+  virtualStick: { holder: (o) => o.getComponent(VirtualStick), fields: STICK_FIELDS },
+  layout2d: { holder: (o) => o.getComponent(Layout2D), fields: LAYOUT2D_FIELDS },
   audioSource: { holder: (o) => o.getComponent(AudioSource), fields: AUDIO_SOURCE_FIELDS },
 };
 

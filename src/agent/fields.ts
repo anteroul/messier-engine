@@ -16,6 +16,10 @@ import { ANCHORS_2D, Shape2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, SPACES_2D, Text2D,
 import { SKY_MODES } from '../engine/sky';
 import { WATER_FIELDS, WaterVolume } from '../engine/water';
 import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
+import {
+  BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle,
+  VirtualStick,
+} from '../engine/gameUI';
 import { array, boolean, integer, number, string, tuple, type Schema } from './schema';
 
 // What agents may set on each built-in component: the fields a scene saves (the engine's *_FIELDS lists, which
@@ -378,6 +382,119 @@ export const COMPONENTS: readonly ComponentSpec[] = [
         : new Text2D({ text: 'Text', fontSize: 0.5 }),
   },
   {
+    key: 'button',
+    tool: 'set_button',
+    title: 'Button',
+    description:
+      'A UI button with a label (screen space by default: CSS pixels from the anchor, +Y up, scaled by the scene uiHeight). Scripts ' +
+      "listen with button.clicked.connect(() => …); with an action it also holds that input action while pressed, so it's an on-screen " +
+      'control (input.pressed(action)). Clicks on it are taken from the game. Colors are display-space RGBA 0–1.',
+    saved: BUTTON_FIELDS,
+    fields: [
+      f('space', 'enum', 'screen (UI) or world (on the object\'s XY plane)', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('order', 'number', 'Draw order: higher draws on top (and gets the click)'),
+      f('interactable', 'boolean', 'Takes clicks and the focus; off: dimmed and ignored'),
+      f('text', 'string', 'The label'),
+      f('fontSize', 'number', 'Label size', { min: 1 }),
+      f('bold', 'boolean', 'Bold label'),
+      f('width', 'number', 'Width', positive),
+      f('height', 'number', 'Height', positive),
+      f('cornerRadius', 'number', 'Corner radius', positive),
+      f('color', 'color4', 'Background RGBA (lightens on hover, darkens pressed)', unit),
+      f('textColor', 'color4', 'Label RGBA', unit),
+      f('action', 'string', "An input action held while the button is pressed ('' for none), e.g. jump"),
+    ],
+    get: (o) => o.getComponent(Button),
+    create: () => new Button(),
+  },
+  {
+    key: 'toggle',
+    tool: 'set_toggle',
+    title: 'Toggle',
+    description: 'A UI checkbox with a label: clicking flips checked and fires toggle.changed (with the new value). Screen space by default.',
+    saved: TOGGLE_FIELDS,
+    fields: [
+      f('space', 'enum', 'screen or world', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('order', 'number', 'Draw order'),
+      f('interactable', 'boolean', 'Takes clicks and the focus'),
+      f('text', 'string', 'The label'),
+      f('fontSize', 'number', 'Label size', { min: 1 }),
+      f('checked', 'boolean', 'Checked'),
+      f('width', 'number', 'Width (box and label)', positive),
+      f('height', 'number', 'Height (the box is square)', positive),
+      f('color', 'color4', 'Box RGBA', unit),
+      f('textColor', 'color4', 'Label RGBA', unit),
+      f('checkColor', 'color4', 'Check RGBA', unit),
+    ],
+    get: (o) => o.getComponent(Toggle),
+    create: () => new Toggle(),
+  },
+  {
+    key: 'slider',
+    tool: 'set_slider',
+    title: 'Slider',
+    description:
+      'A UI value between min and max on a bar: dragged, or moved with left/right while focused; fires slider.changed. Not interactable it ' +
+      'is a progress or health bar (set value from a script). Screen space by default.',
+    saved: SLIDER_FIELDS,
+    fields: [
+      f('space', 'enum', 'screen or world', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('order', 'number', 'Draw order'),
+      f('interactable', 'boolean', 'Dragged by the player; off: a bar without a handle'),
+      f('value', 'number', 'The value'),
+      f('min', 'number', 'Least value'),
+      f('max', 'number', 'Greatest value'),
+      f('step', 'number', 'Values snap to multiples of this from min; 0 = any', positive),
+      f('width', 'number', 'Width', positive),
+      f('height', 'number', 'Height', positive),
+      f('color', 'color4', 'Track RGBA', unit),
+      f('fillColor', 'color4', 'Filled part RGBA', unit),
+      f('handleColor', 'color4', 'Handle RGBA', unit),
+    ],
+    get: (o) => o.getComponent(Slider),
+    create: () => new Slider(),
+  },
+  {
+    key: 'virtualStick',
+    tool: 'set_virtual_stick',
+    title: 'Virtual Stick',
+    description:
+      'An on-screen joystick for touch screens: dragging it presses its input action (a vector like the built-in move, or an axis) by how ' +
+      'far it is pushed. Screen space, anchored bottom-left by default.',
+    saved: STICK_FIELDS,
+    fields: [
+      f('space', 'enum', 'screen or world', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('order', 'number', 'Draw order'),
+      f('interactable', 'boolean', 'Takes touches'),
+      f('radius', 'number', 'Radius of its base', positive),
+      f('action', 'string', 'The input action it drives (default move)'),
+      f('color', 'color4', 'Base RGBA', unit),
+      f('knobColor', 'color4', 'Knob RGBA', unit),
+    ],
+    get: (o) => o.getComponent(VirtualStick),
+    create: () => new VirtualStick(),
+  },
+  {
+    key: 'layout2d',
+    tool: 'set_layout_2d',
+    title: 'Layout 2D',
+    description:
+      "Stacks the object's 2D children (buttons, text, shapes) in a column from the top or a row from the left, spacing apart and " +
+      'centered on the object; it sets their positions every frame. Good for menus.',
+    saved: LAYOUT2D_FIELDS,
+    fields: [
+      f('direction', 'enum', 'column or row', { values: LAYOUT_DIRECTIONS }),
+      f('spacing', 'number', 'Gap between children'),
+      f('align', 'enum', 'How children line up across: start (left/top), center or end', { values: LAYOUT_ALIGNS }),
+    ],
+    get: (o) => o.getComponent(Layout2D),
+    create: () => new Layout2D(),
+  },
+  {
     key: 'audioSource',
     tool: 'set_audio_source',
     title: 'Audio Source',
@@ -427,6 +544,7 @@ export const SCENE_FIELDS: readonly FieldSpec[] = [
   f('exposure', 'number', 'Brightness of the whole image before tone mapping', { min: 0.0001 }),
   f('shadowDistance', 'number', 'How far from the camera directional-light shadows reach', { min: 0.01 }),
   f('shadowCascades', 'integer', 'Shadow map cascades over that distance', { min: 1, max: 4 }),
+  f('uiHeight', 'number', 'Screen-space 2D (HUD, UI) is laid out for a view this many pixels tall and scaled to the real one; 0 = unscaled', positive),
 ];
 
 export const SKY_SPEC: readonly FieldSpec[] = [

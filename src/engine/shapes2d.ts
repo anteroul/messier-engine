@@ -14,6 +14,11 @@ export const SPACES_2D: readonly Space2D[] = ['world', 'screen'];
 export type Anchor2D = 'top-left' | 'top' | 'top-right' | 'left' | 'center' | 'right' | 'bottom-left' | 'bottom' | 'bottom-right';
 export const ANCHORS_2D: readonly Anchor2D[] = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
 
+/** How much screen-space 2D is scaled in a view `viewHeight` pixels tall, for a scene's `uiHeight` (0: not at all). */
+export function uiScale(uiHeight: number, viewHeight: number): number {
+  return uiHeight > 0 && viewHeight > 0 && Number.isFinite(uiHeight) ? viewHeight / uiHeight : 1;
+}
+
 /** Viewport point (CSS pixels, y down) of a screen anchor. */
 export function anchorPoint(anchor: Anchor2D, width: number, height: number): [number, number] {
   const x = anchor.endsWith('left') ? 0 : anchor.endsWith('right') ? width : width / 2;
@@ -37,14 +42,18 @@ export abstract class Renderer2D extends Component {
 
   /**
    * The local → target matrix: the world matrix in world space; for screen space, the world matrix's XY mapped to
-   * viewport pixels from the anchor (y flipped to point down). `out` is overwritten.
+   * viewport pixels from the anchor (y flipped to point down), scaled by the scene's `uiHeight`. `out` is overwritten.
    */
   targetMatrix(viewWidth: number, viewHeight: number, out: Mat4 = new Float32Array(16)): Mat4 {
     const w = this.transform.worldMatrix;
     out.set(w);
     if (this.space === 'screen') {
       const [ax, ay] = anchorPoint(this.anchor, viewWidth, viewHeight);
-      for (const c of [0, 4, 12]) out[c + 1] = -w[c + 1];
+      const k = uiScale(this.attached ? (this.gameObject.scene?.uiHeight ?? 0) : 0, viewHeight);
+      for (const c of [0, 4, 12]) {
+        out[c] = w[c] * k;
+        out[c + 1] = -w[c + 1] * k;
+      }
       out[12] += ax;
       out[13] += ay;
       out[2] = out[6] = out[14] = 0;

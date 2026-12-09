@@ -16,6 +16,13 @@ import {
   JOINT_TYPES,
   WaterVolume,
   ParticleSystem,
+  Button,
+  Toggle,
+  Slider,
+  VirtualStick,
+  Layout2D,
+  LAYOUT_ALIGNS,
+  LAYOUT_DIRECTIONS,
   MAX_PARTICLES,
   PARTICLE_BLENDS,
   PARTICLE_SHAPES,
@@ -63,7 +70,10 @@ import {
   type ColliderShape,
   type GameObject,
   type LightType,
+  type LayoutAlign,
+  type LayoutDirection,
   type ParticleBlend,
+  type Renderer2D,
   type ParticleShape,
   type ParticleSpace,
   type Projection,
@@ -111,6 +121,23 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     'Angular damping': 'rigidBody.angularDamping', Velocity: 'rigidBody.velocity', Trigger: 'rigidBody.isTrigger',
     Layer: 'rigidBody.layer', 'Collides with': 'rigidBody.collidesWith', 'Continuous (CCD)': 'rigidBody.ccd',
   },
+  Button: {
+    Order: 'button.order', Interactable: 'button.interactable', 'Font size': 'button.fontSize', Bold: 'button.bold', Width: 'button.width',
+    Height: 'button.height', 'Corner radius': 'button.cornerRadius', Color: 'button.color', 'Text color': 'button.textColor',
+  },
+  Toggle: {
+    Order: 'toggle.order', Interactable: 'toggle.interactable', Checked: 'toggle.checked', 'Font size': 'toggle.fontSize', Width: 'toggle.width',
+    Height: 'toggle.height', Color: 'toggle.color', 'Text color': 'toggle.textColor', 'Check color': 'toggle.checkColor',
+  },
+  Slider: {
+    Order: 'slider.order', Interactable: 'slider.interactable', Value: 'slider.value', Min: 'slider.min', Max: 'slider.max', Step: 'slider.step',
+    Width: 'slider.width', Height: 'slider.height', Color: 'slider.color', 'Fill color': 'slider.fillColor', 'Handle color': 'slider.handleColor',
+  },
+  'Virtual Stick': {
+    Order: 'virtualStick.order', Interactable: 'virtualStick.interactable', Radius: 'virtualStick.radius', Color: 'virtualStick.color',
+    'Knob color': 'virtualStick.knobColor',
+  },
+  'Layout 2D': { Spacing: 'layout2d.spacing' },
   'Particle System': {
     Rate: 'particles.rate', Burst: 'particles.burst', Duration: 'particles.duration', Looping: 'particles.looping',
     'Play on start': 'particles.playOnStart', 'Max particles': 'particles.maxParticles', Radius: 'particles.radius',
@@ -280,8 +307,10 @@ export class InspectorPanel {
     const shadow = numberRow('Shadows to', () => scene.shadowDistance, (v) => (scene.shadowDistance = v), { step: 5, min: 1, max: 2000 });
     const cascades = sliderRow('Cascades', () => scene.shadowCascades, (v) => (scene.shadowCascades = v), 1, 4, 1);
     const grid = checkboxRow('Show grid', () => engine.showGrid, (v) => (engine.showGrid = v));
-    env.body.append(exposure.row, shadow.row, cascades.row, grid.row);
-    this.add(exposure.binding, shadow.binding, cascades.binding, grid.binding);
+    const uiHeight = numberRow('UI height', () => scene.uiHeight, (v) => (scene.uiHeight = v), { step: 10, min: 0, max: 10000, precision: 0 });
+    uiHeight.row.title = 'Screen-space 2D (HUD, UI) is laid out for a view this many pixels tall and scaled to the real one; 0: not scaled';
+    env.body.append(exposure.row, shadow.row, cascades.row, grid.row, uiHeight.row);
+    this.add(exposure.binding, shadow.binding, cascades.binding, grid.binding, uiHeight.binding);
     const skySection = this.buildSky();
     const postSection = this.buildPost();
 
@@ -561,6 +590,16 @@ export class InspectorPanel {
     if (shape) out.push(this.buildShape2D(shape));
     const text = obj.getComponent(Text2D);
     if (text) out.push(this.buildText2D(text));
+    const btn = obj.getComponent(Button);
+    if (btn) out.push(this.buildButton(btn));
+    const toggle = obj.getComponent(Toggle);
+    if (toggle) out.push(this.buildToggle(toggle));
+    const slider = obj.getComponent(Slider);
+    if (slider) out.push(this.buildSlider(slider));
+    const stick = obj.getComponent(VirtualStick);
+    if (stick) out.push(this.buildStick(stick));
+    const layout = obj.getComponent(Layout2D);
+    if (layout) out.push(this.buildLayout(layout));
     const source = obj.getComponent(AudioSource);
     if (source) out.push(this.buildAudioSource(obj, source));
     const animator = obj.getComponent(Animator);
@@ -744,7 +783,7 @@ export class InspectorPanel {
   }
 
   /** Space, anchor and order rows shared by Shape2D and Text2D. */
-  private placement2D(r: Shape2D | Text2D, body: HTMLElement): void {
+  private placement2D(r: Renderer2D, body: HTMLElement): void {
     const space = selectRow('Space', [...SPACES_2D], () => r.space, (v) => {
       r.space = v as Space2D;
       this.refresh();
@@ -761,7 +800,7 @@ export class InspectorPanel {
     this.add(order.binding);
   }
 
-  private hint2D(r: Shape2D | Text2D): HTMLElement {
+  private hint2D(r: Renderer2D): HTMLElement {
     return el('p', {
       class: 'hint',
       text: r.space === 'screen'
@@ -827,6 +866,91 @@ export class InspectorPanel {
     const outlineColor = rgbaRow('Outline color', () => t.outlineColor, (c) => (t.outlineColor = c));
     s.body.append(size.row, font.row, bold.row, color.row, align.row, vAlign.row, lineHeight.row, maxWidth.row, outline.row, outlineColor.row, this.hint2D(t));
     this.add(size.binding, font.binding, bold.binding, color.bindings, align.binding, vAlign.binding, lineHeight.binding, maxWidth.binding, outline.binding, outlineColor.bindings);
+    return s.root;
+  }
+
+  /** Rows every UI widget has: placement, and whether it takes input. */
+  private widgetRows(w: Button | Toggle | Slider | VirtualStick, body: HTMLElement): void {
+    this.placement2D(w, body);
+    const on = checkboxRow('Interactable', () => w.interactable, (v) => (w.interactable = v));
+    body.append(on.row);
+    this.add(on.binding);
+  }
+
+  private buildButton(b: Button): HTMLElement {
+    const s = section('Button');
+    this.widgetRows(b, s.body);
+    const text = textRow('Text', () => b.text, (v) => (b.text = v));
+    const size = numberRow('Font size', () => b.fontSize, (v) => (b.fontSize = v), { step: 1, min: 1 });
+    const bold = checkboxRow('Bold', () => b.bold, (v) => (b.bold = v));
+    const width = numberRow('Width', () => b.width, (v) => (b.width = v), { step: 1, min: 0 });
+    const height = numberRow('Height', () => b.height, (v) => (b.height = v), { step: 1, min: 0 });
+    const radius = numberRow('Corner radius', () => b.cornerRadius, (v) => (b.cornerRadius = v), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => b.color, (c) => (b.color = c));
+    const textColor = rgbaRow('Text color', () => b.textColor, (c) => (b.textColor = c));
+    const action = textRow('Action', () => b.action, (v) => (b.action = v.trim()));
+    action.row.title = 'An input action the button holds while pressed, for on-screen controls (☰ → Input… lists them)';
+    s.body.append(text.row, size.row, bold.row, width.row, height.row, radius.row, color.row, textColor.row, action.row);
+    this.add(text.binding, size.binding, bold.binding, width.binding, height.binding, radius.binding, color.bindings, textColor.bindings, action.binding);
+    s.body.append(el('p', { class: 'hint', text: 'In Play, scripts hear clicks: button.clicked.connect(() => …). Arrows, the D-pad and Tab move the focus; Enter or A presses.' }));
+    return s.root;
+  }
+
+  private buildToggle(t: Toggle): HTMLElement {
+    const s = section('Toggle');
+    this.widgetRows(t, s.body);
+    const text = textRow('Text', () => t.text, (v) => (t.text = v));
+    const checked = checkboxRow('Checked', () => t.checked, (v) => (t.checked = v));
+    const size = numberRow('Font size', () => t.fontSize, (v) => (t.fontSize = v), { step: 1, min: 1 });
+    const width = numberRow('Width', () => t.width, (v) => (t.width = v), { step: 1, min: 0 });
+    const height = numberRow('Height', () => t.height, (v) => (t.height = v), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => t.color, (c) => (t.color = c));
+    const textColor = rgbaRow('Text color', () => t.textColor, (c) => (t.textColor = c));
+    const check = rgbaRow('Check color', () => t.checkColor, (c) => (t.checkColor = c));
+    s.body.append(text.row, checked.row, size.row, width.row, height.row, color.row, textColor.row, check.row);
+    this.add(text.binding, checked.binding, size.binding, width.binding, height.binding, color.bindings, textColor.bindings, check.bindings);
+    return s.root;
+  }
+
+  private buildSlider(sl: Slider): HTMLElement {
+    const s = section('Slider');
+    this.widgetRows(sl, s.body);
+    const value = numberRow('Value', () => sl.value, (v) => (sl.value = v), { step: 0.01 });
+    const min = numberRow('Min', () => sl.min, (v) => (sl.min = v), { step: 0.1 });
+    const max = numberRow('Max', () => sl.max, (v) => (sl.max = v), { step: 0.1 });
+    const step = numberRow('Step', () => sl.step, (v) => (sl.step = v), { step: 0.01, min: 0 });
+    const width = numberRow('Width', () => sl.width, (v) => (sl.width = v), { step: 1, min: 0 });
+    const height = numberRow('Height', () => sl.height, (v) => (sl.height = v), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => sl.color, (c) => (sl.color = c));
+    const fill = rgbaRow('Fill color', () => sl.fillColor, (c) => (sl.fillColor = c));
+    const handle = rgbaRow('Handle color', () => sl.handleColor, (c) => (sl.handleColor = c));
+    s.body.append(value.row, min.row, max.row, step.row, width.row, height.row, color.row, fill.row, handle.row);
+    this.add(value.binding, min.binding, max.binding, step.binding, width.binding, height.binding, color.bindings, fill.bindings, handle.bindings);
+    s.body.append(el('p', { class: 'hint', text: 'Not interactable, it is a progress or health bar: set value from a script.' }));
+    return s.root;
+  }
+
+  private buildStick(st: VirtualStick): HTMLElement {
+    const s = section('Virtual Stick');
+    this.widgetRows(st, s.body);
+    const radius = numberRow('Radius', () => st.radius, (v) => (st.radius = v), { step: 1, min: 0 });
+    const action = textRow('Action', () => st.action, (v) => (st.action = v.trim()));
+    const color = rgbaRow('Color', () => st.color, (c) => (st.color = c));
+    const knob = rgbaRow('Knob color', () => st.knobColor, (c) => (st.knobColor = c));
+    s.body.append(radius.row, action.row, color.row, knob.row);
+    this.add(radius.binding, action.binding, color.bindings, knob.bindings);
+    s.body.append(el('p', { class: 'hint', text: 'Dragging it presses its action (a vector such as move) by how far it is pushed, for touch screens.' }));
+    return s.root;
+  }
+
+  private buildLayout(l: Layout2D): HTMLElement {
+    const s = section('Layout 2D');
+    const direction = selectRow('Direction', [...LAYOUT_DIRECTIONS], () => l.direction, (v) => (l.direction = v as LayoutDirection));
+    const spacing = numberRow('Spacing', () => l.spacing, (v) => (l.spacing = v), { step: 1 });
+    const align = selectRow('Align', [...LAYOUT_ALIGNS], () => l.align, (v) => (l.align = v as LayoutAlign));
+    s.body.append(direction.row, spacing.row, align.row);
+    this.add(direction.binding, spacing.binding, align.binding);
+    s.body.append(el('p', { class: 'hint', text: "Stacks this object's 2D children, centered on it; it sets their positions." }));
     return s.root;
   }
 

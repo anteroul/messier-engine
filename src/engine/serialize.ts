@@ -5,7 +5,11 @@ import { CameraComponent, CAMERA_FIELDS, PROJECTIONS } from './camera';
 import { BODY_TYPES, COLLIDER_SHAPES, RigidBody, RIGID_BODY_FIELDS } from './physics';
 import { BEHAVIOURS, createBehaviour, type Behaviour } from './behaviours';
 import { Script } from './scripting';
-import { ANCHORS_2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, Shape2D, SPACES_2D, Text2D, TEXT2D_FIELDS } from './shapes2d';
+import { ANCHORS_2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, Shape2D, SPACES_2D, Text2D, TEXT2D_FIELDS, type Renderer2D } from './shapes2d';
+import {
+  BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle,
+  VirtualStick,
+} from './gameUI';
 import { TEXT_ALIGNS, TEXT_BASELINES } from './font';
 import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
 import { JOINT_FIELDS, JOINT_TYPES, Joint } from './joint';
@@ -37,6 +41,8 @@ import {
 export { SCENE_FORMAT, SCENE_VERSION, PREFAB_FORMAT } from './sceneFormat';
 
 const SCENE_SETTINGS = ['ambientColor', 'ambientIntensity', 'background', 'exposure', 'shadowDistance', 'shadowCascades'] as const;
+/** Saved only when set, so scenes that don't use them stay as they were. */
+const OPTIONAL_SETTINGS = ['uiHeight'] as const;
 const MAX_DEPTH = 256;
 
 export type BehaviourData =
@@ -65,6 +71,12 @@ export interface ObjectData {
   waterVolume?: Json;
   /** ParticleSystem fields plus `texture` (a ref to an image asset). */
   particles?: Json;
+  /** UI widgets (gameUI.ts) and the layout of an object's 2D children. */
+  button?: Json;
+  toggle?: Json;
+  slider?: Json;
+  virtualStick?: Json;
+  layout2d?: Json;
   /** Shape2D fields plus `points` (flat x, y list). */
   shape2d?: Json;
   text2d?: Json;
@@ -187,6 +199,7 @@ export function serializeScene(scene: Scene, warnings: string[] = []): SceneData
     version: SCENE_VERSION,
     settings: {
       ...pickData(scene, SCENE_SETTINGS),
+      ...Object.fromEntries(OPTIONAL_SETTINGS.filter((k) => scene[k]).map((k) => [k, scene[k]])),
       sky: skyToData(scene.sky, warnings),
       post: pickData(scene.post, POST_FIELDS),
       physics: { gravity: [...scene.physics.gravity], iterations: scene.physics.iterations },
@@ -413,6 +426,16 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   }
   const text = o.getComponent(Text2D);
   if (text) d.text2d = pickData(text, TEXT2D_FIELDS);
+  const button = o.getComponent(Button);
+  if (button) d.button = pickData(button, BUTTON_FIELDS);
+  const toggle = o.getComponent(Toggle);
+  if (toggle) d.toggle = pickData(toggle, TOGGLE_FIELDS);
+  const slider = o.getComponent(Slider);
+  if (slider) d.slider = pickData(slider, SLIDER_FIELDS);
+  const stick = o.getComponent(VirtualStick);
+  if (stick) d.virtualStick = pickData(stick, STICK_FIELDS);
+  const layout = o.getComponent(Layout2D);
+  if (layout) d.layout2d = pickData(layout, LAYOUT2D_FIELDS);
   const source = o.getComponent(AudioSource);
   if (source) {
     d.audioSource = pickData(source, AUDIO_SOURCE_FIELDS);
@@ -465,6 +488,8 @@ export function applySceneData(scene: Scene, data: unknown, resources: SceneReso
   for (const c of [...scene.root.children]) scene.root.remove(c);
   const settings = isObject(doc.settings) ? doc.settings : {};
   assignKnown(scene, settings, SCENE_SETTINGS);
+  scene.uiHeight = 0;
+  assignKnown(scene, settings, OPTIONAL_SETTINGS);
   // Scenes saved before skies existed get the default (the flat background), not the previous scene's sky.
   const sky = assignKnown(scene.sky.copyFrom(new Sky()), settings.sky, SKY_FIELDS);
   if (!SKY_MODES.includes(sky.mode)) sky.mode = 'color';
@@ -585,6 +610,16 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     fix2D(t);
     o.attachComponent(t);
   }
+  if (isObject(d.button)) o.attachComponent(fix2D(assignKnown(new Button(), d.button, BUTTON_FIELDS), 'screen'));
+  if (isObject(d.toggle)) o.attachComponent(fix2D(assignKnown(new Toggle(), d.toggle, TOGGLE_FIELDS), 'screen'));
+  if (isObject(d.slider)) o.attachComponent(fix2D(assignKnown(new Slider(), d.slider, SLIDER_FIELDS), 'screen'));
+  if (isObject(d.virtualStick)) o.attachComponent(fix2D(assignKnown(new VirtualStick(), d.virtualStick, STICK_FIELDS), 'screen'));
+  if (isObject(d.layout2d)) {
+    const l = assignKnown(new Layout2D(), d.layout2d, LAYOUT2D_FIELDS);
+    if (!LAYOUT_DIRECTIONS.includes(l.direction)) l.direction = 'column';
+    if (!LAYOUT_ALIGNS.includes(l.align)) l.align = 'center';
+    o.attachComponent(l);
+  }
   if (isObject(d.audioSource)) {
     const src = assignKnown(new AudioSource(), d.audioSource, AUDIO_SOURCE_FIELDS);
     if (d.audioSource.clip !== undefined) {
@@ -619,9 +654,10 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   return o;
 }
 
-function fix2D(r: Shape2D | Text2D): void {
-  if (!SPACES_2D.includes(r.space)) r.space = 'world';
+function fix2D<T extends Renderer2D>(r: T, space: Renderer2D['space'] = 'world'): T {
+  if (!SPACES_2D.includes(r.space)) r.space = space;
   if (!ANCHORS_2D.includes(r.anchor)) r.anchor = 'center';
+  return r;
 }
 
 function numbers(v: unknown): Record<string, number> {

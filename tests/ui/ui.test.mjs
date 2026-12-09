@@ -623,6 +623,39 @@ await page.keyboard.press('Escape');
 await sleep(50);
 await state(() => delete globalThis.__mouse);
 
+// --- Game UI: ＋ Add → Button makes a screen-space widget (no 3D gizmo); in Play a real click on it fires `clicked`,
+// and the game's scripts (MouseProbe, from above) don't get that click
+await page.click('.add-menu summary');
+await page.click('[data-action="add-button"]');
+await sleep(100);
+check('＋ Add → Button: a screen-space widget, no 3D gizmo', await state(() => window.editor.selected?.name === 'Button' && window.editor.isScreenSpace(window.editor.selected)));
+await page.click('[data-action="play"]');
+await sleep(300);
+await state(() => {
+  delete globalThis.__mouse;
+  const b = window.engine.scene.findByName('Button').components.find((c) => 'clicked' in c);
+  window.__uiClicks = 0;
+  b.clicked.connect(() => window.__uiClicks++);
+});
+const uiBox = await (await page.$('#gpu-canvas')).boundingBox();
+await page.mouse.move(uiBox.x + uiBox.width / 2, uiBox.y + uiBox.height / 2);
+await sleep(100);
+await page.screenshot({ path: `${OUT}/ui-game-ui.png` });
+await page.mouse.down();
+await sleep(100);
+await page.mouse.up();
+await sleep(150);
+const uiClick = await state(() => ({ clicks: window.__uiClicks, gameLeft: globalThis.__mouse?.left ?? 0 }));
+check('in Play a click on it fires clicked, and the game doesn\'t see that click', uiClick.clicks === 1 && uiClick.gameLeft === 0, JSON.stringify(uiClick));
+await page.keyboard.press('Escape');
+await sleep(100);
+await state(() => {
+  window.editor.select(window.engine.scene.findByName('Button'));
+  window.editor.deleteSelected();
+  delete window.__uiClicks;
+  delete globalThis.__mouse;
+});
+
 // --- Input actions: ☰ → Input… adds an action, binding a key and a gamepad button by pressing them. During Play a
 // gamepad (a stand-in for the Gamepad API: headless Chromium has none) presses it and moves the stick, and fingers on
 // the canvas reach input.touches, the first one also as the mouse.

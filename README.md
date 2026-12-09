@@ -57,6 +57,10 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   `.mp3`, `.ogg`…, saved inside the project) or sound effects from a built-in
   synthesizer (lasers, coins, explosions, from a few parameters, no files), in
   2D or positioned in 3D relative to the camera, through the Web Audio API.
+- **Game UI**: buttons, toggles, sliders (and progress bars) and on-screen joysticks that draw like the 2D shapes, a
+  layout that stacks them, and a UI system that gives them the mouse, every finger, the keyboard and gamepads (focus
+  moves with the arrows or the D-pad), taking clicks on them from the game. Touch controls press input actions, and
+  the UI scales to the screen from a design height.
 - **Input**: the keyboard, the mouse (pointer lock for mouse look), gamepads (standard layout, analog sticks and
   triggers, rumble, several pads for local multiplayer) and multi-touch, plus input actions: named controls
   (`jump`, `move`) bound to any of them and rebindable, so scripts don't hard-code devices.
@@ -259,6 +263,9 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   `input.vector('move')`): the built-in `horizontal`, `vertical` and `move`, which you can rebind, and your own
   buttons, axes and vectors. Add a control with ＋: *Press a key or button…* takes the next key, mouse button or
   gamepad control you press, or pick one from the list. They're saved in `project.json`.
+- **UI:** **＋ Add → UI** adds a Button, Toggle, Slider, a Menu (buttons in a column under a Layout2D) or a Virtual
+  Stick, in screen space. Drag them in the viewport (a menu by any of its buttons); with nothing selected, *UI height*
+  sets the view height the UI is laid out for. In Play they take clicks, taps and the keyboard or gamepad focus.
 - **Particles:** **＋ Add → Particle System** (or **+ Add… → Particle System** on an object) makes an emitter that
   previews in the viewport while you tune it; ↻ in its inspector section starts it over. Its shape is drawn when it's
   selected, and its icon picks it. In Play it starts by itself (*Play on start*) or from a script.
@@ -602,7 +609,8 @@ update), without rendering. `Math.random` is seeded (`--seed`, default 1), so a 
 way. Scripts can load other scenes of the build, and read the project's input actions. `--input` is a JSON list of
 steps, by frame or time, that press and release keys and buttons (`KeyboardEvent.code` names, `MouseLeft`,
 `MouseRight`…, and gamepad controls such as `GamepadSouth`, pressed on a stand-in gamepad), move the mouse, push the
-gamepad's sticks (`[x, y]`, y up) and triggers, and touch the screen:
+gamepad's sticks (`[x, y]`, y up) and triggers, and touch the screen. Pointer and touch positions are CSS pixels in a
+1280 × 720 view, where screen-space UI takes the clicks and taps that land on its widgets:
 
 ```json
 [
@@ -638,8 +646,8 @@ Other clients take the same command in their configuration (`"command": "node"`,
   `check_project`.
 - **Change:** `create_object`, `place_asset` (models, prefabs, sounds), `duplicate_objects`, `delete_objects`,
   `update_object` (rename, show/hide, reparent), `set_transform`, `set_mesh`, a `set_…` tool per component (material,
-  light, camera, rigid body, joint, character controller, water volume, particle system, 2D shape, 2D text, audio source,
-  animator),
+  light, camera, rigid body, joint, character controller, water volume, particle system, 2D shape, 2D text, button,
+  toggle, slider, virtual stick, layout 2D, audio source, animator),
   `remove_component`, `add_behaviour` / `update_behaviour` / `remove_behaviour`, `set_scene_settings` (sky, ambient,
   post-processing, gravity), `write_script` / `delete_script`, `create_scene`, `set_input_action` /
   `remove_input_action` (the project's input actions).
@@ -699,6 +707,7 @@ src/engine/             The engine (no DOM dependencies except the canvas)
   physics.ts            RigidBody component, colliders, the Rapier world each scene keeps in sync
   overlay.ts            Immediate-mode helper geometry (gizmos, icons, boxes)
   shapes2d.ts           Shape2D / Text2D components (world or screen space)
+  gameUI.ts             UI widgets (Button, Toggle, Slider, VirtualStick), Layout2D, and the ui system: pointers, touches, focus
   particles.ts          ParticleSystem component: emission (rate, bursts, cycles) and updateParticles(); the GPU half is
                         particleRenderer.ts (ring buffers, the simulation pass, drawing after transparent meshes)
   draw2d.ts             2D tessellation (fill, stroke, ear clipping, glyph quads) and the draw2d immediate API
