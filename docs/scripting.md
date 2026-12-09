@@ -419,6 +419,30 @@ export default class Blaster extends Script {
   makes variations.
 - The listener is the camera the picture is rendered from. `audio.muted` and `audio.masterVolume` mix everything.
 
+### The mixer
+
+Buses are named channels sounds play through: an Audio Source's **Bus** (`source.bus = 'music'`), or
+`audio.play(clip, { bus: 'sfx' })`. Each has a `volume`, `muted`, a low-pass filter (`lowpass`, a cutoff in Hz that
+muffles what's above it: under water, behind a wall, a pause menu) and `fadeTo(volume, seconds)`; `solo` silences the
+other buses while you listen. **☰ → Audio Mixer…** sets the project's buses up (saved in `project.json`); any other
+name works too and starts at full volume. `audio.bus(name)` gets one, and `audio.buses` lists them.
+
+```ts
+import { Script, audio } from 'messier';
+
+export default class Underwater extends Script {
+  onTriggerEnter(): void {
+    audio.bus('sfx').lowpass = 600;      // muffled
+    audio.bus('music').fadeTo(0.3, 1);   // quieter over a second
+  }
+
+  onTriggerExit(): void {
+    audio.bus('sfx').lowpass = 0;
+    audio.bus('music').fadeTo(1, 1);
+  }
+}
+```
+
 ## Particles
 
 A `ParticleSystem` (**＋ Add → Particle System**, or **+ Add… → Particle System** on an object) emits camera-facing

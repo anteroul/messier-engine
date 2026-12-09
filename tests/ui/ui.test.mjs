@@ -700,6 +700,30 @@ await page.keyboard.press('Escape');
 await sleep(50);
 check('Esc closes the dialog', await state(() => document.getElementById('input-dialog').hidden));
 
+// ☰ → Audio Mixer…: a bus added, muted; an Audio Source offers it.
+await page.click('.file-menu summary');
+await page.click('[data-action="mixer-settings"]');
+await sleep(100);
+await page.type('#mixer-dialog .input-new input', 'music');
+await page.click('#mixer-dialog .input-new button');
+await sleep(50);
+await page.click('[data-bus="music"] input[type="checkbox"]');
+await sleep(50);
+const mixer = await state(() => ({ buses: window.editor.project.project.audio.buses, open: !document.getElementById('mixer-dialog').hidden }));
+check('the mixer adds and mutes a bus, kept in the project', mixer.open && JSON.stringify(mixer.buses) === JSON.stringify([{ name: 'music', volume: 1, muted: true, lowpass: 0 }]), JSON.stringify(mixer));
+await page.screenshot({ path: `${OUT}/ui-mixer.png` });
+await page.keyboard.press('Escape');
+await sleep(50);
+const busOption = await state(() => {
+  window.editor.select(window.engine.scene.findByName('Empty'));
+  window.editor.setAudioSource(window.editor.selected, true);
+  const row = [...document.querySelectorAll('#inspector .row')].find((r) => r.querySelector('.row-label')?.textContent === 'Bus');
+  const options = row ? [...row.querySelectorAll('option')].map((o) => o.textContent) : [];
+  window.editor.undo();
+  return options;
+});
+check('an Audio Source offers the project\'s buses', busOption.join() === 'Master,music', busOption.join());
+
 await state(() => {
   const ed = window.editor;
   const s = ed.createScript('PadProbe', `import { Script, input } from 'messier';

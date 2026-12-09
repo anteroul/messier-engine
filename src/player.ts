@@ -32,6 +32,7 @@ async function main(): Promise<void> {
   engine.useSceneCamera = true;
 
   input.setActions(project.input.actions);
+  audio.setBuses(project.audio.buses);
   const scripts = new ScriptLibrary();
   scripts.onRuntimeError = (asset, diag, isNew) => {
     if (isNew) console.error(`${asset.name}.ts${diag.line ? `:${diag.line}` : ''}: ${diag.message}${diag.object ? ` (on ${diag.object})` : ''}`);

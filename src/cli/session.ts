@@ -8,6 +8,7 @@ import type { Mesh } from '../engine/mesh';
 import { isPrefabAsset, type Project, type ProjectResources, type ProjectScene } from '../engine/project';
 import { ASSETS_DIR, PROJECT_MANIFEST, assetKind, joinPath, loadProjectFolder, manifestText, scriptPath, sceneText, snapshotFolder, type FolderIO, type FolderSnapshot } from '../engine/projectFolder';
 import { DEFAULT_ACTIONS, copyAction, type InputAction } from '../engine/inputActions';
+import type { BusSettings } from '../engine/audioBus';
 import type { ChangeSet } from '../agent/changes';
 import { prefabText } from '../engine/prefab';
 import { GameObject, Scene } from '../engine/scene';
@@ -189,7 +190,19 @@ export class ProjectSession {
       scriptProblems: (name) => session.scriptProblems(name),
       inputActions: () => session.project.input.actions.map(copyAction),
       setInputActions: (actions, changes) => session.setInputActions(actions, changes),
+      audioBuses: () => session.project.audio.buses.map((b) => ({ ...b })),
+      setAudioBuses: (buses, changes) => session.setAudioBuses(buses, changes),
     };
+  }
+
+  private setAudioBuses(buses: BusSettings[], changes: ChangeSet): void {
+    const before = this.project.audio.buses;
+    const apply = (list: BusSettings[]) => {
+      this.project.audio = { buses: list.map((b) => ({ ...b })) };
+      this.manifestChanged = true;
+    };
+    changes.custom(() => apply(buses), () => apply(before));
+    apply(buses);
   }
 
   private setInputActions(actions: InputAction[], changes: ChangeSet): void {
@@ -338,6 +351,7 @@ export class ProjectSession {
       build: { title: p.build.title || p.name, scenes: p.buildScenes().map((s) => s.name) },
       // Names only; get_input_actions has their controls.
       inputActions: [...DEFAULT_ACTIONS.filter((d) => !p.input.actions.some((a) => a.name === d.name)), ...p.input.actions].map((a) => `${a.name} (${a.type})`),
+      ...(p.audio.buses.length ? { audioBuses: p.audio.buses.map((b) => b.name) } : {}),
       ...(this.loadWarnings.length ? { loadWarnings: this.loadWarnings } : {}),
     };
   }

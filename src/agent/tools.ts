@@ -8,6 +8,7 @@ import { getPrimitive, type PrimitiveKind } from '../engine/primitives';
 import type { AssetKind } from '../engine/projectFolder';
 import { worldBounds } from '../engine/raycast';
 import type { InputAction } from '../engine/inputActions';
+import type { BusSettings } from '../engine/audioBus';
 import { GameObject, type Scene } from '../engine/scene';
 import { Script } from '../engine/scripting';
 import { SFX_PRESETS, type SfxPresetName } from '../engine/sfx';
@@ -16,6 +17,7 @@ import { ChangeSet } from './changes';
 import { describeBehaviour, describeObject, describeScene, findObject, findObjects, objectRef, round } from './describe';
 import { COMPONENTS, fieldsSchema, POST_SPEC, SCENE_FIELDS, SKY_SPEC, type ComponentSpec, type FieldSpec } from './fields';
 import { INPUT_TOOLS } from './inputTools';
+import { AUDIO_TOOLS } from './audioTools';
 import { array, boolean, integer, number, object, string, tuple, validate, type ObjectSchema } from './schema';
 
 // The tools agents use on a scene: the editor's assistant (on the open scene, each call one undo step) and the MCP
@@ -77,6 +79,10 @@ export interface AgentHost {
   inputActions(): InputAction[];
   /** Replaces the project's input actions, kept with the project. The change is recorded in `changes`. */
   setInputActions(actions: InputAction[], changes: ChangeSet): void;
+  /** The project's mixer buses (a copy). */
+  audioBuses(): BusSettings[];
+  /** Replaces the project's mixer buses, kept with the project and heard at once. Recorded in `changes`. */
+  setAudioBuses(buses: BusSettings[], changes: ChangeSet): void;
 }
 
 export interface ToolContext {
@@ -844,4 +850,5 @@ export const SCENE_TOOLS: readonly AgentTool[] = [
   deleteScript,
   setSceneSettings,
   ...INPUT_TOOLS,
+  ...AUDIO_TOOLS,
 ];

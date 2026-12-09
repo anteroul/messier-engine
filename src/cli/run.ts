@@ -4,6 +4,7 @@
 // with the same input plays the same way. Nothing is rendered and nothing is saved. Engine-only.
 import type { Engine } from '../engine/engine';
 import { input } from '../engine/input';
+import { audio } from '../engine/audio';
 import { GAMEPAD_BUTTONS, GAMEPAD_STICK_DIRECTIONS, type GamepadLike } from '../engine/gamepad';
 import { isControlCode } from '../engine/inputActions';
 import { quat, type Vec3 } from '../engine/math';
@@ -196,6 +197,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     Time.reset();
     Time.timeScale = 1;
     input.setActions(source.resources.project.input.actions);
+    audio.setBuses(source.resources.project.audio.buses);
     input.reset();
     ui.reset();
     // Positions in the input (mouse, touches) are in a view of this size; screen-space UI lays out in it.

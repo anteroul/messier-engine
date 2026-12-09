@@ -1,4 +1,5 @@
 import type { AudioClip } from './audioClip';
+import { AudioBus, LOWPASS_OFF_HZ, type BusSettings } from './audioBus';
 import type { Camera } from './camera';
 import type { Component } from './component';
 import type { Scene } from './scene';
@@ -22,6 +23,8 @@ export interface PlayOptions {
    * when the component stops being live in the active, running scene (disabled, destroyed, or its scene unloaded).
    */
   owner?: Component;
+  /** The mixer bus it plays through (`audio.bus(name)`); none: straight to the master volume. */
+  bus?: string;
 }
 
 /** Most sounds playing at once; another one-shot replaces the oldest. */
@@ -97,6 +100,8 @@ export class AudioSystem {
   private readonly voices: AudioVoice[] = [];
   private volume = 1;
   private mute = false;
+  private readonly busMap = new Map<string, AudioBus>();
+  private readonly busNodes = new Map<AudioBus, { filter: BiquadFilterNode; gain: GainNode }>();
 
   /** Whether this environment has Web Audio at all. */
   get supported(): boolean {
@@ -134,6 +139,39 @@ export class AudioSystem {
     return this.voices.length;
   }
 
+  /** A mixer bus by name, made the first time it's asked for (full volume). */
+  bus(name: string): AudioBus {
+    const key = name.trim();
+    let b = this.busMap.get(key);
+    if (!b) {
+      const bus = new AudioBus(key);
+      bus._changed = (all) => (all ? this.applyBuses() : this.applyBus(bus));
+      this.busMap.set(key, bus);
+      this.applyBus(bus);
+      b = bus;
+    }
+    return b;
+  }
+
+  /** The buses so far: the project's, and any other a sound or a script asked for. */
+  get buses(): readonly AudioBus[] {
+    return [...this.busMap.values()];
+  }
+
+  /**
+   * Sets the buses up as a project has them (`project.audio.buses`); the others go back to full volume. The editor,
+   * built games and `messier run` call it when a project loads.
+   */
+  setBuses(settings: readonly BusSettings[]): void {
+    for (const b of this.busMap.values()) b.reset();
+    for (const s of settings) {
+      const b = this.bus(s.name);
+      b.volume = s.volume;
+      b.muted = s.muted;
+      b.lowpass = s.lowpass;
+    }
+  }
+
   /** Creates or resumes the audio context. Call it from a user gesture (key or pointer event). */
   resume(): void {
     const Ctx = contextClass();
@@ -146,6 +184,7 @@ export class AudioSystem {
       this.master.connect(compressor);
       this.ctx = ctx;
       this.applyVolume();
+      this.applyBuses();
     }
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
@@ -192,7 +231,7 @@ export class AudioSystem {
       panner.rolloffFactor = 1;
       node.connect(panner).connect(gain);
     } else node.connect(gain);
-    gain.connect(this.master);
+    gain.connect(options.bus ? this.busInput(this.bus(options.bus)) : this.master);
     const voice = new AudioVoice(node, gain, panner, options.owner ?? null, node.loop, ctx.currentTime);
     if (position) voice._setPosition(position);
     node.onended = () => {
@@ -252,6 +291,52 @@ export class AudioSystem {
 
   private applyVolume(): void {
     if (this.master) this.master.gain.value = this.mute ? 0 : this.volume;
+  }
+
+  /** Where a bus's sounds go in: its filter, then its gain, then the master volume. */
+  private busInput(bus: AudioBus): AudioNode {
+    return this.nodes(bus)?.filter ?? this.master!;
+  }
+
+  /** A bus's nodes, made (and set up) the first time they're needed, once the context exists. */
+  private nodes(b: AudioBus): { filter: BiquadFilterNode; gain: GainNode } | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return null;
+    let n = this.busNodes.get(b);
+    if (!n) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.value = 0.707;
+      const gain = ctx.createGain();
+      filter.connect(gain);
+      gain.connect(this.master);
+      n = { filter, gain };
+      this.busNodes.set(b, n);
+      this.applyBus(b);
+    }
+    return n;
+  }
+
+  /** Every bus (solo changes them all). */
+  private applyBuses(): void {
+    for (const b of this.busMap.values()) this.applyBus(b);
+  }
+
+  /** Brings one bus's nodes up to date: volume, mute, solo, filter, and a fade it was asked for. */
+  private applyBus(b: AudioBus): void {
+    const n = this.nodes(b);
+    if (!n) return;
+    const soloing = [...this.busMap.values()].some((x) => x.solo);
+    n.filter.frequency.value = b.lowpass > 0 ? b.lowpass : LOWPASS_OFF_HZ;
+    const target = b.muted || (soloing && !b.solo) ? 0 : b.volume;
+    const g = n.gain.gain;
+    const now = this.ctx!.currentTime;
+    g.cancelScheduledValues(now);
+    if (b._fade && target === b.volume) {
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(target, now + b._fade.seconds);
+    } else g.value = target;
+    b._fade = null;
   }
 }
 

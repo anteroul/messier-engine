@@ -56,7 +56,8 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
 - **Audio**: an `AudioSource` component plays imported sound files (`.wav`,
   `.mp3`, `.ogg`…, saved inside the project) or sound effects from a built-in
   synthesizer (lasers, coins, explosions, from a few parameters, no files), in
-  2D or positioned in 3D relative to the camera, through the Web Audio API.
+  2D or positioned in 3D relative to the camera, through the Web Audio API. A mixer routes sounds through named
+  buses (music, sfx…), each with its own volume, mute, solo, low-pass filter and fades.
 - **Scene loading and streaming**: scenes load asynchronously with progress (built games show a bar), can be
   preloaded while another plays, and can be streamed into the running one: `sceneManager.loadAdditive()` or a
   `SceneStreamer` that brings a chunk of a big level in as the player comes near and takes it away behind them.
@@ -184,7 +185,7 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
 
   ```
   MyGame/
-    project.json          name, build settings, start scene, input actions
+    project.json          name, build settings, start scene, input actions, mixer buses
     scenes/Main.messier   one file per scene (JSON)
     scripts/Player.ts     one file per script
     assets/               imported models, images and sounds, and prefabs (*.prefab), in any subfolders
@@ -266,6 +267,8 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   `input.vector('move')`): the built-in `horizontal`, `vertical` and `move`, which you can rebind, and your own
   buttons, axes and vectors. Add a control with ＋: *Press a key or button…* takes the next key, mouse button or
   gamepad control you press, or pick one from the list. They're saved in `project.json`.
+- **Audio mixer:** **☰ → Audio Mixer…** sets up the project's buses: volume, mute, solo (while you listen) and a
+  low-pass filter, heard at once in Play. An Audio Source picks its bus in the inspector.
 - **UI:** **＋ Add → UI** adds a Button, Toggle, Slider, a Menu (buttons in a column under a Layout2D) or a Virtual
   Stick, in screen space. Drag them in the viewport (a menu by any of its buttons); with nothing selected, *UI height*
   sets the view height the UI is laid out for. In Play they take clicks, taps and the keyboard or gamepad focus.
@@ -646,14 +649,14 @@ Other clients take the same command in their configuration (`"command": "node"`,
 
 - **Look:** `get_project`, `get_scene` (settings and objects, by path like `Player/Body` or id like `#12`),
   `get_objects` (every component's fields), `find_objects`, `list_assets`, `read_script`, `get_input_actions`,
-  `check_project`.
+  `get_audio_buses`, `check_project`.
 - **Change:** `create_object`, `place_asset` (models, prefabs, sounds), `duplicate_objects`, `delete_objects`,
   `update_object` (rename, show/hide, reparent), `set_transform`, `set_mesh`, a `set_…` tool per component (material,
   light, camera, rigid body, joint, character controller, water volume, particle system, 2D shape, 2D text, button,
   toggle, slider, virtual stick, layout 2D, scene streamer, audio source, animator),
   `remove_component`, `add_behaviour` / `update_behaviour` / `remove_behaviour`, `set_scene_settings` (sky, ambient,
   post-processing, gravity), `write_script` / `delete_script`, `create_scene`, `set_input_action` /
-  `remove_input_action` (the project's input actions).
+  `remove_input_action` (the project's input actions), `set_audio_bus` / `remove_audio_bus` (its mixer).
 - **Try:** `run_scene` (as `messier run`), `screenshot` (the image itself, when a GPU is available), `build_game`.
 
 Scene tools take a `scene` (its name; default the start scene) and save the scene file after each change, which an
@@ -678,6 +681,7 @@ src/engine/             The engine (no DOM dependencies except the canvas)
                         forwards events (src/inputBinding.ts) and hands it the gamepads
   gamepad.ts inputActions.ts  Gamepads in the standard layout; input actions (built-in and project.json's) and control codes
   audio.ts              Web Audio output (voices, listener, mute); the host calls audio.resume() on a gesture
+  audioBus.ts           Mixer buses (volume, mute, solo, low-pass, fades) and the project's bus settings
   audioSource.ts        AudioSource component and its per-frame lifecycle; audioClip.ts: AudioClip (+ ClipRef)
   sfx.ts                Sound-effect synthesizer (SfxParams, SFX_PRESETS, renderSfx)
   sky.ts                Sky settings (color / gradient / image) of a scene; postProcessing.ts: antialiasing, bloom
@@ -735,6 +739,7 @@ src/editor/             Editor UI (plain DOM, no framework)
   resize.ts             Drag handles on panel edges (sizes kept as CSS variables on #app)
   build.ts              Build Settings dialog (the exported page is src/gamePage.ts, the .zip writer src/zip.ts)
   inputDialog.ts        ☰ → Input…: the project's input actions, bound by pressing a control or picking one
+  mixerDialog.ts        ☰ → Audio Mixer…: the project's buses
   assistant/            The assistant: panel, provider clients (anthropic, openai, gemini; llm.ts), sign-in (accounts.ts),
                         the conversation loop (agent.ts), the tools on the editor's scene (editorHost.ts)
   scriptsView.ts        Scripts tab: script list, problems, usages, reference

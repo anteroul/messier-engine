@@ -2084,6 +2084,50 @@ select.input-add.listening {
   font-size: 12px;
 }
 
+/* ---------------- Audio mixer (mixerDialog.ts) ---------------- */
+.mixer-card {
+  width: min(760px, calc(100vw - 32px));
+}
+.mixer-buses {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(50vh, 480px);
+  overflow: auto;
+  padding: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.mixer-bus {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--section-bg);
+}
+.mixer-bus input.text.input-name {
+  width: 120px;
+}
+.mixer-field {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.mixer-field .slider {
+  width: 110px;
+}
+.mixer-field input.num {
+  width: 72px;
+}
+.mixer-bus .input-delete {
+  margin-left: auto;
+}
+
 /* Rigid body → Collides with: a checkbox per collision layer (inspector.ts layerMaskRow). */
 .layer-mask {
   display: grid;

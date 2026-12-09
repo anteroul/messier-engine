@@ -58,6 +58,10 @@ Add a line under **Unreleased** with every user-visible change.
 - Scene loading reports progress (`sceneManager.progress`, the `loadProgress` signal), and built games show a progress
   bar while scenes load. `sceneManager.preload()` loads a scene in the background, so switching to it later is
   instant.
+- The audio mixer: sounds play through named buses (an Audio Source's **Bus**, `audio.play(clip, { bus })`), each
+  with a volume, mute, solo, a low-pass filter (muffled: under water, behind a wall) and `fadeTo()` for cross-fades and
+  ducking. **☰ → Audio Mixer…** sets the project's buses up (saved in `project.json`); scripts reach any bus with
+  `audio.bus(name)`. The MCP server and the assistant get `get_audio_buses`, `set_audio_bus` and `remove_audio_bus`.
 - Scene streaming: `sceneManager.loadAdditive()` loads a scene into the running one, under its own root object, and
   `unloadAdditive()` takes it away; the `SceneStreamer` component (**+ Add… → Scene Streamer**) does that by distance,
   so a big level can be split into chunks that come in as the player nears them and go behind them.

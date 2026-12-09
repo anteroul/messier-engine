@@ -527,6 +527,7 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       f('minDistance', 'number', 'Spatial: full volume up to this distance', positive),
       f('maxDistance', 'number', 'Spatial: silent beyond this distance', positive),
       f('clip', 'sound', `An imported sound asset (path, name or id) or a synthesized preset: ${Object.keys(SFX_PRESETS).join(', ')}`, { extra: true }),
+      f('bus', 'string', "The mixer bus it plays through (get_audio_buses: music, sfx…); '' for the master volume", { extra: true }),
     ],
     get: (o) => o.getComponent(AudioSource),
     create: () => new AudioSource({ clip: AudioClip.synth(SFX_PRESETS.blip, 'blip') }),
