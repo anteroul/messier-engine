@@ -20,6 +20,9 @@ const MOUSE_BITS: [bit: number, code: MouseButton][] = [
 // `WheelEvent.deltaMode` → units per wheel notch (pixels, lines, pages), so a notch is about 1 everywhere.
 const WHEEL_NOTCH = [100, 3, 1];
 
+/** The kind of device the player used last: for button prompts, or to show touch controls only on touch screens. */
+export type InputDevice = 'keyboard' | 'mouse' | 'gamepad' | 'touch';
+
 /** A finger on a touch screen, as `input.touches` lists it. Positions are CSS pixels from the view's top-left, y down. */
 export interface TouchPoint {
   /** The same for as long as the finger stays down. */
@@ -33,6 +36,8 @@ export interface TouchPoint {
   readonly began: boolean;
   /** It was lifted (or the browser cancelled it) this frame, the last one it's listed in. */
   readonly ended: boolean;
+  /** A UI widget took it (it touched down on one): games usually leave it alone. */
+  readonly ui: boolean;
 }
 
 interface TouchRecord {
@@ -42,6 +47,7 @@ interface TouchRecord {
   delta: [number, number];
   began: boolean;
   ended: boolean;
+  ui: boolean;
 }
 
 /**
@@ -79,6 +85,12 @@ export class InputState {
   private projectActions: InputAction[] = [];
   /** Actions held at the end of the last update, for their edges. */
   private readonly actionsHeld = new Set<string>();
+  /** Actions pressed by `pressAction()` (on-screen controls), as `[x, y]`; and those let go, cleared after the update. */
+  private readonly pressedActions = new Map<string, [number, number]>();
+  private readonly letGo = new Set<string>();
+  /** Codes whose press a UI widget took: invisible to scripts until they're let go. */
+  private readonly consumed = new Set<string>();
+  private device: InputDevice | null = null;
 
   /**
    * Set by `lockPointer()`. Browsers only lock the pointer from inside a user gesture, so the host locks it on the
@@ -174,6 +186,48 @@ export class InputState {
   /** Keys, mouse buttons and gamepad controls that went down since the last update: for "press a key" prompts. */
   get pressedCodes(): string[] {
     return [...this.pressedNow];
+  }
+
+  /** The kind of device used last (null before any input). Touches don't count as the mouse they also act as. */
+  get lastDevice(): InputDevice | null {
+    return this.device;
+  }
+
+  /**
+   * Presses an action as if one of its controls were held: `x` (0…1 for a button, -1…1 for an axis) and, for a vector,
+   * `y`. On-screen controls use it (a UI button's `action`, a virtual stick), and so can scripts and tests. It stays
+   * pressed until `releaseAction()`, which takes effect after the update, so a tap is always seen.
+   */
+  pressAction(name: string, x = 1, y = 0): void {
+    this.pressedActions.set(name, [Number.isFinite(x) ? x : 0, Number.isFinite(y) ? y : 0]);
+    this.letGo.delete(name);
+  }
+
+  /** Lets go of an action pressed with `pressAction()`, after this update. */
+  releaseAction(name: string): void {
+    if (this.pressedActions.has(name)) this.letGo.add(name);
+  }
+
+  /**
+   * Hides a key or button's current press from scripts until it's let go (and its release too): a UI widget that took
+   * a click consumes `'MouseLeft'`, so the game doesn't also shoot.
+   */
+  consume(code: string): void {
+    const held = this.down.delete(code);
+    this.pressedNow.delete(code);
+    if (held) this.consumed.add(code);
+    else this.releasedNow.delete(code); // a tap between two updates: its release goes too
+  }
+
+  /** Whether a press that `consume()` took is still held. */
+  isConsumed(code: string): boolean {
+    return this.consumed.has(code);
+  }
+
+  /** Marks a touch as taken by a UI widget (`TouchPoint.ui`). */
+  claimTouch(id: number): void {
+    const t = this.touchMap.get(id);
+    if (t) t.ui = true;
   }
 
   // ---- actions
@@ -292,12 +346,14 @@ export class InputState {
   // ---- what the host calls
 
   keyDown(code: string): void {
-    if (this.down.has(code)) return; // auto-repeat
+    if (!code.startsWith('Mouse') && !code.startsWith('Gamepad')) this.device = 'keyboard';
+    if (this.down.has(code) || this.consumed.has(code)) return; // auto-repeat, or a press a widget took
     this.down.add(code);
     this.pressedNow.add(code);
   }
 
   keyUp(code: string): void {
+    if (this.consumed.delete(code)) return;
     if (!this.down.delete(code)) return;
     this.releasedNow.add(code);
   }
@@ -305,6 +361,7 @@ export class InputState {
   /** The host passes `PointerEvent.buttons` from every pointer event: chords arrive as moves with other buttons. */
   mouseButtons(buttons: number): void {
     const changed = buttons ^ this.mouseBits;
+    if (changed && this.touchMap.size === 0) this.device = 'mouse';
     this.mouseBits = buttons;
     for (const [bit, code] of MOUSE_BITS) {
       if (!(changed & bit)) continue;
@@ -315,6 +372,7 @@ export class InputState {
 
   /** The host passes the pointer's canvas position (CSS pixels, y down) and `movementX`/`movementY`. */
   mouseMove(x: number, y: number, dx: number, dy: number): void {
+    if ((dx || dy) && this.touchMap.size === 0) this.device = 'mouse';
     this.position[0] = x;
     this.position[1] = y;
     this.delta[0] += dx;
@@ -341,8 +399,9 @@ export class InputState {
 
   /** A finger touched down at a canvas position (CSS pixels, y down). `id`: the pointer's id. */
   touchStart(id: number, x: number, y: number): void {
+    this.device = 'touch';
     this.touchMap.delete(id);
-    this.touchMap.set(id, { id, position: [x, y], start: [x, y], delta: [0, 0], began: true, ended: false });
+    this.touchMap.set(id, { id, position: [x, y], start: [x, y], delta: [0, 0], began: true, ended: false, ui: false });
   }
 
   touchMove(id: number, x: number, y: number): void {
@@ -367,6 +426,11 @@ export class InputState {
     this.viewHeight = height;
   }
 
+  /** The size of the view (CSS pixels) the last frame was rendered at: what screen positions are measured in. */
+  get viewSize(): readonly [width: number, height: number] {
+    return [this.viewWidth, this.viewHeight];
+  }
+
   /**
    * Forget everything, e.g. on window blur, where keyup events never arrive. Also lets go of a pointer lock. Gamepad
    * controls still held press again on the next frame.
@@ -383,6 +447,9 @@ export class InputState {
     this.padMask = 0;
     this.padValues.fill(0);
     this.actionsHeld.clear();
+    this.pressedActions.clear();
+    this.letGo.clear();
+    this.consumed.clear();
     this.wantsPointerLock = false;
     if (this.locked) this.releasePointerLock?.();
   }
@@ -412,6 +479,7 @@ export class InputState {
     }
     const changed = mask ^ this.padMask;
     this.padMask = mask;
+    if (changed & mask) this.device = 'gamepad';
     if (changed) {
       GAMEPAD_CONTROLS.forEach((code, i) => {
         if (!(changed & (1 << i))) return;
@@ -425,6 +493,8 @@ export class InputState {
   endFrame(): void {
     this.actionsHeld.clear();
     for (const a of this.actionMap.values()) if (this.held(a)) this.actionsHeld.add(a.name);
+    for (const name of this.letGo) this.pressedActions.delete(name);
+    this.letGo.clear();
     this.pressedNow.clear();
     this.releasedNow.clear();
     this.delta.fill(0);
@@ -453,13 +523,14 @@ export class InputState {
       for (const c of codes) m = Math.max(m, this.controlValue(c));
       return m;
     };
+    const [px, py] = this.pressedActions.get(a.name) ?? [0, 0];
     switch (a.type) {
       case 'button':
-        return [max(a.controls), 0];
+        return [Math.max(max(a.controls), px), 0];
       case 'axis':
-        return [max(a.positive) - max(a.negative), 0];
+        return [Math.max(-1, Math.min(1, max(a.positive) - max(a.negative) + px)), 0];
       case 'vector':
-        return clampLength(max(a.right) - max(a.left), max(a.up) - max(a.down));
+        return clampLength(max(a.right) - max(a.left) + px, max(a.up) - max(a.down) + py);
     }
   }
 

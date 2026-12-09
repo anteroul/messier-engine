@@ -15,6 +15,7 @@ import type { ScriptLibrary } from '../engine/scripting';
 import { Time } from '../engine/time';
 import { updateAnimators } from '../engine/animator';
 import { updateParticles } from '../engine/particles';
+import { layoutUI, ui, updateUI } from '../engine/gameUI';
 import { findObject, objectRef, round } from '../agent/describe';
 import { array, integer, number, object, string, tuple, type ObjectSchema } from '../agent/schema';
 
@@ -93,11 +94,15 @@ export const RUN_INPUT: Record<string, ObjectSchema['properties'][string]> = {
           'controls (GamepadSouth, GamepadStart, GamepadDpadUp…; GamepadLeftStickUp and the like push a stick all the way)',
       ),
       up: array(string(), 'Keys and buttons released'),
-      mouse: object({ x: number(), y: number(), dx: number('Movement since the last frame'), dy: number(), wheel: number('Wheel notches') }),
+      mouse: object(
+        { x: number('CSS pixels from the left of a 1280 × 720 view'), y: number('From the top'), dx: number('Movement since the last frame'), dy: number(), wheel: number('Wheel notches') },
+        [],
+        'The pointer (screen-space UI takes clicks on its widgets)',
+      ),
       sticks: object({ left: tuple(2, 'Left stick [x, y], y up', -1, 1), right: tuple(2, 'Right stick [x, y], y up', -1, 1) }, [], 'Gamepad sticks, held until changed'),
       triggers: object({ left: number('0…1', 0, 1), right: number('0…1', 0, 1) }, [], 'Gamepad triggers, held until changed'),
       touches: array(
-        object({ id: integer('Which finger'), x: number('Viewport pixels from the left'), y: number('Viewport pixels from the top'), phase: string('', ['start', 'move', 'end']) }, ['id', 'phase']),
+        object({ id: integer('Which finger'), x: number('CSS pixels from the left of a 1280 × 720 view'), y: number('From the top'), phase: string('', ['start', 'move', 'end']) }, ['id', 'phase']),
         'Fingers on a touch screen',
       ),
     }),
@@ -108,6 +113,9 @@ export const RUN_INPUT: Record<string, ObjectSchema['properties'][string]> = {
 };
 
 const MOUSE_BITS: Record<string, number> = { MouseLeft: 1, MouseRight: 2, MouseMiddle: 4, MouseBack: 8, MouseForward: 16 };
+
+/** The view a run's input positions and screen-space UI are measured in (CSS pixels). */
+export const RUN_VIEW: readonly [number, number] = [1280, 720];
 
 /** Plays `entry` and reports on it. The scene it plays is returned too (still running), for a screenshot of the end. */
 export async function runScene(source: RunSource, entry: ProjectScene, opts: RunOptions = {}): Promise<{ report: RunReport; scene: Scene }> {
@@ -188,6 +196,9 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     Time.timeScale = 1;
     input.setActions(source.resources.project.input.actions);
     input.reset();
+    ui.reset();
+    // Positions in the input (mouse, touches) are in a view of this size; screen-space UI lays out in it.
+    input.setView(null, RUN_VIEW[0], RUN_VIEW[1]);
     scene.physics.reset(scene);
     scene.setRunning(true);
     const pad = scriptedGamepad();
@@ -228,6 +239,8 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
       }
       input.beginFrame();
       const active = stage.scene;
+      layoutUI(active);
+      updateUI(active);
       const fixed = Time.beginFrame(dt);
       for (let i = 0; i < fixed; i++) {
         active.fixedUpdate(Time.fixedDeltaTime);
@@ -257,6 +270,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     sceneManager.detach();
     input.gamepadSource = savedPads;
     input.reset();
+    ui.reset();
     input.setActions([]);
     Object.assign(console, { log: saved.log, info: saved.info, debug: saved.debug, warn: saved.warn, error: saved.error });
     Math.random = saved.random;

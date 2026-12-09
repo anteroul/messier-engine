@@ -47,6 +47,17 @@ Add a line under **Unreleased** with every user-visible change.
   alpha blending, and world or local space. The editor previews every system live, draws its emitter's shape and has
   an inspector section for it; scripts call `play()`, `stop()`, `emit(count)` and `clear()`. Systems save with scenes,
   can be overridden in prefabs and animated by timelines, and agents set them with `set_particles`.
+- Game UI: `Button`, `Toggle`, `Slider` (also a progress bar) and `VirtualStick` widgets, drawn like the 2D shapes
+  (**＋ Add → UI**), and `Layout2D`, which stacks an object's 2D children in a column or a row. While the game runs, the
+  new `ui` system gives them the mouse and every finger (a stick and a button work at once) and takes those presses from
+  the game; the keyboard and gamepads move the focus between widgets, press them and cancel (`ui.focus()`,
+  `ui.cancelled`). Scripts hear `clicked` and `changed`. A button with an `action` and a virtual stick press input
+  actions, so on-screen touch controls drive the same `input.pressed('jump')` and `input.vector('move')`.
+- `scene.uiHeight` (**UI height** in the scene's settings): screen-space 2D is laid out for a view that tall and
+  scaled to the real one.
+- `input.pressAction()` / `releaseAction()` press actions from scripts, `input.consume()` hides a key's press from the
+  game, `input.lastDevice` says whether the keyboard, the mouse, a gamepad or touch was used last, and touches taken by
+  the UI are marked (`TouchPoint.ui`).
 
 ### Changed
 
