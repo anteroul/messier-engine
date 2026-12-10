@@ -525,7 +525,7 @@ export default class ScoreHud extends Script {
 
   private show(score: number): void {
     if (!this.label) return;
-    this.label.text = this.finished ? 'You win!\\nPress R to play again' : \`Gems \${score} / \${this.goal}\`;
+    this.label.text = this.finished ? 'You win!\\nPress R to play again' : 'Gems ' + score + ' / ' + this.goal;
   }
 }
 
