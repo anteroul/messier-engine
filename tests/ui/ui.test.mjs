@@ -1401,6 +1401,15 @@ check('autosave restores after reload', restored.x === 7.25 && restored.lanternM
 await page.screenshot({ path: `${OUT}/ui-restored.png` });
 
 const firstScene = await state(() => window.editor.project.sceneId);
+// An undo step in this scene, to find again after visiting the others.
+const torusY = await state(() => {
+  const torus = window.engine.scene.findByName('Torus');
+  const y = torus.transform.position[1];
+  window.editor.beginTransformEdit(torus);
+  torus.transform.position[1] = y + 2;
+  window.editor.commitTransformEdit(torus);
+  return y;
+});
 await page.click('.file-menu summary');
 await page.click('[data-action="new-scene"]');
 await sleep(300);
@@ -1483,6 +1492,14 @@ check('Stop returns to the edited scene', (await state(() => !window.engine.play
 await page.select('.scene-select', firstScene);
 await sleep(300);
 check('switch back to first scene', (await state(() => window.engine.scene.findByName('Torus')?.transform.position[0])) === 7.25);
+const keptUndo = await state(() => {
+  const torus = () => window.engine.scene.findByName('Torus');
+  const out = { canUndo: window.editor.history.canUndo, before: torus().transform.position[1] };
+  window.editor.history.undo();
+  out.undone = torus().transform.position[1];
+  return out;
+});
+check('a scene keeps its undo history across scene switches', keptUndo.canUndo && Math.abs(keptUndo.before - torusY - 2) < 1e-4 && Math.abs(keptUndo.undone - torusY) < 1e-4, JSON.stringify({ torusY, keptUndo }));
 
 // --- Sound files import as project assets, with an object playing them
 {

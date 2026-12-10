@@ -10,6 +10,11 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Changed
+
+- Each scene keeps its own undo history while the project is open: switching to another scene and back no longer
+  clears it. A prefab change made in the editor or outside still clears the histories of the scenes not shown.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added

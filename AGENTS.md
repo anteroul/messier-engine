@@ -465,7 +465,10 @@ Engine.step(dt)                         src/engine/engine.ts
   (`click` → `orbit` after a 4 px slop, `gizmo`, `pan`, `fly`), keyboard
   shortcuts, Play and the undo `History`. `editor.scene` is `engine.scene`, the
   active scene. Play runs `scene.clone()` with a fresh `History`, and Stop
-  switches back, so nothing has to be snapshotted or restored. Panels
+  switches back, so nothing has to be snapshotted or restored. Each scene has its own `History`: opening a scene
+  makes a new `Scene` (sharing the script library) and `ProjectManager` keeps the ones switched away from, live, with
+  their histories (`kept`, up to 8), since undo steps hold the live objects. A kept scene whose project data was
+  replaced since (its file changed outside) is loaded again, and a prefab change forgets them all. Panels
   (`hierarchy.ts`, `inspector.ts`) call back into `Editor`.
 
 ## Invariants (breaking these causes silent rendering bugs)

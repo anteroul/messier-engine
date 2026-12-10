@@ -1,6 +1,6 @@
 # Editor bridge for the MCP server
 
-**Status:** design, not started. Decided: scene tools on another scene switch the editor to it, there are tools that
+**Status:** step 1 (per-scene undo histories) done; the bridge itself not started. Decided: scene tools on another scene switch the editor to it, there are tools that
 drive the editor (editor-only), an editor can be paired by hand, and the bridge only listens on `127.0.0.1`. Roadmap: "Alongside: the command line and agent tools".
 
 `messier mcp` works on a project folder's files. An editor with the same folder open picks the changes up about a
