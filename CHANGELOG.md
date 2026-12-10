@@ -10,6 +10,11 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Changed
+
+- Every edit in the inspector is an undo step, not only materials and lights: cameras, rigid bodies and joints, 2D and
+  UI, audio, particles, navigation, animators, behaviour parameters and the scene's settings too.
+
 ## [0.14.1] - 2026-12-10
 
 ### Fixed
