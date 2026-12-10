@@ -12,7 +12,9 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Fixed
 
-- Material and light edits in the inspector are undo steps. A slider drag, a scrub or typing a number is one step.
+- Every edit in the inspector is an undo step: materials, lights, cameras, rigid bodies and joints, 2D and UI, audio,
+  particles, navigation, animators, behaviour parameters and the scene's settings, besides the transform. A slider drag,
+  a scrub or typing a number is one step.
 - When a tool outside the editor deletes the open scene's file (a generator rebuilding the folder, say), the editor no
   longer writes it straight back: it stays deleted until the scene changes, and a notice says so. A scene with unsaved
   changes is still written again, so they aren't lost.

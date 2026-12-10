@@ -89,8 +89,29 @@ import {
   type Projection,
   type Vec3,
   type Vec4,
+  ANIMATOR_FIELDS,
+  AUDIO_SOURCE_FIELDS,
+  BUTTON_FIELDS,
+  CAMERA_FIELDS,
+  CHARACTER_FIELDS,
+  JOINT_FIELDS,
+  LAYOUT2D_FIELDS,
   LIGHT_FIELDS,
   MATERIAL_FIELDS,
+  NAV_AGENT_FIELDS,
+  NAV_OBSTACLE_FIELDS,
+  NAV_SURFACE_FIELDS,
+  PARTICLE_FIELDS,
+  POST_FIELDS,
+  RIGID_BODY_FIELDS,
+  SHAPE2D_FIELDS,
+  SKY_FIELDS,
+  SLIDER_FIELDS,
+  STICK_FIELDS,
+  STREAMER_FIELDS,
+  TEXT2D_FIELDS,
+  TOGGLE_FIELDS,
+  WATER_FIELDS,
 } from '../engine';
 import type { Command } from './history';
 import {
@@ -336,8 +357,8 @@ export class InspectorPanel {
       if (!before || sameFields(before, after)) return;
       const apply = (values: FieldValues) => {
         writeFields(holder, values);
-        // A type or blend change shows other rows.
-        this.refresh();
+        // The panels show it (a name in the hierarchy; a type or blend change shows other rows).
+        ed.agentChanged();
       };
       const entry = { holder, label, at: now, after, command: null as unknown as Command };
       entry.command = { label: `Edit ${label}`, undo: () => apply(before), redo: () => apply(entry.after) };
@@ -376,11 +397,11 @@ export class InspectorPanel {
     );
     this.add(projectName.binding, sceneName.binding);
     const env = section('Environment');
-    const exposure = sliderRow('Exposure', () => scene.exposure, (v) => (scene.exposure = v), 0.1, 4, 0.05);
-    const shadow = numberRow('Shadows to', () => scene.shadowDistance, (v) => (scene.shadowDistance = v), { step: 5, min: 1, max: 2000 });
-    const cascades = sliderRow('Cascades', () => scene.shadowCascades, (v) => (scene.shadowCascades = v), 1, 4, 1);
+    const exposure = sliderRow('Exposure', () => scene.exposure, this.undoable(scene, ['exposure', 'shadowDistance', 'shadowCascades', 'uiHeight'], 'scene exposure', (v) => (scene.exposure = v)), 0.1, 4, 0.05);
+    const shadow = numberRow('Shadows to', () => scene.shadowDistance, this.undoable(scene, ['exposure', 'shadowDistance', 'shadowCascades', 'uiHeight'], 'scene shadows to', (v) => (scene.shadowDistance = v)), { step: 5, min: 1, max: 2000 });
+    const cascades = sliderRow('Cascades', () => scene.shadowCascades, this.undoable(scene, ['exposure', 'shadowDistance', 'shadowCascades', 'uiHeight'], 'scene cascades', (v) => (scene.shadowCascades = v)), 1, 4, 1);
     const grid = checkboxRow('Show grid', () => engine.showGrid, (v) => (engine.showGrid = v));
-    const uiHeight = numberRow('UI height', () => scene.uiHeight, (v) => (scene.uiHeight = v), { step: 10, min: 0, max: 10000, precision: 0 });
+    const uiHeight = numberRow('UI height', () => scene.uiHeight, this.undoable(scene, ['exposure', 'shadowDistance', 'shadowCascades', 'uiHeight'], 'scene ui height', (v) => (scene.uiHeight = v)), { step: 10, min: 0, max: 10000, precision: 0 });
     uiHeight.row.title = 'Screen-space 2D (HUD, UI) is laid out for a view this many pixels tall and scaled to the real one; 0: not scaled';
     env.body.append(exposure.row, shadow.row, cascades.row, grid.row, uiHeight.row);
     this.add(exposure.binding, shadow.binding, cascades.binding, grid.binding, uiHeight.binding);
@@ -388,8 +409,8 @@ export class InspectorPanel {
     const postSection = this.buildPost();
 
     const physics = section('Physics');
-    const gravity = vec3Row('Gravity', () => scene.physics.gravity, (v) => (scene.physics.gravity = v), { step: 0.1 });
-    const iterations = numberRow('Iterations', () => scene.physics.iterations, (v) => (scene.physics.iterations = Math.round(v)), { step: 1, min: 1, max: 50, precision: 0 });
+    const gravity = vec3Row('Gravity', () => scene.physics.gravity, this.undoable(scene.physics, ['gravity', 'iterations'], 'physics gravity', (v) => (scene.physics.gravity = v)), { step: 0.1 });
+    const iterations = numberRow('Iterations', () => scene.physics.iterations, this.undoable(scene.physics, ['gravity', 'iterations'], 'physics iterations', (v) => (scene.physics.iterations = Math.round(v))), { step: 1, min: 1, max: 50, precision: 0 });
     physics.body.append(gravity.row, iterations.row);
     this.add(gravity.bindings, iterations.binding);
 
@@ -412,10 +433,10 @@ export class InspectorPanel {
     const post = this.editor.scene.post;
     const s = section('Post processing');
     const items = [
-      selectRow('Antialiasing', [...ANTIALIASING_MODES], () => post.antialiasing, (v) => (post.antialiasing = v as Antialiasing)),
-      sliderRow('Bloom', () => post.bloom, (v) => (post.bloom = v), 0, 2, 0.01),
-      sliderRow('Threshold', () => post.bloomThreshold, (v) => (post.bloomThreshold = v), 0, 4, 0.05),
-      sliderRow('Scatter', () => post.bloomScatter, (v) => (post.bloomScatter = v), 0, 1, 0.01),
+      selectRow('Antialiasing', [...ANTIALIASING_MODES], () => post.antialiasing, this.undoable(post, POST_FIELDS, 'post processing antialiasing', (v) => (post.antialiasing = v as Antialiasing))),
+      sliderRow('Bloom', () => post.bloom, this.undoable(post, POST_FIELDS, 'post processing bloom', (v) => (post.bloom = v)), 0, 2, 0.01),
+      sliderRow('Threshold', () => post.bloomThreshold, this.undoable(post, POST_FIELDS, 'post processing threshold', (v) => (post.bloomThreshold = v)), 0, 4, 0.05),
+      sliderRow('Scatter', () => post.bloomScatter, this.undoable(post, POST_FIELDS, 'post processing scatter', (v) => (post.bloomScatter = v)), 0, 1, 0.01),
     ];
     items[0].row.querySelector('select')?.classList.add('post-antialiasing');
     for (const r of items) {
@@ -434,10 +455,10 @@ export class InspectorPanel {
     const sky = ed.scene.sky;
     const scene = ed.scene;
     const s = section('Sky');
-    const mode = selectRow('Sky', [...SKY_MODES], () => sky.mode, (v) => {
+    const mode = selectRow('Sky', [...SKY_MODES], () => sky.mode, this.undoable(sky, SKY_FIELDS, 'sky sky', (v) => {
       sky.mode = v as SkyMode;
       this.refresh();
-    });
+    }));
     mode.row.querySelector('select')?.classList.add('sky-mode');
     s.body.append(mode.row);
     this.add(mode.binding);
@@ -447,21 +468,21 @@ export class InspectorPanel {
         this.add(r.binding ?? [], r.bindings ?? []);
       }
     };
-    const lighting = sliderRow('Sky light ×', () => sky.lighting, (v) => (sky.lighting = v), 0, 3, 0.01);
+    const lighting = sliderRow('Sky light ×', () => sky.lighting, this.undoable(sky, SKY_FIELDS, 'sky sky light ×', (v) => (sky.lighting = v)), 0, 3, 0.01);
     if (sky.mode === 'color') {
       rows(
-        colorRow('Background', () => rgbToHex(scene.background), (hex) => (scene.background = hexToRgb(hex))),
-        colorRow('Ambient', () => linearToHex(scene.ambientColor), (hex) => (scene.ambientColor = hexToLinear(hex))),
-        sliderRow('Ambient ×', () => scene.ambientIntensity, (v) => (scene.ambientIntensity = v), 0, 2, 0.01),
+        colorRow('Background', () => rgbToHex(scene.background), this.undoable(scene, ['background', 'ambientColor', 'ambientIntensity'], 'scene background', (hex) => (scene.background = hexToRgb(hex)))),
+        colorRow('Ambient', () => linearToHex(scene.ambientColor), this.undoable(scene, ['background', 'ambientColor', 'ambientIntensity'], 'scene ambient', (hex) => (scene.ambientColor = hexToLinear(hex)))),
+        sliderRow('Ambient ×', () => scene.ambientIntensity, this.undoable(scene, ['background', 'ambientColor', 'ambientIntensity'], 'scene ambient ×', (v) => (scene.ambientIntensity = v)), 0, 2, 0.01),
       );
       s.body.append(el('p', { class: 'hint', text: 'A flat background. A gradient or image sky also lights the scene: metals reflect it.' }));
     } else if (sky.mode === 'gradient') {
       rows(
-        colorRow('Top', () => linearToHex(sky.top), (hex) => (sky.top = hexToLinear(hex))),
-        colorRow('Horizon', () => linearToHex(sky.horizon), (hex) => (sky.horizon = hexToLinear(hex))),
-        colorRow('Ground', () => linearToHex(sky.ground), (hex) => (sky.ground = hexToLinear(hex))),
-        sliderRow('Sun size', () => sky.sunSize, (v) => (sky.sunSize = v), 0, 10, 0.1),
-        sliderRow('Sun glow', () => sky.sunGlow, (v) => (sky.sunGlow = v), 0, 2, 0.01),
+        colorRow('Top', () => linearToHex(sky.top), this.undoable(sky, SKY_FIELDS, 'sky top', (hex) => (sky.top = hexToLinear(hex)))),
+        colorRow('Horizon', () => linearToHex(sky.horizon), this.undoable(sky, SKY_FIELDS, 'sky horizon', (hex) => (sky.horizon = hexToLinear(hex)))),
+        colorRow('Ground', () => linearToHex(sky.ground), this.undoable(sky, SKY_FIELDS, 'sky ground', (hex) => (sky.ground = hexToLinear(hex)))),
+        sliderRow('Sun size', () => sky.sunSize, this.undoable(sky, SKY_FIELDS, 'sky sun size', (v) => (sky.sunSize = v)), 0, 10, 0.1),
+        sliderRow('Sun glow', () => sky.sunGlow, this.undoable(sky, SKY_FIELDS, 'sky sun glow', (v) => (sky.sunGlow = v)), 0, 2, 0.01),
         lighting,
       );
       s.body.append(el('p', { class: 'hint', text: 'The sun sits opposite the shadow-casting (or first) directional light, in its color. Rotate the light to move it.' }));
@@ -479,8 +500,8 @@ export class InspectorPanel {
         el('div', { class: 'row-controls' }, [name, button('Load…', () => input.click(), 'btn btn-small sky-load'), input]),
       ]));
       rows(
-        sliderRow('Rotation', () => sky.rotation, (v) => (sky.rotation = v), 0, 360, 1),
-        numberRow('Brightness', () => sky.intensity, (v) => (sky.intensity = v), { step: 0.05, min: 0, max: 100 }),
+        sliderRow('Rotation', () => sky.rotation, this.undoable(sky, SKY_FIELDS, 'sky rotation', (v) => (sky.rotation = v)), 0, 360, 1),
+        numberRow('Brightness', () => sky.intensity, this.undoable(sky, SKY_FIELDS, 'sky brightness', (v) => (sky.intensity = v)), { step: 0.05, min: 0, max: 100 }),
         lighting,
       );
       s.body.append(el('p', {
@@ -501,18 +522,18 @@ export class InspectorPanel {
 
     // --- Object
     const general = section('Object');
-    const name = textRow('Name', () => obj.name, (v) => {
+    const name = textRow('Name', () => obj.name, this.undoable(obj, ['name', 'visible'], 'object name', (v) => {
       obj.name = v || 'GameObject';
       ed.hierarchy.markDirty();
-    });
-    const visible = checkboxRow('Visible', () => obj.visible, (v) => {
+    }));
+    const visible = checkboxRow('Visible', () => obj.visible, this.undoable(obj, ['name', 'visible'], 'object visible', (v) => {
       obj.visible = v;
       ed.hierarchy.markDirty();
-    });
+    }));
     general.body.append(name.row, visible.row);
     this.add(name.binding, visible.binding);
     if (obj.mesh) {
-      const shadows = checkboxRow('Cast shadows', () => obj.castShadows, (v) => (obj.castShadows = v));
+      const shadows = checkboxRow('Cast shadows', () => obj.castShadows, this.undoable(obj, ['castShadows'], 'object cast shadows', (v) => (obj.castShadows = v)));
       const skin = obj.mesh.skin ? `, skinned to ${obj.mesh.skin.jointCount} joints` : '';
       const morph = obj.mesh.morph?.count ? `, ${obj.mesh.morph.count} morph target${obj.mesh.morph.count > 1 ? 's' : ''}` : '';
       general.body.append(shadows.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris${skin}${morph}` }));
@@ -526,7 +547,7 @@ export class InspectorPanel {
     if (renderer && targets?.count) {
       const morphs = section('Morph Targets');
       targets.names.forEach((name, i) => {
-        const r = sliderRow(name, () => renderer.syncMorphWeights()[i] ?? 0, (v) => (renderer.syncMorphWeights()[i] = v), 0, 1, 0.01);
+        const r = sliderRow(name, () => renderer.syncMorphWeights()[i] ?? 0, this.undoable(renderer, ['morphWeights'], `morph target ${String(name).toLowerCase()}`, (v) => (renderer.syncMorphWeights()[i] = v)), 0, 1, 0.01);
         morphs.body.append(r.row);
         this.add(r.binding);
       });
@@ -755,7 +776,7 @@ export class InspectorPanel {
       ]);
       const box = el('div', { class: 'behaviour' }, [header]);
       for (const key of Object.keys(b.params)) {
-        const r = numberRow(key, () => b.params[key], (v) => (b.params[key] = v), { step: 0.1 });
+        const r = numberRow(key, () => b.params[key], this.undoable(b.params, [key], `parameter ${String(key).toLowerCase()}`, (v) => (b.params[key] = v)), { step: 0.1 });
         box.append(r.row);
         this.add(r.binding);
       }
@@ -833,24 +854,24 @@ export class InspectorPanel {
     const ed = this.editor;
     const cam = obj.camera!;
     const s = section('Camera', button('Align to view', () => ed.alignToView(obj), 'btn btn-small align-camera'));
-    const projection = selectRow('Projection', [...PROJECTIONS], () => cam.projection, (v) => {
+    const projection = selectRow('Projection', [...PROJECTIONS], () => cam.projection, this.undoable(cam, CAMERA_FIELDS, 'camera projection', (v) => {
       cam.projection = v as Projection;
       this.refresh();
-    });
+    }));
     s.body.append(projection.row);
     this.add(projection.binding);
     if (cam.projection === 'perspective') {
-      const fov = sliderRow('Field of view', () => cam.fovDeg, (v) => (cam.fovDeg = v), 5, 150, 0.5);
+      const fov = sliderRow('Field of view', () => cam.fovDeg, this.undoable(cam, CAMERA_FIELDS, 'camera field of view', (v) => (cam.fovDeg = v)), 5, 150, 0.5);
       s.body.append(fov.row);
       this.add(fov.binding);
     } else {
-      const size = numberRow('Size', () => cam.orthoSize, (v) => (cam.orthoSize = v), { step: 0.1, min: 0.01, max: 10000 });
+      const size = numberRow('Size', () => cam.orthoSize, this.undoable(cam, CAMERA_FIELDS, 'camera size', (v) => (cam.orthoSize = v)), { step: 0.1, min: 0.01, max: 10000 });
       s.body.append(size.row);
       this.add(size.binding);
     }
-    const near = numberRow('Near', () => cam.near, (v) => (cam.near = Math.min(v, cam.far * 0.999)), { step: 0.01, min: 0.001, max: 10000, precision: 3 });
-    const far = numberRow('Far', () => cam.far, (v) => (cam.far = Math.max(v, cam.near * 1.001)), { step: 1, min: 0.01, max: 100000 });
-    const priority = numberRow('Priority', () => cam.priority, (v) => (cam.priority = Math.round(v)), { step: 1, min: -1000, max: 1000, precision: 0 });
+    const near = numberRow('Near', () => cam.near, this.undoable(cam, CAMERA_FIELDS, 'camera near', (v) => (cam.near = Math.min(v, cam.far * 0.999))), { step: 0.01, min: 0.001, max: 10000, precision: 3 });
+    const far = numberRow('Far', () => cam.far, this.undoable(cam, CAMERA_FIELDS, 'camera far', (v) => (cam.far = Math.max(v, cam.near * 1.001))), { step: 1, min: 0.01, max: 100000 });
+    const priority = numberRow('Priority', () => cam.priority, this.undoable(cam, CAMERA_FIELDS, 'camera priority', (v) => (cam.priority = Math.round(v))), { step: 1, min: -1000, max: 1000, precision: 0 });
     s.body.append(near.row, far.row, priority.row);
     this.add(near.binding, far.binding, priority.binding);
     const state = el('p', { class: 'hint camera-status' });
@@ -872,15 +893,15 @@ export class InspectorPanel {
 
   /** Space, anchor and order rows shared by Shape2D and Text2D. */
   private placement2D(r: Renderer2D, body: HTMLElement): void {
-    const space = selectRow('Space', [...SPACES_2D], () => r.space, (v) => {
+    const space = selectRow('Space', [...SPACES_2D], () => r.space, this.undoable(r, ['space', 'order', 'anchor'], '2D space', (v) => {
       r.space = v as Space2D;
       this.refresh();
-    });
-    const order = numberRow('Order', () => r.order, (v) => (r.order = Math.round(v)), { step: 1, min: -1000, max: 1000, precision: 0 });
+    }));
+    const order = numberRow('Order', () => r.order, this.undoable(r, ['space', 'order', 'anchor'], '2D order', (v) => (r.order = Math.round(v))), { step: 1, min: -1000, max: 1000, precision: 0 });
     body.append(space.row);
     this.add(space.binding);
     if (r.space === 'screen') {
-      const anchor = selectRow('Anchor', [...ANCHORS_2D], () => r.anchor, (v) => (r.anchor = v as Anchor2D));
+      const anchor = selectRow('Anchor', [...ANCHORS_2D], () => r.anchor, this.undoable(r, ['space', 'order', 'anchor'], '2D anchor', (v) => (r.anchor = v as Anchor2D)));
       body.append(anchor.row);
       this.add(anchor.binding);
     }
@@ -899,37 +920,37 @@ export class InspectorPanel {
 
   private buildShape2D(sh: Shape2D): HTMLElement {
     const s = section('Shape 2D');
-    const kind = selectRow('Shape', [...SHAPE_KINDS_2D], () => sh.shape, (v) => {
+    const kind = selectRow('Shape', [...SHAPE_KINDS_2D], () => sh.shape, this.undoable(sh, SHAPE2D_FIELDS, 'shape shape', (v) => {
       sh.shape = v as ShapeKind2D;
       this.refresh();
-    });
+    }));
     s.body.append(kind.row);
     this.add(kind.binding);
     this.placement2D(sh, s.body);
     const unit = sh.space === 'screen' ? 1 : 0.05;
     if (sh.shape !== 'path') {
-      const width = numberRow('Width', () => sh.width, (v) => (sh.width = v), { step: unit, min: 0 });
-      const height = numberRow('Height', () => sh.height, (v) => (sh.height = v), { step: unit, min: 0 });
+      const width = numberRow('Width', () => sh.width, this.undoable(sh, SHAPE2D_FIELDS, 'shape width', (v) => (sh.width = v)), { step: unit, min: 0 });
+      const height = numberRow('Height', () => sh.height, this.undoable(sh, SHAPE2D_FIELDS, 'shape height', (v) => (sh.height = v)), { step: unit, min: 0 });
       s.body.append(width.row, height.row);
       this.add(width.binding, height.binding);
     }
     if (sh.shape === 'rectangle') {
-      const radius = numberRow('Corner radius', () => sh.cornerRadius, (v) => (sh.cornerRadius = v), { step: unit, min: 0 });
+      const radius = numberRow('Corner radius', () => sh.cornerRadius, this.undoable(sh, SHAPE2D_FIELDS, 'shape corner radius', (v) => (sh.cornerRadius = v)), { step: unit, min: 0 });
       s.body.append(radius.row);
       this.add(radius.binding);
     } else if (sh.shape === 'polygon') {
-      const sides = numberRow('Sides', () => sh.sides, (v) => (sh.sides = Math.max(3, Math.round(v))), { step: 1, min: 3, max: 64, precision: 0 });
+      const sides = numberRow('Sides', () => sh.sides, this.undoable(sh, SHAPE2D_FIELDS, 'shape sides', (v) => (sh.sides = Math.max(3, Math.round(v)))), { step: 1, min: 3, max: 64, precision: 0 });
       s.body.append(sides.row);
       this.add(sides.binding);
     } else if (sh.shape === 'path') {
-      const closed = checkboxRow('Closed', () => sh.closed, (v) => (sh.closed = v));
+      const closed = checkboxRow('Closed', () => sh.closed, this.undoable(sh, SHAPE2D_FIELDS, 'shape closed', (v) => (sh.closed = v)));
       s.body.append(closed.row, el('p', { class: 'hint', text: `${sh.points.length >> 1} points. Set \`points\` (flat x, y list) from a script.` }));
       this.add(closed.binding);
     }
-    const filled = checkboxRow('Filled', () => sh.filled, (v) => (sh.filled = v));
-    const fill = rgbaRow('Fill color', () => sh.fillColor, (c) => (sh.fillColor = c));
-    const strokeWidth = numberRow('Outline width', () => sh.strokeWidth, (v) => (sh.strokeWidth = v), { step: unit / 5, min: 0 });
-    const stroke = rgbaRow('Outline color', () => sh.strokeColor, (c) => (sh.strokeColor = c));
+    const filled = checkboxRow('Filled', () => sh.filled, this.undoable(sh, SHAPE2D_FIELDS, 'shape filled', (v) => (sh.filled = v)));
+    const fill = rgbaRow('Fill color', () => sh.fillColor, this.undoable(sh, SHAPE2D_FIELDS, 'shape fill color', (c) => (sh.fillColor = c)));
+    const strokeWidth = numberRow('Outline width', () => sh.strokeWidth, this.undoable(sh, SHAPE2D_FIELDS, 'shape outline width', (v) => (sh.strokeWidth = v)), { step: unit / 5, min: 0 });
+    const stroke = rgbaRow('Outline color', () => sh.strokeColor, this.undoable(sh, SHAPE2D_FIELDS, 'shape outline color', (c) => (sh.strokeColor = c)));
     s.body.append(filled.row, fill.row, strokeWidth.row, stroke.row, this.hint2D(sh));
     this.add(filled.binding, fill.bindings, strokeWidth.binding, stroke.bindings);
     return s.root;
@@ -937,21 +958,21 @@ export class InspectorPanel {
 
   private buildText2D(t: Text2D): HTMLElement {
     const s = section('Text 2D');
-    const text = textAreaRow('Text', () => t.text, (v) => (t.text = v));
+    const text = textAreaRow('Text', () => t.text, this.undoable(t, TEXT2D_FIELDS, 'text text', (v) => (t.text = v)));
     s.body.append(text.row);
     this.add(text.binding);
     this.placement2D(t, s.body);
     const unit = t.space === 'screen' ? 1 : 0.05;
-    const size = numberRow('Font size', () => t.fontSize, (v) => (t.fontSize = v), { step: unit, min: 0 });
-    const font = textRow('Font', () => t.fontFamily, (v) => (t.fontFamily = v.trim() || 'sans-serif'));
-    const bold = checkboxRow('Bold', () => t.bold, (v) => (t.bold = v));
-    const color = rgbaRow('Color', () => t.color, (c) => (t.color = c));
-    const align = selectRow('Align', [...TEXT_ALIGNS], () => t.align, (v) => (t.align = v as TextAlign));
-    const vAlign = selectRow('Vertical align', [...TEXT_BASELINES], () => t.verticalAlign, (v) => (t.verticalAlign = v as TextBaseline));
-    const lineHeight = numberRow('Line height', () => t.lineHeight, (v) => (t.lineHeight = v), { step: 0.05, min: 0.1, max: 10 });
-    const maxWidth = numberRow('Wrap width', () => t.maxWidth, (v) => (t.maxWidth = v), { step: unit * 10, min: 0 });
-    const outline = numberRow('Outline width', () => t.outlineWidth, (v) => (t.outlineWidth = v), { step: unit / 5, min: 0 });
-    const outlineColor = rgbaRow('Outline color', () => t.outlineColor, (c) => (t.outlineColor = c));
+    const size = numberRow('Font size', () => t.fontSize, this.undoable(t, TEXT2D_FIELDS, 'text font size', (v) => (t.fontSize = v)), { step: unit, min: 0 });
+    const font = textRow('Font', () => t.fontFamily, this.undoable(t, TEXT2D_FIELDS, 'text font', (v) => (t.fontFamily = v.trim() || 'sans-serif')));
+    const bold = checkboxRow('Bold', () => t.bold, this.undoable(t, TEXT2D_FIELDS, 'text bold', (v) => (t.bold = v)));
+    const color = rgbaRow('Color', () => t.color, this.undoable(t, TEXT2D_FIELDS, 'text color', (c) => (t.color = c)));
+    const align = selectRow('Align', [...TEXT_ALIGNS], () => t.align, this.undoable(t, TEXT2D_FIELDS, 'text align', (v) => (t.align = v as TextAlign)));
+    const vAlign = selectRow('Vertical align', [...TEXT_BASELINES], () => t.verticalAlign, this.undoable(t, TEXT2D_FIELDS, 'text vertical align', (v) => (t.verticalAlign = v as TextBaseline)));
+    const lineHeight = numberRow('Line height', () => t.lineHeight, this.undoable(t, TEXT2D_FIELDS, 'text line height', (v) => (t.lineHeight = v)), { step: 0.05, min: 0.1, max: 10 });
+    const maxWidth = numberRow('Wrap width', () => t.maxWidth, this.undoable(t, TEXT2D_FIELDS, 'text wrap width', (v) => (t.maxWidth = v)), { step: unit * 10, min: 0 });
+    const outline = numberRow('Outline width', () => t.outlineWidth, this.undoable(t, TEXT2D_FIELDS, 'text outline width', (v) => (t.outlineWidth = v)), { step: unit / 5, min: 0 });
+    const outlineColor = rgbaRow('Outline color', () => t.outlineColor, this.undoable(t, TEXT2D_FIELDS, 'text outline color', (c) => (t.outlineColor = c)));
     s.body.append(size.row, font.row, bold.row, color.row, align.row, vAlign.row, lineHeight.row, maxWidth.row, outline.row, outlineColor.row, this.hint2D(t));
     this.add(size.binding, font.binding, bold.binding, color.bindings, align.binding, vAlign.binding, lineHeight.binding, maxWidth.binding, outline.binding, outlineColor.bindings);
     return s.root;
@@ -960,7 +981,7 @@ export class InspectorPanel {
   /** Rows every UI widget has: placement, and whether it takes input. */
   private widgetRows(w: Button | Toggle | Slider | VirtualStick, body: HTMLElement): void {
     this.placement2D(w, body);
-    const on = checkboxRow('Interactable', () => w.interactable, (v) => (w.interactable = v));
+    const on = checkboxRow('Interactable', () => w.interactable, this.undoable(w, ['interactable'], 'widget interactable', (v) => (w.interactable = v)));
     body.append(on.row);
     this.add(on.binding);
   }
@@ -968,15 +989,15 @@ export class InspectorPanel {
   private buildButton(b: Button): HTMLElement {
     const s = section('Button');
     this.widgetRows(b, s.body);
-    const text = textRow('Text', () => b.text, (v) => (b.text = v));
-    const size = numberRow('Font size', () => b.fontSize, (v) => (b.fontSize = v), { step: 1, min: 1 });
-    const bold = checkboxRow('Bold', () => b.bold, (v) => (b.bold = v));
-    const width = numberRow('Width', () => b.width, (v) => (b.width = v), { step: 1, min: 0 });
-    const height = numberRow('Height', () => b.height, (v) => (b.height = v), { step: 1, min: 0 });
-    const radius = numberRow('Corner radius', () => b.cornerRadius, (v) => (b.cornerRadius = v), { step: 1, min: 0 });
-    const color = rgbaRow('Color', () => b.color, (c) => (b.color = c));
-    const textColor = rgbaRow('Text color', () => b.textColor, (c) => (b.textColor = c));
-    const action = textRow('Action', () => b.action, (v) => (b.action = v.trim()));
+    const text = textRow('Text', () => b.text, this.undoable(b, BUTTON_FIELDS, 'button text', (v) => (b.text = v)));
+    const size = numberRow('Font size', () => b.fontSize, this.undoable(b, BUTTON_FIELDS, 'button font size', (v) => (b.fontSize = v)), { step: 1, min: 1 });
+    const bold = checkboxRow('Bold', () => b.bold, this.undoable(b, BUTTON_FIELDS, 'button bold', (v) => (b.bold = v)));
+    const width = numberRow('Width', () => b.width, this.undoable(b, BUTTON_FIELDS, 'button width', (v) => (b.width = v)), { step: 1, min: 0 });
+    const height = numberRow('Height', () => b.height, this.undoable(b, BUTTON_FIELDS, 'button height', (v) => (b.height = v)), { step: 1, min: 0 });
+    const radius = numberRow('Corner radius', () => b.cornerRadius, this.undoable(b, BUTTON_FIELDS, 'button corner radius', (v) => (b.cornerRadius = v)), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => b.color, this.undoable(b, BUTTON_FIELDS, 'button color', (c) => (b.color = c)));
+    const textColor = rgbaRow('Text color', () => b.textColor, this.undoable(b, BUTTON_FIELDS, 'button text color', (c) => (b.textColor = c)));
+    const action = textRow('Action', () => b.action, this.undoable(b, BUTTON_FIELDS, 'button action', (v) => (b.action = v.trim())));
     action.row.title = 'An input action the button holds while pressed, for on-screen controls (☰ → Input… lists them)';
     s.body.append(text.row, size.row, bold.row, width.row, height.row, radius.row, color.row, textColor.row, action.row);
     this.add(text.binding, size.binding, bold.binding, width.binding, height.binding, radius.binding, color.bindings, textColor.bindings, action.binding);
@@ -987,14 +1008,14 @@ export class InspectorPanel {
   private buildToggle(t: Toggle): HTMLElement {
     const s = section('Toggle');
     this.widgetRows(t, s.body);
-    const text = textRow('Text', () => t.text, (v) => (t.text = v));
-    const checked = checkboxRow('Checked', () => t.checked, (v) => (t.checked = v));
-    const size = numberRow('Font size', () => t.fontSize, (v) => (t.fontSize = v), { step: 1, min: 1 });
-    const width = numberRow('Width', () => t.width, (v) => (t.width = v), { step: 1, min: 0 });
-    const height = numberRow('Height', () => t.height, (v) => (t.height = v), { step: 1, min: 0 });
-    const color = rgbaRow('Color', () => t.color, (c) => (t.color = c));
-    const textColor = rgbaRow('Text color', () => t.textColor, (c) => (t.textColor = c));
-    const check = rgbaRow('Check color', () => t.checkColor, (c) => (t.checkColor = c));
+    const text = textRow('Text', () => t.text, this.undoable(t, TOGGLE_FIELDS, 'toggle text', (v) => (t.text = v)));
+    const checked = checkboxRow('Checked', () => t.checked, this.undoable(t, TOGGLE_FIELDS, 'toggle checked', (v) => (t.checked = v)));
+    const size = numberRow('Font size', () => t.fontSize, this.undoable(t, TOGGLE_FIELDS, 'toggle font size', (v) => (t.fontSize = v)), { step: 1, min: 1 });
+    const width = numberRow('Width', () => t.width, this.undoable(t, TOGGLE_FIELDS, 'toggle width', (v) => (t.width = v)), { step: 1, min: 0 });
+    const height = numberRow('Height', () => t.height, this.undoable(t, TOGGLE_FIELDS, 'toggle height', (v) => (t.height = v)), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => t.color, this.undoable(t, TOGGLE_FIELDS, 'toggle color', (c) => (t.color = c)));
+    const textColor = rgbaRow('Text color', () => t.textColor, this.undoable(t, TOGGLE_FIELDS, 'toggle text color', (c) => (t.textColor = c)));
+    const check = rgbaRow('Check color', () => t.checkColor, this.undoable(t, TOGGLE_FIELDS, 'toggle check color', (c) => (t.checkColor = c)));
     s.body.append(text.row, checked.row, size.row, width.row, height.row, color.row, textColor.row, check.row);
     this.add(text.binding, checked.binding, size.binding, width.binding, height.binding, color.bindings, textColor.bindings, check.bindings);
     return s.root;
@@ -1003,15 +1024,15 @@ export class InspectorPanel {
   private buildSlider(sl: Slider): HTMLElement {
     const s = section('Slider');
     this.widgetRows(sl, s.body);
-    const value = numberRow('Value', () => sl.value, (v) => (sl.value = v), { step: 0.01 });
-    const min = numberRow('Min', () => sl.min, (v) => (sl.min = v), { step: 0.1 });
-    const max = numberRow('Max', () => sl.max, (v) => (sl.max = v), { step: 0.1 });
-    const step = numberRow('Step', () => sl.step, (v) => (sl.step = v), { step: 0.01, min: 0 });
-    const width = numberRow('Width', () => sl.width, (v) => (sl.width = v), { step: 1, min: 0 });
-    const height = numberRow('Height', () => sl.height, (v) => (sl.height = v), { step: 1, min: 0 });
-    const color = rgbaRow('Color', () => sl.color, (c) => (sl.color = c));
-    const fill = rgbaRow('Fill color', () => sl.fillColor, (c) => (sl.fillColor = c));
-    const handle = rgbaRow('Handle color', () => sl.handleColor, (c) => (sl.handleColor = c));
+    const value = numberRow('Value', () => sl.value, this.undoable(sl, SLIDER_FIELDS, 'slider value', (v) => (sl.value = v)), { step: 0.01 });
+    const min = numberRow('Min', () => sl.min, this.undoable(sl, SLIDER_FIELDS, 'slider min', (v) => (sl.min = v)), { step: 0.1 });
+    const max = numberRow('Max', () => sl.max, this.undoable(sl, SLIDER_FIELDS, 'slider max', (v) => (sl.max = v)), { step: 0.1 });
+    const step = numberRow('Step', () => sl.step, this.undoable(sl, SLIDER_FIELDS, 'slider step', (v) => (sl.step = v)), { step: 0.01, min: 0 });
+    const width = numberRow('Width', () => sl.width, this.undoable(sl, SLIDER_FIELDS, 'slider width', (v) => (sl.width = v)), { step: 1, min: 0 });
+    const height = numberRow('Height', () => sl.height, this.undoable(sl, SLIDER_FIELDS, 'slider height', (v) => (sl.height = v)), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => sl.color, this.undoable(sl, SLIDER_FIELDS, 'slider color', (c) => (sl.color = c)));
+    const fill = rgbaRow('Fill color', () => sl.fillColor, this.undoable(sl, SLIDER_FIELDS, 'slider fill color', (c) => (sl.fillColor = c)));
+    const handle = rgbaRow('Handle color', () => sl.handleColor, this.undoable(sl, SLIDER_FIELDS, 'slider handle color', (c) => (sl.handleColor = c)));
     s.body.append(value.row, min.row, max.row, step.row, width.row, height.row, color.row, fill.row, handle.row);
     this.add(value.binding, min.binding, max.binding, step.binding, width.binding, height.binding, color.bindings, fill.bindings, handle.bindings);
     s.body.append(el('p', { class: 'hint', text: 'Not interactable, it is a progress or health bar: set value from a script.' }));
@@ -1021,10 +1042,10 @@ export class InspectorPanel {
   private buildStick(st: VirtualStick): HTMLElement {
     const s = section('Virtual Stick');
     this.widgetRows(st, s.body);
-    const radius = numberRow('Radius', () => st.radius, (v) => (st.radius = v), { step: 1, min: 0 });
-    const action = textRow('Action', () => st.action, (v) => (st.action = v.trim()));
-    const color = rgbaRow('Color', () => st.color, (c) => (st.color = c));
-    const knob = rgbaRow('Knob color', () => st.knobColor, (c) => (st.knobColor = c));
+    const radius = numberRow('Radius', () => st.radius, this.undoable(st, STICK_FIELDS, 'stick radius', (v) => (st.radius = v)), { step: 1, min: 0 });
+    const action = textRow('Action', () => st.action, this.undoable(st, STICK_FIELDS, 'stick action', (v) => (st.action = v.trim())));
+    const color = rgbaRow('Color', () => st.color, this.undoable(st, STICK_FIELDS, 'stick color', (c) => (st.color = c)));
+    const knob = rgbaRow('Knob color', () => st.knobColor, this.undoable(st, STICK_FIELDS, 'stick knob color', (c) => (st.knobColor = c)));
     s.body.append(radius.row, action.row, color.row, knob.row);
     this.add(radius.binding, action.binding, color.bindings, knob.bindings);
     s.body.append(el('p', { class: 'hint', text: 'Dragging it presses its action (a vector such as move) by how far it is pushed, for touch screens.' }));
@@ -1036,22 +1057,22 @@ export class InspectorPanel {
     const bake = button('Bake', () => ed.bakeNavMesh(ns), 'btn btn-small');
     bake.title = 'Bake it now (the viewport shows it while it is selected; the game bakes again when it starts)';
     const s = section('NavMesh Surface', el('span', { class: 'group' }, [bake, button('✕', () => ed.setNavComponent(obj, 'surface', false), 'btn btn-small')]));
-    const type = textRow('Agent type', () => ns.agentType, (v) => (ns.agentType = v.trim()));
+    const type = textRow('Agent type', () => ns.agentType, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface agent type', (v) => (ns.agentType = v.trim())));
     type.row.title = 'Agents (and queries) of this type walk on it; empty is the default type';
-    const radius = numberRow('Agent radius', () => ns.agentRadius, (v) => (ns.agentRadius = v), { step: 0.05, min: 0 });
+    const radius = numberRow('Agent radius', () => ns.agentRadius, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface agent radius', (v) => (ns.agentRadius = v)), { step: 0.05, min: 0 });
     radius.row.title = 'How far agents keep from walls and edges';
-    const height = numberRow('Agent height', () => ns.agentHeight, (v) => (ns.agentHeight = v), { step: 0.1, min: 0.05 });
+    const height = numberRow('Agent height', () => ns.agentHeight, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface agent height', (v) => (ns.agentHeight = v)), { step: 0.1, min: 0.05 });
     height.row.title = 'Headroom agents need';
-    const slope = numberRow('Max slope °', () => ns.maxSlope, (v) => (ns.maxSlope = v), { step: 1, min: 0, max: 89 });
-    const step = numberRow('Step height', () => ns.stepHeight, (v) => (ns.stepHeight = v), { step: 0.05, min: 0 });
+    const slope = numberRow('Max slope °', () => ns.maxSlope, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface max slope °', (v) => (ns.maxSlope = v)), { step: 1, min: 0, max: 89 });
+    const step = numberRow('Step height', () => ns.stepHeight, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface step height', (v) => (ns.stepHeight = v)), { step: 0.05, min: 0 });
     step.row.title = 'Highest step agents climb';
-    const cell = numberRow('Cell size', () => ns.cellSize, (v) => (ns.cellSize = v), { step: 0.05, min: 0.01, max: 10 });
+    const cell = numberRow('Cell size', () => ns.cellSize, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface cell size', (v) => (ns.cellSize = v)), { step: 0.05, min: 0.01, max: 10 });
     cell.row.title = 'Width of the voxels the scene is measured in: smaller follows the geometry closer and bakes slower';
-    const cellH = numberRow('Cell height', () => ns.cellHeight, (v) => (ns.cellHeight = v), { step: 0.05, min: 0.01, max: 10 });
-    const island = numberRow('Min area m²', () => ns.minIslandArea, (v) => (ns.minIslandArea = v), { step: 0.5, min: 0 });
+    const cellH = numberRow('Cell height', () => ns.cellHeight, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface cell height', (v) => (ns.cellHeight = v)), { step: 0.05, min: 0.01, max: 10 });
+    const island = numberRow('Min area m²', () => ns.minIslandArea, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface min area m²', (v) => (ns.minIslandArea = v)), { step: 0.5, min: 0 });
     island.row.title = 'Walkable areas smaller than this are dropped: tops of props, gaps between them';
-    const geometry = selectRow('Bake from', [...NAV_GEOMETRIES], () => ns.geometry, (v) => (ns.geometry = v as NavGeometry), (o) => (o === 'meshes' ? 'Meshes' : 'Static colliders'));
-    const include = selectRow('Include', [...NAV_INCLUDES], () => ns.include, (v) => (ns.include = v as NavInclude), (o) => (o === 'scene' ? 'The whole scene' : 'This object and its children'));
+    const geometry = selectRow('Bake from', [...NAV_GEOMETRIES], () => ns.geometry, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface bake from', (v) => (ns.geometry = v as NavGeometry)), (o) => (o === 'meshes' ? 'Meshes' : 'Static colliders'));
+    const include = selectRow('Include', [...NAV_INCLUDES], () => ns.include, this.undoable(ns, NAV_SURFACE_FIELDS, 'navmesh surface include', (v) => (ns.include = v as NavInclude)), (o) => (o === 'scene' ? 'The whole scene' : 'This object and its children'));
     s.body.append(type.row, radius.row, height.row, slope.row, step.row, cell.row, cellH.row, island.row, geometry.row, include.row);
     this.add(type.binding, radius.binding, height.binding, slope.binding, step.binding, cell.binding, cellH.binding, island.binding, geometry.binding, include.binding);
     const stats = el('p', { class: 'hint nav-stats' });
@@ -1082,24 +1103,24 @@ export class InspectorPanel {
   private buildNavAgent(obj: GameObject, a: NavMeshAgent): HTMLElement {
     const ed = this.editor;
     const s = section('NavMesh Agent', button('✕', () => ed.setNavComponent(obj, 'agent', false), 'btn btn-small'));
-    const type = textRow('Agent type', () => a.agentType, (v) => (a.agentType = v.trim()));
+    const type = textRow('Agent type', () => a.agentType, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent agent type', (v) => (a.agentType = v.trim())));
     type.row.title = 'It walks on the NavMesh Surface of this type';
-    const speed = numberRow('Speed', () => a.speed, (v) => (a.speed = v), { step: 0.1, min: 0 });
-    const accel = numberRow('Acceleration', () => a.acceleration, (v) => (a.acceleration = v), { step: 0.5, min: 0 });
-    const turn = numberRow('Angular speed', () => a.angularSpeed, (v) => (a.angularSpeed = v), { step: 10, min: 0 });
+    const speed = numberRow('Speed', () => a.speed, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent speed', (v) => (a.speed = v)), { step: 0.1, min: 0 });
+    const accel = numberRow('Acceleration', () => a.acceleration, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent acceleration', (v) => (a.acceleration = v)), { step: 0.5, min: 0 });
+    const turn = numberRow('Angular speed', () => a.angularSpeed, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent angular speed', (v) => (a.angularSpeed = v)), { step: 10, min: 0 });
     turn.row.title = 'Degrees per second';
-    const stop = numberRow('Stopping distance', () => a.stoppingDistance, (v) => (a.stoppingDistance = v), { step: 0.05, min: 0 });
-    const brake = checkboxRow('Auto braking', () => a.autoBraking, (v) => (a.autoBraking = v));
+    const stop = numberRow('Stopping distance', () => a.stoppingDistance, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent stopping distance', (v) => (a.stoppingDistance = v)), { step: 0.05, min: 0 });
+    const brake = checkboxRow('Auto braking', () => a.autoBraking, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent auto braking', (v) => (a.autoBraking = v)));
     brake.row.title = 'Slows down to stop at its destination (off: arrives at speed, for waypoints)';
-    const pos = checkboxRow('Update position', () => a.updatePosition, (v) => (a.updatePosition = v));
+    const pos = checkboxRow('Update position', () => a.updatePosition, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent update position', (v) => (a.updatePosition = v)));
     pos.row.title = 'Moves its object (off: scripts read nextPosition and move it)';
-    const rot = checkboxRow('Update rotation', () => a.updateRotation, (v) => (a.updateRotation = v));
+    const rot = checkboxRow('Update rotation', () => a.updateRotation, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent update rotation', (v) => (a.updateRotation = v)));
     rot.row.title = 'Turns its object (local −Z) toward where it goes';
-    const avoid = checkboxRow('Avoidance', () => a.avoidance, (v) => (a.avoidance = v));
+    const avoid = checkboxRow('Avoidance', () => a.avoidance, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent avoidance', (v) => (a.avoidance = v)));
     avoid.row.title = "Steers round other agents and obstacles that don't carve";
-    const priority = numberRow('Priority', () => a.avoidancePriority, (v) => (a.avoidancePriority = Math.round(v)), { step: 1, min: 0, max: 99 });
+    const priority = numberRow('Priority', () => a.avoidancePriority, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent priority', (v) => (a.avoidancePriority = Math.round(v))), { step: 1, min: 0, max: 99 });
     priority.row.title = 'Lower matters more: others give way to it';
-    const offset = numberRow('Base offset', () => a.baseOffset, (v) => (a.baseOffset = v), { step: 0.05 });
+    const offset = numberRow('Base offset', () => a.baseOffset, this.undoable(a, NAV_AGENT_FIELDS, 'navmesh agent base offset', (v) => (a.baseOffset = v)), { step: 0.05 });
     offset.row.title = 'How far above the navmesh its object stands (half the height of a model centered on its object)';
     s.body.append(type.row, speed.row, accel.row, turn.row, stop.row, brake.row, pos.row, rot.row, avoid.row, priority.row, offset.row);
     this.add(type.binding, speed.binding, accel.binding, turn.binding, stop.binding, brake.binding, pos.binding, rot.binding, avoid.binding, priority.binding, offset.binding);
@@ -1110,11 +1131,11 @@ export class InspectorPanel {
   private buildNavObstacle(obj: GameObject, o: NavMeshObstacle): HTMLElement {
     const ed = this.editor;
     const s = section('NavMesh Obstacle', button('✕', () => ed.setNavComponent(obj, 'obstacle', false), 'btn btn-small'));
-    const shape = selectRow('Shape', [...NAV_OBSTACLE_SHAPES], () => o.shape, (v) => (o.shape = v as NavObstacleShape), (v) => (v === 'box' ? 'Box' : 'Cylinder'));
-    const center = vec3Row('Center', () => o.center, (v) => (o.center = v), { step: 0.05 });
-    const size = vec3Row('Size', () => o.size, (v) => (o.size = v.map((c) => Math.max(0, c)) as typeof v), { step: 0.1 });
+    const shape = selectRow('Shape', [...NAV_OBSTACLE_SHAPES], () => o.shape, this.undoable(o, NAV_OBSTACLE_FIELDS, 'navmesh obstacle shape', (v) => (o.shape = v as NavObstacleShape)), (v) => (v === 'box' ? 'Box' : 'Cylinder'));
+    const center = vec3Row('Center', () => o.center, this.undoable(o, NAV_OBSTACLE_FIELDS, 'navmesh obstacle center', (v) => (o.center = v)), { step: 0.05 });
+    const size = vec3Row('Size', () => o.size, this.undoable(o, NAV_OBSTACLE_FIELDS, 'navmesh obstacle size', (v) => (o.size = v.map((c) => Math.max(0, c)) as typeof v)), { step: 0.1 });
     size.row.title = 'Box: its size; cylinder: diameter (x) and height (y)';
-    const carve = checkboxRow('Carve', () => o.carve, (v) => (o.carve = v));
+    const carve = checkboxRow('Carve', () => o.carve, this.undoable(o, NAV_OBSTACLE_FIELDS, 'navmesh obstacle carve', (v) => (o.carve = v)));
     carve.row.title = 'Cut out of the navmesh, again when it moves (off: agents steer round it)';
     s.body.append(shape.row, center.row, size.row, carve.row);
     this.add(shape.binding, center.bindings, size.bindings, carve.binding);
@@ -1128,9 +1149,9 @@ export class InspectorPanel {
     const names = ed.project.project.scenes.map((sc) => sc.name);
     // A name that isn't a scene (renamed, or typed by hand) stays listed, so it's visible.
     const options = [...new Set(['', ...names, st.sceneName])];
-    const scene = selectRow('Scene', options, () => st.sceneName, (v) => (st.sceneName = v), (o) => o || '(none)');
-    const radius = numberRow('Radius', () => st.radius, (v) => (st.radius = v), { step: 1, min: 0 });
-    const target = textRow('Target', () => st.target, (v) => (st.target = v.trim()));
+    const scene = selectRow('Scene', options, () => st.sceneName, this.undoable(st, STREAMER_FIELDS, 'scene streamer scene', (v) => (st.sceneName = v)), (o) => o || '(none)');
+    const radius = numberRow('Radius', () => st.radius, this.undoable(st, STREAMER_FIELDS, 'scene streamer radius', (v) => (st.radius = v)), { step: 1, min: 0 });
+    const target = textRow('Target', () => st.target, this.undoable(st, STREAMER_FIELDS, 'scene streamer target', (v) => (st.target = v.trim())));
     target.row.title = 'The object whose distance counts, by name (the player); empty: the active camera';
     s.body.append(scene.row, radius.row, target.row);
     this.add(scene.binding, radius.binding, target.binding);
@@ -1148,9 +1169,9 @@ export class InspectorPanel {
 
   private buildLayout(l: Layout2D): HTMLElement {
     const s = section('Layout 2D');
-    const direction = selectRow('Direction', [...LAYOUT_DIRECTIONS], () => l.direction, (v) => (l.direction = v as LayoutDirection));
-    const spacing = numberRow('Spacing', () => l.spacing, (v) => (l.spacing = v), { step: 1 });
-    const align = selectRow('Align', [...LAYOUT_ALIGNS], () => l.align, (v) => (l.align = v as LayoutAlign));
+    const direction = selectRow('Direction', [...LAYOUT_DIRECTIONS], () => l.direction, this.undoable(l, LAYOUT2D_FIELDS, 'layout direction', (v) => (l.direction = v as LayoutDirection)));
+    const spacing = numberRow('Spacing', () => l.spacing, this.undoable(l, LAYOUT2D_FIELDS, 'layout spacing', (v) => (l.spacing = v)), { step: 1 });
+    const align = selectRow('Align', [...LAYOUT_ALIGNS], () => l.align, this.undoable(l, LAYOUT2D_FIELDS, 'layout align', (v) => (l.align = v as LayoutAlign)));
     s.body.append(direction.row, spacing.row, align.row);
     this.add(direction.binding, spacing.binding, align.binding);
     s.body.append(el('p', { class: 'hint', text: "Stacks this object's 2D children, centered on it; it sets their positions." }));
@@ -1200,23 +1221,23 @@ export class InspectorPanel {
       controls.push(vary);
     }
     const clipRow = el('div', { class: 'row' }, [el('label', { class: 'row-label', text: 'Clip' }), el('div', { class: 'row-controls' }, controls)]);
-    const volume = sliderRow('Volume', () => src.volume, (v) => (src.volume = v), 0, 2, 0.01);
-    const pitch = sliderRow('Pitch', () => src.pitch, (v) => (src.pitch = v), 0.25, 4, 0.01);
-    const loop = checkboxRow('Loop', () => src.loop, (v) => (src.loop = v));
-    const onStart = checkboxRow('Play on start', () => src.playOnStart, (v) => (src.playOnStart = v));
-    const spatial = checkboxRow('Spatial', () => src.spatial, (v) => {
+    const volume = sliderRow('Volume', () => src.volume, this.undoable(src, [...AUDIO_SOURCE_FIELDS, 'bus'], 'audio source volume', (v) => (src.volume = v)), 0, 2, 0.01);
+    const pitch = sliderRow('Pitch', () => src.pitch, this.undoable(src, [...AUDIO_SOURCE_FIELDS, 'bus'], 'audio source pitch', (v) => (src.pitch = v)), 0.25, 4, 0.01);
+    const loop = checkboxRow('Loop', () => src.loop, this.undoable(src, [...AUDIO_SOURCE_FIELDS, 'bus'], 'audio source loop', (v) => (src.loop = v)));
+    const onStart = checkboxRow('Play on start', () => src.playOnStart, this.undoable(src, [...AUDIO_SOURCE_FIELDS, 'bus'], 'audio source play on start', (v) => (src.playOnStart = v)));
+    const spatial = checkboxRow('Spatial', () => src.spatial, this.undoable(src, [...AUDIO_SOURCE_FIELDS, 'bus'], 'audio source spatial', (v) => {
       src.spatial = v;
       this.refresh();
-    });
+    }));
     // The project's buses (☰ → Audio Mixer…); a name that isn't set up stays listed, so it's visible.
     const busNames = [...new Set(['', ...ed.project.project.audio.buses.map((b) => b.name), src.bus])];
-    const bus = selectRow('Bus', busNames, () => src.bus, (v) => (src.bus = v), (o) => o || 'Master');
+    const bus = selectRow('Bus', busNames, () => src.bus, this.undoable(src, [...AUDIO_SOURCE_FIELDS, 'bus'], 'audio source bus', (v) => (src.bus = v)), (o) => o || 'Master');
     bus.row.title = 'The mixer bus it plays through (☰ → Audio Mixer… sets their volumes)';
     s.body.append(clipRow, volume.row, pitch.row, loop.row, onStart.row, spatial.row, bus.row);
     this.add(volume.binding, pitch.binding, loop.binding, onStart.binding, spatial.binding, bus.binding);
     if (src.spatial) {
-      const min = numberRow('Min distance', () => src.minDistance, (v) => (src.minDistance = Math.min(v, src.maxDistance)), { step: 0.5, min: 0.01, max: 10000 });
-      const max = numberRow('Max distance', () => src.maxDistance, (v) => (src.maxDistance = Math.max(v, src.minDistance)), { step: 1, min: 0.02, max: 10000 });
+      const min = numberRow('Min distance', () => src.minDistance, this.undoable(src, [...AUDIO_SOURCE_FIELDS, 'bus'], 'audio source min distance', (v) => (src.minDistance = Math.min(v, src.maxDistance))), { step: 0.5, min: 0.01, max: 10000 });
+      const max = numberRow('Max distance', () => src.maxDistance, this.undoable(src, [...AUDIO_SOURCE_FIELDS, 'bus'], 'audio source max distance', (v) => (src.maxDistance = Math.max(v, src.minDistance))), { step: 1, min: 0.02, max: 10000 });
       s.body.append(min.row, max.row);
       this.add(min.binding, max.binding);
     }
@@ -1236,22 +1257,22 @@ export class InspectorPanel {
     const machine = a.layers.some((l) => l.states.length);
     // '' plays the first clip; a name that's missing (its model changed) is kept until another clip is picked.
     const names = a.clips.map((c) => c.name);
-    const speed = numberRow('Speed', () => a.speed, (v) => (a.speed = v), { step: 0.1, min: -10, max: 10 });
-    const onStart = checkboxRow('Play on start', () => a.playOnStart, (v) => (a.playOnStart = v));
+    const speed = numberRow('Speed', () => a.speed, this.undoable(a, ANIMATOR_FIELDS, 'animator speed', (v) => (a.speed = v)), { step: 0.1, min: -10, max: 10 });
+    const onStart = checkboxRow('Play on start', () => a.playOnStart, this.undoable(a, ANIMATOR_FIELDS, 'animator play on start', (v) => (a.playOnStart = v)));
     if (!a.layers[0]?.states.length) {
       const options = ['', ...names, ...(a.clip && !names.includes(a.clip) ? [a.clip] : [])];
-      const clip = selectRow('Clip', options, () => a.clip, (v) => (a.clip = v), (v) => (v === '' ? 'First' : names.includes(v) ? v : `${v} (missing)`));
-      const loop = checkboxRow('Loop', () => a.loop, (v) => (a.loop = v));
+      const clip = selectRow('Clip', options, () => a.clip, this.undoable(a, ANIMATOR_FIELDS, 'animator clip', (v) => (a.clip = v)), (v) => (v === '' ? 'First' : names.includes(v) ? v : `${v} (missing)`));
+      const loop = checkboxRow('Loop', () => a.loop, this.undoable(a, ANIMATOR_FIELDS, 'animator loop', (v) => (a.loop = v)));
       s.body.append(clip.row, loop.row);
       this.add(clip.binding, loop.binding);
     }
     s.body.append(speed.row, onStart.row);
     this.add(speed.binding, onStart.binding);
     // Root motion: the bone is one the clips move; '' picks the shallowest (shown with what it picks).
-    const rootMotion = checkboxRow('Root motion', () => a.rootMotion, (v) => {
+    const rootMotion = checkboxRow('Root motion', () => a.rootMotion, this.undoable(a, ANIMATOR_FIELDS, 'animator root motion', (v) => {
       a.rootMotion = v;
       this.refresh();
-    });
+    }));
     s.body.append(rootMotion.row);
     this.add(rootMotion.binding);
     if (a.rootMotion) {
@@ -1261,7 +1282,7 @@ export class InspectorPanel {
       const auto = a.rootBonePath;
       a.rootBone = saved;
       const options = ['', ...moved, ...(saved && !moved.includes(saved) ? [saved] : [])];
-      const bone = selectRow('Root bone', options, () => a.rootBone, (v) => (a.rootBone = v), (v) => (v === '' ? `Auto${auto ? ` (${auto})` : ': none'}` : moved.includes(v) ? v : `${v} (not moved)`));
+      const bone = selectRow('Root bone', options, () => a.rootBone, this.undoable(a, ANIMATOR_FIELDS, 'animator root bone', (v) => (a.rootBone = v)), (v) => (v === '' ? `Auto${auto ? ` (${auto})` : ': none'}` : moved.includes(v) ? v : `${v} (not moved)`));
       s.body.append(bone.row);
       this.add(bone.binding);
     }
@@ -1269,7 +1290,7 @@ export class InspectorPanel {
     // The state machine as JSON until there's a graph editor: applied while it parses, the panel rebuilt on leaving it.
     let text = JSON.stringify({ parameters: a.parameters, layers: a.layers }, null, 2);
     const status = el('p', { class: 'hint animator-status' });
-    const json = textAreaRow('States', () => text, (v) => {
+    const json = textAreaRow('States', () => text, this.undoable(a, ['parameters', 'layers'], 'animator states', (v) => {
       text = v;
       let raw: unknown;
       try {
@@ -1283,7 +1304,7 @@ export class InspectorPanel {
       a.parameters = readAnimatorParameters(doc.parameters, (m) => problems.push(m));
       a.layers = readAnimatorLayers(doc.layers, (m) => problems.push(m));
       status.textContent = problems.length ? `Applied, skipping: ${problems.join('; ')}.` : 'Applied.';
-    });
+    }));
     const area = json.row.querySelector('textarea')!;
     area.classList.add('json', 'animator-json');
     area.rows = Math.min(16, Math.max(3, text.split('\n').length));
@@ -1297,16 +1318,16 @@ export class InspectorPanel {
       if (p.type === 'trigger') {
         s.body.append(row(p.name, button('Set', () => playing() && a.setTrigger(p.name), 'btn btn-small')));
       } else if (p.type === 'bool') {
-        const r = checkboxRow(p.name, () => (playing() ? a.getBool(p.name) : p.default === true), (v) => (playing() ? a.setBool(p.name, v) : (p.default = v)));
+        const r = checkboxRow(p.name, () => (playing() ? a.getBool(p.name) : p.default === true), this.undoable(p, ['default'], `animator parameter ${String(p.name).toLowerCase()}`, (v) => (playing() ? a.setBool(p.name, v) : (p.default = v))));
         s.body.append(r.row);
         this.add(r.binding);
       } else {
         const int = p.type === 'int';
-        const r = numberRow(p.name, () => (playing() ? a.getFloat(p.name) : Number(p.default ?? 0)), (v) => {
+        const r = numberRow(p.name, () => (playing() ? a.getFloat(p.name) : Number(p.default ?? 0)), this.undoable(p, ['default'], `animator parameter ${String(p.name).toLowerCase()}`, (v) => {
           const x = int ? Math.trunc(v) : v;
           if (playing()) a.setFloat(p.name, x);
           else p.default = x;
-        }, { step: int ? 1 : 0.1, precision: int ? 0 : 3 });
+        }), { step: int ? 1 : 0.1, precision: int ? 0 : 3 });
         s.body.append(r.row);
         this.add(r.binding);
       }
@@ -1347,7 +1368,7 @@ export class InspectorPanel {
   private layerMaskRow(rb: { collidesWith: number }): HTMLElement {
     const boxes = Array.from({ length: LAYER_COUNT }, (_, i) => {
       const box = el('input', { type: 'checkbox', title: `Layer ${i}`, 'aria-label': `Collides with layer ${i}` });
-      box.addEventListener('change', () => (rb.collidesWith = box.checked ? rb.collidesWith | (1 << i) : rb.collidesWith & ~(1 << i)));
+      box.addEventListener('change', this.undoable(rb, ['collidesWith'], 'collides with', () => (rb.collidesWith = box.checked ? rb.collidesWith | (1 << i) : rb.collidesWith & ~(1 << i))));
       return box;
     });
     this.add({ sync: () => boxes.forEach((b, i) => (b.checked = (rb.collidesWith & (1 << i)) !== 0)) });
@@ -1373,10 +1394,10 @@ export class InspectorPanel {
     };
     // A linear color, with its opacity: what the particles are tinted (and fade) with.
     const color = (label: string, get: () => Vec4, set: (c: Vec4) => void) => {
-      const c = colorRow(label, () => linearToHex([get()[0], get()[1], get()[2]]), (hex) => {
+      const c = colorRow(label, () => linearToHex([get()[0], get()[1], get()[2]]), this.undoable(ps, PARTICLE_FIELDS, `particles ${String(label).toLowerCase()}`, (hex) => {
         const v = hexToLinear(hex);
         set([v[0], v[1], v[2], get()[3]]);
-      });
+      }));
       const alpha = numberInput(() => get()[3], (a) => {
         const v = get();
         set([v[0], v[1], v[2], a]);
@@ -1388,39 +1409,39 @@ export class InspectorPanel {
     };
 
     sub('Emission');
-    const rate = numberRow('Rate', () => ps.rate, (v) => (ps.rate = v), { step: 1, min: 0 });
+    const rate = numberRow('Rate', () => ps.rate, this.undoable(ps, PARTICLE_FIELDS, 'particles rate', (v) => (ps.rate = v)), { step: 1, min: 0 });
     rate.row.title = 'Particles per second';
-    const burst = numberRow('Burst', () => ps.burst, (v) => (ps.burst = Math.round(v)), { step: 1, min: 0, precision: 0 });
+    const burst = numberRow('Burst', () => ps.burst, this.undoable(ps, PARTICLE_FIELDS, 'particles burst', (v) => (ps.burst = Math.round(v))), { step: 1, min: 0, precision: 0 });
     burst.row.title = 'Particles at once when a cycle starts';
-    const duration = numberRow('Duration', () => ps.duration, (v) => (ps.duration = v), { step: 0.1, min: 0.05 });
+    const duration = numberRow('Duration', () => ps.duration, this.undoable(ps, PARTICLE_FIELDS, 'particles duration', (v) => (ps.duration = v)), { step: 0.1, min: 0.05 });
     duration.row.title = 'Seconds a cycle lasts';
-    const max = numberRow('Max particles', () => ps.maxParticles, (v) => (ps.maxParticles = Math.round(v)), { step: 100, min: 1, max: MAX_PARTICLES, precision: 0 });
+    const max = numberRow('Max particles', () => ps.maxParticles, this.undoable(ps, PARTICLE_FIELDS, 'particles max particles', (v) => (ps.maxParticles = Math.round(v))), { step: 100, min: 1, max: MAX_PARTICLES, precision: 0 });
     put(
       rate,
       burst,
       duration,
-      checkboxRow('Looping', () => ps.looping, (v) => (ps.looping = v)),
-      checkboxRow('Play on start', () => ps.playOnStart, (v) => (ps.playOnStart = v)),
+      checkboxRow('Looping', () => ps.looping, this.undoable(ps, PARTICLE_FIELDS, 'particles looping', (v) => (ps.looping = v))),
+      checkboxRow('Play on start', () => ps.playOnStart, this.undoable(ps, PARTICLE_FIELDS, 'particles play on start', (v) => (ps.playOnStart = v))),
       max,
     );
 
     sub('Shape');
-    put(selectRow('Shape', [...PARTICLE_SHAPES], () => ps.shape, (v) => {
+    put(selectRow('Shape', [...PARTICLE_SHAPES], () => ps.shape, this.undoable(ps, PARTICLE_FIELDS, 'particles shape', (v) => {
       ps.shape = v as ParticleShape;
       this.refresh();
-    }));
-    if (ps.shape === 'sphere' || ps.shape === 'hemisphere' || ps.shape === 'cone') put(numberRow('Radius', () => ps.radius, (v) => (ps.radius = v), { step: 0.05, min: 0 }));
-    if (ps.shape === 'cone') put(numberRow('Angle °', () => ps.angle, (v) => (ps.angle = v), { step: 1, min: 0, max: 180 }));
-    if (ps.shape === 'box') put(vec3Row('Box size', () => ps.box, (v) => (ps.box = v), { step: 0.1, min: 0 }));
+    })));
+    if (ps.shape === 'sphere' || ps.shape === 'hemisphere' || ps.shape === 'cone') put(numberRow('Radius', () => ps.radius, this.undoable(ps, PARTICLE_FIELDS, 'particles radius', (v) => (ps.radius = v)), { step: 0.05, min: 0 }));
+    if (ps.shape === 'cone') put(numberRow('Angle °', () => ps.angle, this.undoable(ps, PARTICLE_FIELDS, 'particles angle °', (v) => (ps.angle = v)), { step: 1, min: 0, max: 180 }));
+    if (ps.shape === 'box') put(vec3Row('Box size', () => ps.box, this.undoable(ps, PARTICLE_FIELDS, 'particles box size', (v) => (ps.box = v)), { step: 0.1, min: 0 }));
 
     sub('Particles');
     put(
-      rangeRow('Lifetime', () => ps.lifetime, (v) => (ps.lifetime = v), { step: 0.1, min: 0.01 }),
-      rangeRow('Speed', () => ps.speed, (v) => (ps.speed = v), { step: 0.1 }),
-      rangeRow('Size', () => ps.size, (v) => (ps.size = v), { step: 0.01, min: 0 }),
-      numberRow('End size ×', () => ps.endSize, (v) => (ps.endSize = v), { step: 0.1, min: 0 }),
-      rangeRow('Rotation °', () => ps.rotation, (v) => (ps.rotation = v), { step: 5 }),
-      rangeRow('Spin °/s', () => ps.spin, (v) => (ps.spin = v), { step: 10 }),
+      rangeRow('Lifetime', () => ps.lifetime, this.undoable(ps, PARTICLE_FIELDS, 'particles lifetime', (v) => (ps.lifetime = v)), { step: 0.1, min: 0.01 }),
+      rangeRow('Speed', () => ps.speed, this.undoable(ps, PARTICLE_FIELDS, 'particles speed', (v) => (ps.speed = v)), { step: 0.1 }),
+      rangeRow('Size', () => ps.size, this.undoable(ps, PARTICLE_FIELDS, 'particles size', (v) => (ps.size = v)), { step: 0.01, min: 0 }),
+      numberRow('End size ×', () => ps.endSize, this.undoable(ps, PARTICLE_FIELDS, 'particles end size ×', (v) => (ps.endSize = v)), { step: 0.1, min: 0 }),
+      rangeRow('Rotation °', () => ps.rotation, this.undoable(ps, PARTICLE_FIELDS, 'particles rotation °', (v) => (ps.rotation = v)), { step: 5 }),
+      rangeRow('Spin °/s', () => ps.spin, this.undoable(ps, PARTICLE_FIELDS, 'particles spin °/s', (v) => (ps.spin = v)), { step: 10 }),
     );
 
     sub('Color');
@@ -1428,18 +1449,18 @@ export class InspectorPanel {
       color('Color', () => ps.color, (c) => (ps.color = c)),
       color('Color 2', () => ps.color2, (c) => (ps.color2 = c)),
       color('End color', () => ps.endColor, (c) => (ps.endColor = c)),
-      numberRow('Intensity', () => ps.intensity, (v) => (ps.intensity = v), { step: 0.1, min: 0 }),
+      numberRow('Intensity', () => ps.intensity, this.undoable(ps, PARTICLE_FIELDS, 'particles intensity', (v) => (ps.intensity = v)), { step: 0.1, min: 0 }),
     );
 
     sub('Forces');
-    const gravity = numberRow('Gravity ×', () => ps.gravity, (v) => (ps.gravity = v), { step: 0.1 });
+    const gravity = numberRow('Gravity ×', () => ps.gravity, this.undoable(ps, PARTICLE_FIELDS, 'particles gravity ×', (v) => (ps.gravity = v)), { step: 0.1 });
     gravity.row.title = "Times the scene's gravity: 1 falls, a little below 0 rises";
-    const noise = numberRow('Turbulence', () => ps.noise, (v) => (ps.noise = v), { step: 0.1, min: 0 });
+    const noise = numberRow('Turbulence', () => ps.noise, this.undoable(ps, PARTICLE_FIELDS, 'particles turbulence', (v) => (ps.noise = v)), { step: 0.1, min: 0 });
     noise.row.title = 'How hard swirls push the particles (m/s²)';
-    put(gravity, numberRow('Drag', () => ps.drag, (v) => (ps.drag = v), { step: 0.1, min: 0 }), noise, numberRow('Swirl size', () => ps.noiseScale, (v) => (ps.noiseScale = v), { step: 0.1, min: 0.01 }));
+    put(gravity, numberRow('Drag', () => ps.drag, this.undoable(ps, PARTICLE_FIELDS, 'particles drag', (v) => (ps.drag = v)), { step: 0.1, min: 0 }), noise, numberRow('Swirl size', () => ps.noiseScale, this.undoable(ps, PARTICLE_FIELDS, 'particles swirl size', (v) => (ps.noiseScale = v)), { step: 0.1, min: 0.01 }));
 
     sub('Look');
-    const stretch = numberRow('Stretch', () => ps.stretch, (v) => (ps.stretch = v), { step: 0.01, min: 0 });
+    const stretch = numberRow('Stretch', () => ps.stretch, this.undoable(ps, PARTICLE_FIELDS, 'particles stretch', (v) => (ps.stretch = v)), { step: 0.01, min: 0 });
     stretch.row.title = 'Stretches particles along their motion by this many seconds of travel (sparks, rain); 0 keeps them round';
     const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
     input.addEventListener('change', async () => {
@@ -1457,10 +1478,10 @@ export class InspectorPanel {
       input,
     );
     put(
-      selectRow('Blend', [...PARTICLE_BLENDS], () => ps.blend, (v) => (ps.blend = v as ParticleBlend)),
+      selectRow('Blend', [...PARTICLE_BLENDS], () => ps.blend, this.undoable(ps, PARTICLE_FIELDS, 'particles blend', (v) => (ps.blend = v as ParticleBlend))),
       stretch,
       { row: texture },
-      selectRow('Space', [...PARTICLE_SPACES], () => ps.space, (v) => (ps.space = v as ParticleSpace)),
+      selectRow('Space', [...PARTICLE_SPACES], () => ps.space, this.undoable(ps, PARTICLE_FIELDS, 'particles space', (v) => (ps.space = v as ParticleSpace))),
     );
     s.body.append(
       el('p', {
@@ -1476,13 +1497,13 @@ export class InspectorPanel {
   private buildWater(obj: GameObject, w: WaterVolume): HTMLElement {
     const ed = this.editor;
     const s = section('Water Volume', button('✕', () => ed.setWaterVolume(obj, false), 'btn btn-small'));
-    const center = vec3Row('Center', () => w.center, (v) => (w.center = v), { step: 0.05 });
-    const size = vec3Row('Size', () => vec3.scale(w.halfExtents, 2), (v) => (w.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3])), { step: 0.1 });
-    const density = numberRow('Density', () => w.density, (v) => (w.density = v), { step: 0.1, min: 0 });
+    const center = vec3Row('Center', () => w.center, this.undoable(w, WATER_FIELDS, 'water center', (v) => (w.center = v)), { step: 0.05 });
+    const size = vec3Row('Size', () => vec3.scale(w.halfExtents, 2), this.undoable(w, WATER_FIELDS, 'water size', (v) => (w.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3]))), { step: 0.1 });
+    const density = numberRow('Density', () => w.density, this.undoable(w, WATER_FIELDS, 'water density', (v) => (w.density = v)), { step: 0.1, min: 0 });
     density.row.title = 'Mass per cubic unit: a body floats when its mass is less than this times its volume';
-    const linDrag = numberRow('Linear drag', () => w.linearDrag, (v) => (w.linearDrag = v), { step: 0.1, min: 0 });
-    const angDrag = numberRow('Angular drag', () => w.angularDrag, (v) => (w.angularDrag = v), { step: 0.1, min: 0 });
-    const flow = vec3Row('Flow', () => w.flow, (v) => (w.flow = v), { step: 0.1 });
+    const linDrag = numberRow('Linear drag', () => w.linearDrag, this.undoable(w, WATER_FIELDS, 'water linear drag', (v) => (w.linearDrag = v)), { step: 0.1, min: 0 });
+    const angDrag = numberRow('Angular drag', () => w.angularDrag, this.undoable(w, WATER_FIELDS, 'water angular drag', (v) => (w.angularDrag = v)), { step: 0.1, min: 0 });
+    const flow = vec3Row('Flow', () => w.flow, this.undoable(w, WATER_FIELDS, 'water flow', (v) => (w.flow = v)), { step: 0.1 });
     s.body.append(center.row, size.row, density.row, linDrag.row, angDrag.row, flow.row);
     this.add(center.bindings, size.bindings, density.binding, linDrag.binding, angDrag.binding, flow.bindings);
     s.body.append(el('p', { class: 'hint', text: 'Dynamic bodies in the box float or sink by their mass for their size, slowed by drag and carried by the flow. The surface is the top of the box.' }));
@@ -1492,16 +1513,16 @@ export class InspectorPanel {
   private buildCharacter(obj: GameObject, cc: CharacterController): HTMLElement {
     const ed = this.editor;
     const s = section('Character Controller', button('✕', () => ed.setCharacterController(obj, false), 'btn btn-small'));
-    const center = vec3Row('Center', () => cc.center, (v) => (cc.center = v), { step: 0.05 });
-    const radius = numberRow('Radius', () => cc.radius, (v) => (cc.radius = v), { step: 0.05, min: 0.01 });
-    const height = numberRow('Height', () => cc.height, (v) => (cc.height = v), { step: 0.05, min: 0.02 });
-    const step = numberRow('Step height', () => cc.stepHeight, (v) => (cc.stepHeight = v), { step: 0.05, min: 0 });
-    const slope = numberRow('Slope limit °', () => cc.slopeLimit, (v) => (cc.slopeLimit = v), { step: 1, min: 0, max: 89 });
-    const snap = numberRow('Snap to ground', () => cc.snapToGround, (v) => (cc.snapToGround = v), { step: 0.05, min: 0 });
-    const skin = numberRow('Skin width', () => cc.skinWidth, (v) => (cc.skinWidth = v), { step: 0.005, min: 0.001 });
-    const push = checkboxRow('Push bodies', () => cc.pushBodies, (v) => (cc.pushBodies = v));
-    const mass = numberRow('Mass', () => cc.mass, (v) => (cc.mass = v), { step: 1, min: 0.01 });
-    const layer = numberRow('Layer', () => cc.layer, (v) => (cc.layer = Math.round(v)), { step: 1, min: 0, max: LAYER_COUNT - 1, precision: 0 });
+    const center = vec3Row('Center', () => cc.center, this.undoable(cc, CHARACTER_FIELDS, 'character controller center', (v) => (cc.center = v)), { step: 0.05 });
+    const radius = numberRow('Radius', () => cc.radius, this.undoable(cc, CHARACTER_FIELDS, 'character controller radius', (v) => (cc.radius = v)), { step: 0.05, min: 0.01 });
+    const height = numberRow('Height', () => cc.height, this.undoable(cc, CHARACTER_FIELDS, 'character controller height', (v) => (cc.height = v)), { step: 0.05, min: 0.02 });
+    const step = numberRow('Step height', () => cc.stepHeight, this.undoable(cc, CHARACTER_FIELDS, 'character controller step height', (v) => (cc.stepHeight = v)), { step: 0.05, min: 0 });
+    const slope = numberRow('Slope limit °', () => cc.slopeLimit, this.undoable(cc, CHARACTER_FIELDS, 'character controller slope limit °', (v) => (cc.slopeLimit = v)), { step: 1, min: 0, max: 89 });
+    const snap = numberRow('Snap to ground', () => cc.snapToGround, this.undoable(cc, CHARACTER_FIELDS, 'character controller snap to ground', (v) => (cc.snapToGround = v)), { step: 0.05, min: 0 });
+    const skin = numberRow('Skin width', () => cc.skinWidth, this.undoable(cc, CHARACTER_FIELDS, 'character controller skin width', (v) => (cc.skinWidth = v)), { step: 0.005, min: 0.001 });
+    const push = checkboxRow('Push bodies', () => cc.pushBodies, this.undoable(cc, CHARACTER_FIELDS, 'character controller push bodies', (v) => (cc.pushBodies = v)));
+    const mass = numberRow('Mass', () => cc.mass, this.undoable(cc, CHARACTER_FIELDS, 'character controller mass', (v) => (cc.mass = v)), { step: 1, min: 0.01 });
+    const layer = numberRow('Layer', () => cc.layer, this.undoable(cc, CHARACTER_FIELDS, 'character controller layer', (v) => (cc.layer = Math.round(v))), { step: 1, min: 0, max: LAYER_COUNT - 1, precision: 0 });
     s.body.append(center.row, radius.row, height.row, step.row, slope.row, snap.row, skin.row, push.row, mass.row, layer.row, this.layerMaskRow(cc));
     this.add(center.bindings, radius.binding, height.binding, step.binding, slope.binding, snap.binding, skin.binding, push.binding, mass.binding, layer.binding);
     const hint = obj.rigidBody
@@ -1514,10 +1535,10 @@ export class InspectorPanel {
   private buildJoint(obj: GameObject, j: Joint): HTMLElement {
     const ed = this.editor;
     const s = section('Joint', button('✕', () => ed.setJoint(obj, false), 'btn btn-small'));
-    const type = selectRow('Type', [...JOINT_TYPES], () => j.type, (v) => {
+    const type = selectRow('Type', [...JOINT_TYPES], () => j.type, this.undoable(j, JOINT_FIELDS, 'joint type', (v) => {
       j.type = v as JointType;
       this.refresh();
-    });
+    }));
     // Connected to: a path, picked from the objects with rigid bodies (or typed).
     const paths: string[] = [];
     ed.scene.traverse((o) => {
@@ -1527,10 +1548,10 @@ export class InspectorPanel {
     });
     const listId = `joint-targets-${++jointListId}`;
     const target = el('input', { class: 'text', type: 'text', list: listId, placeholder: 'the world', spellcheck: 'false' });
-    target.addEventListener('change', () => {
+    target.addEventListener('change', this.undoable(j, JOINT_FIELDS, 'joint connected to', () => {
       j.target = target.value.trim();
       this.refresh();
-    });
+    }));
     this.add({ sync: () => document.activeElement !== target && target.value !== j.target && (target.value = j.target) });
     const connected = row('Connected to', target, el('datalist', { id: listId }, paths.map((p) => el('option', { value: p }))));
     s.body.append(type.row, connected);
@@ -1546,39 +1567,39 @@ export class InspectorPanel {
             : '';
     if (status) s.body.append(el('p', { class: 'hint', text: status }));
 
-    const anchor = vec3Row('Anchor', () => j.anchor, (v) => (j.anchor = v), { step: 0.05 });
+    const anchor = vec3Row('Anchor', () => j.anchor, this.undoable(j, JOINT_FIELDS, 'joint anchor', (v) => (j.anchor = v)), { step: 0.05 });
     s.body.append(anchor.row);
     this.add(anchor.bindings);
     if (j.type === 'hinge' || j.type === 'slider') {
-      const axis = vec3Row('Axis', () => j.axis, (v) => (j.axis = v), { step: 0.1 });
-      const limits = checkboxRow('Limits', () => j.useLimits, (v) => {
+      const axis = vec3Row('Axis', () => j.axis, this.undoable(j, JOINT_FIELDS, 'joint axis', (v) => (j.axis = v)), { step: 0.1 });
+      const limits = checkboxRow('Limits', () => j.useLimits, this.undoable(j, JOINT_FIELDS, 'joint limits', (v) => {
         j.useLimits = v;
         this.refresh();
-      });
+      }));
       s.body.append(axis.row, limits.row);
       this.add(axis.bindings, limits.binding);
       const unit = j.type === 'hinge' ? '°' : '';
       if (j.useLimits) {
-        const min = numberRow(`Min${unit}`, () => j.limitMin, (v) => (j.limitMin = v), { step: j.type === 'hinge' ? 5 : 0.1 });
-        const max = numberRow(`Max${unit}`, () => j.limitMax, (v) => (j.limitMax = v), { step: j.type === 'hinge' ? 5 : 0.1 });
+        const min = numberRow(`Min${unit}`, () => j.limitMin, this.undoable(j, JOINT_FIELDS, `joint ${String(`Min${unit}`).toLowerCase()}`, (v) => (j.limitMin = v)), { step: j.type === 'hinge' ? 5 : 0.1 });
+        const max = numberRow(`Max${unit}`, () => j.limitMax, this.undoable(j, JOINT_FIELDS, `joint ${String(`Max${unit}`).toLowerCase()}`, (v) => (j.limitMax = v)), { step: j.type === 'hinge' ? 5 : 0.1 });
         s.body.append(min.row, max.row);
         this.add(min.binding, max.binding);
       }
-      const speed = numberRow(j.type === 'hinge' ? 'Motor speed °/s' : 'Motor speed', () => j.motorSpeed, (v) => (j.motorSpeed = v), { step: j.type === 'hinge' ? 10 : 0.1 });
-      const force = numberRow('Motor force', () => j.motorForce, (v) => (j.motorForce = v), { step: 1, min: 0 });
+      const speed = numberRow(j.type === 'hinge' ? 'Motor speed °/s' : 'Motor speed', () => j.motorSpeed, this.undoable(j, JOINT_FIELDS, `joint ${String(j.type === 'hinge' ? 'Motor speed °/s' : 'Motor speed').toLowerCase()}`, (v) => (j.motorSpeed = v)), { step: j.type === 'hinge' ? 10 : 0.1 });
+      const force = numberRow('Motor force', () => j.motorForce, this.undoable(j, JOINT_FIELDS, 'joint motor force', (v) => (j.motorForce = v)), { step: 1, min: 0 });
       force.row.title = 'The most force (torque for a hinge) the motor uses; 0 turns it off';
       s.body.append(speed.row, force.row);
       this.add(speed.binding, force.binding);
     }
     if (j.type === 'spring') {
-      const distance = numberRow('Distance', () => j.distance, (v) => (j.distance = v), { step: 0.1, min: 0 });
-      const stiffness = numberRow('Stiffness', () => j.stiffness, (v) => (j.stiffness = v), { step: 1, min: 0 });
-      const damping = numberRow('Damping', () => j.damping, (v) => (j.damping = v), { step: 0.1, min: 0 });
+      const distance = numberRow('Distance', () => j.distance, this.undoable(j, JOINT_FIELDS, 'joint distance', (v) => (j.distance = v)), { step: 0.1, min: 0 });
+      const stiffness = numberRow('Stiffness', () => j.stiffness, this.undoable(j, JOINT_FIELDS, 'joint stiffness', (v) => (j.stiffness = v)), { step: 1, min: 0 });
+      const damping = numberRow('Damping', () => j.damping, this.undoable(j, JOINT_FIELDS, 'joint damping', (v) => (j.damping = v)), { step: 0.1, min: 0 });
       s.body.append(distance.row, stiffness.row, damping.row);
       this.add(distance.binding, stiffness.binding, damping.binding);
     }
     if (j.target) {
-      const collide = checkboxRow('Collide connected', () => j.collideConnected, (v) => (j.collideConnected = v));
+      const collide = checkboxRow('Collide connected', () => j.collideConnected, this.undoable(j, JOINT_FIELDS, 'joint collide connected', (v) => (j.collideConnected = v)));
       s.body.append(collide.row);
       this.add(collide.binding);
     }
@@ -1604,16 +1625,16 @@ export class InspectorPanel {
       s.body.append(el('p', { class: 'hint', text: 'No rigid body. Add one to collide and (if dynamic) fall in Play mode.' }));
       return s.root;
     }
-    const type = selectRow('Type', [...BODY_TYPES], () => rb.type, (v) => {
+    const type = selectRow('Type', [...BODY_TYPES], () => rb.type, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body type', (v) => {
       rb.type = v as BodyType;
       this.refresh();
-    });
-    const shape = selectRow('Collider', [...COLLIDER_SHAPES], () => rb.shape, (v) => {
+    }));
+    const shape = selectRow('Collider', [...COLLIDER_SHAPES], () => rb.shape, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body collider', (v) => {
       // A new shape starts out fitted to the mesh, like a new body.
       rb.shape = v as ColliderShape;
       fitCollider(rb, obj.mesh);
       this.refresh();
-    });
+    }));
     s.body.append(type.row, shape.row);
     this.add(type.binding, shape.binding);
     if (MESH_SHAPES.includes(rb.shape)) {
@@ -1627,51 +1648,51 @@ export class InspectorPanel {
       s.body.append(el('p', { class: 'hint', text }));
     } else {
       const fit = row('', button('Fit to mesh', () => fitCollider(rb, obj.mesh), 'btn btn-small'));
-      const center = vec3Row('Center', () => rb.center, (v) => (rb.center = v), { step: 0.05 });
+      const center = vec3Row('Center', () => rb.center, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body center', (v) => (rb.center = v)), { step: 0.05 });
       s.body.append(center.row);
       this.add(center.bindings);
       if (rb.shape === 'box') {
-        const size = vec3Row('Size', () => vec3.scale(rb.halfExtents, 2), (v) => (rb.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3])), { step: 0.05 });
+        const size = vec3Row('Size', () => vec3.scale(rb.halfExtents, 2), this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body size', (v) => (rb.halfExtents = vec3.max(vec3.scale(v, 0.5), [1e-3, 1e-3, 1e-3]))), { step: 0.05 });
         s.body.append(size.row);
         this.add(size.bindings);
       } else {
-        const radius = numberRow('Radius', () => rb.radius, (v) => (rb.radius = v), { step: 0.05, min: 1e-3 });
+        const radius = numberRow('Radius', () => rb.radius, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body radius', (v) => (rb.radius = v)), { step: 0.05, min: 1e-3 });
         s.body.append(radius.row);
         this.add(radius.binding);
       }
       if (rb.shape === 'capsule') {
-        const height = numberRow('Height', () => rb.height, (v) => (rb.height = v), { step: 0.05, min: 1e-3 });
+        const height = numberRow('Height', () => rb.height, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body height', (v) => (rb.height = v)), { step: 0.05, min: 1e-3 });
         s.body.append(height.row);
         this.add(height.binding);
       }
       s.body.append(fit);
     }
 
-    const friction = sliderRow('Friction', () => rb.friction, (v) => (rb.friction = v), 0, 1);
-    const restitution = sliderRow('Bounciness', () => rb.restitution, (v) => (rb.restitution = v), 0, 1);
+    const friction = sliderRow('Friction', () => rb.friction, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body friction', (v) => (rb.friction = v)), 0, 1);
+    const restitution = sliderRow('Bounciness', () => rb.restitution, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body bounciness', (v) => (rb.restitution = v)), 0, 1);
     s.body.append(friction.row, restitution.row);
     this.add(friction.binding, restitution.binding);
-    const trigger = checkboxRow('Trigger', () => rb.isTrigger, (v) => (rb.isTrigger = v));
+    const trigger = checkboxRow('Trigger', () => rb.isTrigger, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body trigger', (v) => (rb.isTrigger = v)));
     trigger.row.title = "Reports what enters and leaves it (onTriggerEnter / onTriggerExit) and doesn't push anything";
-    const layer = numberRow('Layer', () => rb.layer, (v) => (rb.layer = Math.round(v)), { step: 1, min: 0, max: LAYER_COUNT - 1, precision: 0 });
+    const layer = numberRow('Layer', () => rb.layer, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body layer', (v) => (rb.layer = Math.round(v))), { step: 1, min: 0, max: LAYER_COUNT - 1, precision: 0 });
     s.body.append(trigger.row, layer.row, this.layerMaskRow(rb));
     this.add(trigger.binding, layer.binding);
 
     if (rb.type === 'dynamic') {
-      const mass = numberRow('Mass', () => rb.mass, (v) => (rb.mass = v), { step: 0.1, min: 0.01, max: 1e6 });
-      const gravity = checkboxRow('Use gravity', () => rb.useGravity, (v) => (rb.useGravity = v));
-      const linDamp = numberRow('Linear damping', () => rb.linearDamping, (v) => (rb.linearDamping = v), { step: 0.01, min: 0, max: 100 });
-      const angDamp = numberRow('Angular damping', () => rb.angularDamping, (v) => (rb.angularDamping = v), { step: 0.01, min: 0, max: 100 });
-      const ccd = checkboxRow('Continuous (CCD)', () => rb.ccd, (v) => (rb.ccd = v));
+      const mass = numberRow('Mass', () => rb.mass, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body mass', (v) => (rb.mass = v)), { step: 0.1, min: 0.01, max: 1e6 });
+      const gravity = checkboxRow('Use gravity', () => rb.useGravity, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body use gravity', (v) => (rb.useGravity = v)));
+      const linDamp = numberRow('Linear damping', () => rb.linearDamping, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body linear damping', (v) => (rb.linearDamping = v)), { step: 0.01, min: 0, max: 100 });
+      const angDamp = numberRow('Angular damping', () => rb.angularDamping, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body angular damping', (v) => (rb.angularDamping = v)), { step: 0.01, min: 0, max: 100 });
+      const ccd = checkboxRow('Continuous (CCD)', () => rb.ccd, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body continuous (ccd)', (v) => (rb.ccd = v)));
       ccd.row.title = 'Sweeps its motion each step so it never passes through thin colliders: for small, fast bodies';
-      const vel = vec3Row('Velocity', () => rb.velocity, (v) => {
+      const vel = vec3Row('Velocity', () => rb.velocity, this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body velocity', (v) => {
         rb.velocity = v;
         rb.wake();
-      }, { step: 0.1 });
-      const angVel = vec3Row('Spin °/s', () => vec3.scale(rb.angularVelocity, RAD2DEG), (v) => {
+      }), { step: 0.1 });
+      const angVel = vec3Row('Spin °/s', () => vec3.scale(rb.angularVelocity, RAD2DEG), this.undoable(rb, RIGID_BODY_FIELDS, 'rigid body spin °/s', (v) => {
         rb.angularVelocity = vec3.scale(v, DEG2RAD);
         rb.wake();
-      }, { step: 5, precision: 1 });
+      }), { step: 5, precision: 1 });
       s.body.append(mass.row, gravity.row, linDamp.row, angDamp.row, ccd.row, vel.row, angVel.row);
       this.add(mass.binding, gravity.binding, linDamp.binding, angDamp.binding, ccd.binding, vel.bindings, angVel.bindings);
       const state = el('p', { class: 'hint' });

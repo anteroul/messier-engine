@@ -142,6 +142,52 @@ const lightEdit = await state(() => {
   return { edited, label, undone: light.intensity };
 });
 check('typing a light intensity is one undo step', lightEdit.edited === 7.5 && lightEdit.label === 'Edit light intensity' && lightEdit.undone === sunBefore, JSON.stringify({ lightEdit, sunBefore }));
+// Every other section's edits are undo steps too: a camera, a rigid body, the object's name, scene settings, parameters.
+const editRow = (label, values, section = null) =>
+  page.evaluate(
+    ({ label, values, section }) => {
+      const row = [...document.querySelectorAll('#inspector .row')].find(
+        (r) => r.querySelector('.row-label')?.textContent === label && (!section || r.closest('.section')?.querySelector('.section-header > span')?.textContent === section),
+      );
+      const input = row?.querySelector('select, textarea, input');
+      if (!input) return `no row ${label}`;
+      for (const v of values) {
+        input.value = String(v);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return window.editor.history.undo()?.label ?? null;
+    },
+    { label, values, section },
+  );
+const pick = async (name) => {
+  await page.evaluate((name) => window.editor.select(name ? window.engine.scene.findByName(name) : null), name);
+  await sleep(100);
+};
+const sectionUndo = {};
+await pick('Main Camera');
+const fovBefore = await state(() => window.engine.scene.findByName('Main Camera').camera.fovDeg);
+sectionUndo.camera = [await editRow('Field of view', [40, 42, 45]), await state(() => window.engine.scene.findByName('Main Camera').camera.fovDeg) === fovBefore];
+await pick('Ball');
+sectionUndo.body = [await editRow('Type', ['kinematic']), await state(() => window.engine.scene.findByName('Ball').rigidBody.type)];
+await pick('Torus');
+sectionUndo.name = [await editRow('Name', ['Donut'], 'Object'), await state(() => window.engine.scene.findByName('Torus') !== null)];
+await sleep(100);
+sectionUndo.hierarchy = await state(() => [...document.querySelectorAll('.tree-name')].some((e) => e.textContent === 'Torus'));
+await pick('Spinning Cube');
+const speedBefore = await state(() => window.engine.scene.findByName('Spinning Cube').behaviours[0].params.speedY);
+sectionUndo.param = [await editRow('speedY', [5]), await state(() => window.engine.scene.findByName('Spinning Cube').behaviours[0].params.speedY) === speedBefore];
+await pick(null);
+const exposureBefore = await state(() => window.engine.scene.exposure);
+sectionUndo.scene = [await editRow('Exposure', [2, 2.5]), await state(() => window.engine.scene.exposure) === exposureBefore];
+check(
+  'edits in every inspector section are undo steps',
+  JSON.stringify(sectionUndo) === JSON.stringify({
+    camera: ['Edit camera field of view', true], body: ['Edit rigid body type', 'dynamic'], name: ['Edit object name', true], hierarchy: true,
+    param: ['Edit parameter speedy', true], scene: ['Edit scene exposure', true],
+  }),
+  JSON.stringify(sectionUndo),
+);
 await state(() => window.editor.select(window.engine.scene.findByName('Plastic Sphere')));
 await sleep(100);
 
@@ -201,10 +247,18 @@ await page.evaluate(() => [...document.querySelectorAll('#inspector .section-hea
 await sleep(50);
 await page.screenshot({ path: `${OUT}/ui-joint.png` });
 await page.$eval('#gpu-canvas', (e) => e.focus());
-await page.keyboard.down('Control');
-await page.keyboard.press('KeyZ');
-await page.keyboard.up('Control');
-check('undo add joint', (await state(() => window.editor.selected.components.some((c) => 'motorForce' in c))) === false);
+// The trigger and the joint's type are undo steps of their own, then the joint itself.
+const jointUndo = [];
+for (let i = 0; i < 3; i++) {
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyZ');
+  await page.keyboard.up('Control');
+  jointUndo.push(await state(() => {
+    const o = window.editor.selected;
+    return [o.rigidBody?.isTrigger, o.components.find((c) => 'motorForce' in c)?.type ?? null];
+  }));
+}
+check('undo the trigger, the joint type, then the joint', JSON.stringify(jointUndo) === JSON.stringify([[false, 'slider'], [false, 'hinge'], [false, null]]), JSON.stringify(jointUndo));
 await state(() => { window.editor.selected.rigidBody.isTrigger = false; });
 await page.select('#inspector select.add-behaviour', 'character');
 await sleep(50);
