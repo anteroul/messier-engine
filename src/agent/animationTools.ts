@@ -70,28 +70,13 @@ function keysOf(c: AnimationChannel): KeyOut[] {
   return Array.from(c.times, (t, k) => {
     const at = (cubic ? k * 3 + 1 : k) * n;
     const v = c.values.subarray(at, at + n);
-    const key: KeyOut = { time: round(t), value: c.property === 'rotation' ? r(eulerDeg(v)) : r(v) };
+    const key: KeyOut = { time: round(t), value: c.property === 'rotation' ? r(quat.toEulerDeg([v[0], v[1], v[2], v[3]])) : r(v) };
     if (cubic) {
       key.in = r(c.values.subarray(at - n, at));
       key.out = r(c.values.subarray(at + n, at + 2 * n));
     }
     return key;
   });
-}
-
-/**
- * A rotation key as Euler degrees XYZ (quat.fromEulerDeg's inverse), in double precision and with the middle angle
- * from atan2, so a stored 90° reads back as 90 and not 89.98 (asin of a float32 near 1).
- */
-function eulerDeg(q: ArrayLike<number>): [number, number, number] {
-  const [x, y, z, w] = [q[0], q[1], q[2], q[3]];
-  const m11 = 1 - 2 * (y * y + z * z), m12 = 2 * (x * y - z * w), m13 = 2 * (x * z + y * w);
-  const m22 = 1 - 2 * (x * x + z * z), m23 = 2 * (y * z - x * w);
-  const m32 = 2 * (y * z + x * w), m33 = 1 - 2 * (x * x + y * y);
-  const cy = Math.hypot(m11, m12);
-  const deg = 180 / Math.PI;
-  if (cy < 1e-6) return [Math.atan2(m32, m22) * deg, Math.atan2(m13, cy) * deg, 0];
-  return [Math.atan2(-m23, m33) * deg, Math.atan2(m13, cy) * deg, Math.atan2(-m12, m11) * deg];
 }
 
 function describeClip(clip: AnimationClip, source: Record<string, unknown>, filter: { path?: string; property?: string }): Record<string, unknown> {

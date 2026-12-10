@@ -10,6 +10,17 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Fixed
+
+- Material and light edits in the inspector are undo steps. A slider drag, a scrub or typing a number is one step.
+- When a tool outside the editor deletes the open scene's file (a generator rebuilding the folder, say), the editor no
+  longer writes it straight back: it stays deleted until the scene changes, and a notice says so. A scene with unsaved
+  changes is still written again, so they aren't lost.
+- Rotations near ±90° show their exact Euler angles (90, not 89.98) in the inspector and the agent tools.
+- Editor bridge: a flush while the editor is loading a scene waits for it, and says so when it can't finish instead of
+  reporting the files as written. A `bridge.json` left by a server that was killed is retried less and less often
+  (10 s, doubling to five minutes) instead of every 10 s; a restarted server is still found at once.
+
 ## [0.14.0] - 2026-12-10
 
 ### Added

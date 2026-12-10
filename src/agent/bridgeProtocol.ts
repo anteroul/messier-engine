@@ -57,6 +57,14 @@ export interface EditorState {
   playing: boolean;
 }
 
+/**
+ * How long an editor leaves a bridge.json alone after `failures` failed connections in a row: 10 s, doubling up to five
+ * minutes. A killed server leaves its file behind; one that starts again writes a new token, which is tried at once.
+ */
+export function bridgeRetryDelay(failures: number): number {
+  return Math.min(5 * 60_000, 10_000 * 2 ** Math.max(0, failures - 1));
+}
+
 /** BRIDGE_FILE's text as a BridgeFile, or null when it isn't one. */
 export function readBridgeFile(text: string): BridgeFile | null {
   let v: unknown;

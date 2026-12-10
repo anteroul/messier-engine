@@ -59,13 +59,15 @@ export class ToolRouter implements ToolTarget {
         };
       }
     }
+    let note = '';
     try {
-      await this.link.request({ type: 'flush' });
+      const flushed = await this.link.request({ type: 'flush' });
+      if (flushed.isError) note = `\n(Note: ${flushed.text}.)`;
     } catch {
       // The editor went away: the files are what it last wrote.
     }
     const out = await this.session.call(tool, input);
-    return { ...out, text: `[files] ${out.text}` };
+    return { ...out, text: `[files] ${out.text}${note}` };
   }
 }
 

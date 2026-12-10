@@ -982,11 +982,17 @@ export class ProjectManager {
     this.capture(warnings);
   }
 
-  /** A folder project: writes what changed to the folder now (the editor bridge, before the agent reads the files). */
-  async writeNow(): Promise<void> {
-    if (!this.folder || !this.ready || this.busy) return;
+  /**
+   * A folder project: writes what changed to the folder now (the editor bridge, before the agent reads the files).
+   * Waits for a scene that is loading; false when the files can't be brought up to date (still loading, or not open).
+   */
+  async writeNow(): Promise<boolean> {
+    if (!this.folder) return true;
+    for (let waited = 0; (this.busy || !this.ready) && waited < WRITE_NOW_WAIT_MS; waited += 50) await new Promise((r) => setTimeout(r, 50));
+    if (this.busy || !this.ready) return false;
     this.capture();
     if (this.pendingWrites().length) await this.enqueue(() => this.writeChanges());
+    return true;
   }
 
   /** Copies the live scene and scripts into the project. Skipped while playing: Play mutates the scene and Stop restores it. */
@@ -1154,8 +1160,21 @@ export class ProjectManager {
     }
     for (const path of c.removed.filter(isScenePath)) {
       const s = this.project.getScene(path);
+      if (s && path === this.sceneId) {
+        // The open scene's file went: a tool rebuilding the folder, say. Writing it straight back would undo that, so
+        // unless it has edits the file doesn't have yet, it stays gone until the scene changes (or the file returns).
+        this.capture();
+        const unsaved = this.written.get(path) !== sceneText(s.data);
+        if (unsaved) this.written.delete(path);
+        this.editor.notify(
+          unsaved
+            ? `${path} was deleted outside the editor; it had unsaved changes, so it was written again`
+            : `${path} was deleted outside the editor; it stays open here and is written again only if you change it`,
+        );
+        continue;
+      }
       this.written.delete(path);
-      if (!s || path === this.sceneId || this.project.scenes.length === 1) continue;
+      if (!s || this.project.scenes.length === 1) continue;
       this.project.scenes.splice(this.project.scenes.indexOf(s), 1);
       this.project.build.scenes = this.project.build.scenes.filter((e) => e.id !== path);
     }
@@ -1282,6 +1301,9 @@ export class ProjectManager {
 
 /** How many scenes switched away from stay loaded with their undo histories. */
 const KEPT_SCENES = 8;
+
+/** How long writeNow() waits for a scene that is loading. */
+const WRITE_NOW_WAIT_MS = 10_000;
 
 interface KeptScene {
   scene: Scene;
