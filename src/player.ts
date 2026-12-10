@@ -1,7 +1,7 @@
 // Runtime of a built game (File → Build). The editor bundles this file into the exported page, next to the
 // project data: a .messier file in base64, inside <script id="messier-project" type="application/octet-stream">.
 // It plays the project's scenes in order, starting with the first, through each scene's camera.
-import { Engine, Project, ProjectResources, ScriptAsset, ScriptLibrary, audio, input, save, sceneManager, type SaveStorage } from './engine';
+import { Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, input, save, sceneManager, type SaveStorage } from './engine';
 import { bindGamepads, bindPointer } from './inputBinding';
 
 // Keys the browser would otherwise act on (scrolling, Space activating focused elements).
@@ -30,6 +30,13 @@ async function main(): Promise<void> {
   }
   engine.showGrid = false;
   engine.useSceneCamera = true;
+  if (engine.renderer.softwareAdapter) {
+    const name = adapterName(engine.renderer.adapter);
+    notice(
+      `This browser is drawing without the graphics card${name ? ` (${name})` : ''}, so the game may run slowly. Turning on ` +
+        'hardware acceleration in its settings or trying another browser may help; on Linux, Chrome needs Vulkan (see chrome://gpu).',
+    );
+  }
 
   input.setActions(project.input.actions);
   audio.setBuses(project.audio.buses);
@@ -122,6 +129,18 @@ function base64ToBytes(text: string): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
+}
+
+/** A note over the game that the player can close. */
+function notice(message: string): void {
+  const box = document.getElementById('notice');
+  if (!box) return;
+  box.querySelector('span')!.textContent = message;
+  box.querySelector('button')!.addEventListener('click', () => {
+    box.hidden = true;
+    document.getElementById('game')?.focus();
+  });
+  box.hidden = false;
 }
 
 function fail(title: string, message: string): void {

@@ -2448,7 +2448,7 @@ export class Editor {
     }
   }
 
-  notify(message: string, kind: 'info' | 'success' | 'error' = 'info'): void {
+  notify(message: string, kind: 'info' | 'success' | 'error' = 'info', seconds = kind === 'error' ? 6 : 2.8): void {
     const toast = document.createElement('div');
     toast.className = `toast toast-${kind}`;
     toast.textContent = message;
@@ -2456,7 +2456,7 @@ export class Editor {
     setTimeout(() => {
       toast.classList.add('fade');
       setTimeout(() => toast.remove(), 400);
-    }, kind === 'error' ? 6000 : 2800);
+    }, seconds * 1000);
   }
 }
 

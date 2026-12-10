@@ -1,5 +1,5 @@
 import './editor/editor.css';
-import { Engine, audio, save, urlResolver } from './engine';
+import { Engine, adapterName, audio, save, urlResolver } from './engine';
 import { Editor } from './editor/editor';
 import { buildDemoProject } from './demoProject';
 import { bindTheme } from './editor/theme';
@@ -39,6 +39,16 @@ async function main(): Promise<void> {
   });
 
   engine.start();
+  if (engine.renderer.softwareAdapter) {
+    const name = adapterName(engine.renderer.adapter);
+    editor.notify(
+      `WebGPU is drawing on the CPU${name ? ` (${name})` : ''}, not the graphics card, so everything runs slowly. ` +
+        'In Chrome on Linux, turn on Vulkan (--use-angle=vulkan --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan) ' +
+        'and check chrome://gpu.',
+      'error',
+      20,
+    );
+  }
   // Expose for console tinkering.
   Object.assign(window, { engine, editor, audio, save });
 

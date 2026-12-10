@@ -27,12 +27,16 @@ canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-actio
 #loading { position: fixed; left: 50%; top: 50%; width: min(320px, 60vw); height: 6px; transform: translate(-50%, -50%); border-radius: 3px; background: #ffffff26; overflow: hidden; }
 #loading[hidden] { display: none; }
 #loading > div { width: 0; height: 100%; background: #22d3ee; transition: width 0.15s; }
+#notice { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; display: flex; gap: 12px; align-items: start; padding: 10px 14px; border-radius: 8px; background: #1c1f22e6; font-size: 14px; }
+#notice[hidden] { display: none; }
+#notice button { flex: none; border: 0; background: none; color: inherit; font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
 </style>
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
 <div id="loading" role="progressbar" aria-label="Loading" hidden><div></div></div>
 <div id="error" hidden></div>
+<div id="notice" role="status" hidden><span></span><button type="button" aria-label="Close">×</button></div>
 <script id="messier-project" type="application/octet-stream">${bytesToBase64(projectBytes)}</script>
 <script>${script}</script>
 </body>
