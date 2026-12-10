@@ -66,7 +66,7 @@ Then check the repo-specific invariants that the diff touches:
   `hierarchy.markDirty()` after structural changes.
 - **Shortcuts and toolbar:** a new shortcut lives in `bindKeyboard()` and
   respects the Play rules (plain keys go to `input`). It must also appear in
-  the help table in `index.html` and the README controls table.
+  the help table in `index.html` and the wiki's Editor-Guide controls table.
 - **Meshes:** after mutating vertices, the code calls `mesh.destroy()` and
   `computeBounds()`. Procedural meshes call `fixWinding()`.
 - **Typed arrays** passed to `writeBuffer` are `Float32Array<ArrayBuffer>`.
@@ -77,7 +77,7 @@ Then check the repo-specific invariants that the diff touches:
   declarations aren't redeclared.
 - **Tests and docs:** behaviour changes should come with a test in
   `tests/render` or `tests/ui`. User-visible changes should be reflected in
-  `README.md` / `AGENTS.md`.
+  `README.md`, the wiki pages (`../messier-engine.wiki`) or `AGENTS.md`.
 
 Before reporting a suspected bug, confirm it by reading the code. Drop
 anything you can't back up with a concrete scenario.

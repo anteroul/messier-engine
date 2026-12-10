@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Guidance for AI coding agents (and humans) working on Messier Engine. Read
-`README.md` for the user-facing overview. This file covers the invariants
+`README.md` for the user-facing overview; the user documentation (editor guide, command line, formats) is the GitHub
+wiki, a separate repository (`messier-engine.wiki`, checked out next to this one). This file covers the invariants
 and workflows you need before changing code.
 
 ## Environment
@@ -652,7 +653,7 @@ are dispatched in `Editor.bindToolbar()`. Shortcuts live in
 while flying with right mouse). During Play, plain keys go to `input` instead
 and only Esc (stop) and Ctrl shortcuts reach the editor, so new single-key
 shortcuts are automatically unavailable while playing.
-Update the help table in `index.html` and the README controls table.
+Update the help table in `index.html` and the controls table on the wiki's Editor-Guide page.
 
 **Change what a built game does.** Edit `src/player.ts` (boot, input, error page) or `gameHTML()` in
 `src/gamePage.ts` (the page). Check it for real: `test:ui` builds the demo, unzips it to
