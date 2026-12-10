@@ -355,14 +355,16 @@ Engine.step(dt)                         src/engine/engine.ts
   (`_prefabStash`). Projects ship every prefab and what it uses (`Project.usedAssetIds`). In the editor, Create /
   Apply / Revert replace instance objects (`swapObjects`, undoable); a prefab changed outside rebuilds the instances
   from their saved data and clears the undo history.
-- **Builds** (`src/editor/build.ts`, `src/player.ts`, `scripts/player-plugin.mjs`, `sceneManager.ts`):
+- **Builds** (`src/editor/build.ts`, `src/gamePage.ts`, `src/player.ts`, `scripts/player-plugin.mjs`, `sceneManager.ts`):
   `Project.build` holds the scene order/inclusion and title (saved in the manifest). Build fetches
   `messier-player.js` (the plugin bundles `src/player.ts` with a nested Vite build: served by the dev server,
   emitted by `vite build`, always minified and mangled) and writes a .zip with one `index.html`: that script
   inline plus `project.subset(buildScenes()).encode()` as base64. The player compiles the scripts and plays the
   scenes through `sceneManager`. The editor attaches `sceneManager` during Play with the same build order, and
   handles `engine.sceneChanged` while playing as a runtime scene load. `src/player.ts` may only import the
-  engine barrel and `src/inputBinding.ts` (which imports only the barrel); it's the whole game runtime.
+  engine barrel and `src/inputBinding.ts` (which imports only the barrel); it's the whole game runtime. The page
+  (`gameHTML()`) is `src/gamePage.ts` and the zip writer `src/zip.ts`, with no DOM, so `messier build` makes the same
+  game (it gets the runtime from `bundlePlayer()` in `scripts/player-plugin.mjs`).
 - **Editor** (`src/editor/editor.ts`) owns the Scene/Scripts view tabs
   (`setView`; scene shortcuts are off in the Scripts tab), selection, pointer modes
   (`click` → `orbit` after a 4 px slop, `gizmo`, `pan`, `fly`), keyboard
@@ -481,7 +483,9 @@ positions.
 scenes save it. Old files without the key keep the default. For a new
 component, extend `objectFields`/`dataToObject` in `serialize.ts` and the
 round-trip test in `tests/render`, and add its key to `COMPONENT_KEYS` in `prefab.ts` so prefab instances
-override it field by field.
+override it field by field. Agents set fields through `src/agent/fields.ts` (`COMPONENTS`, one `set_…` tool each):
+give a new field an entry there with its type and a description (a new component, a `ComponentSpec`), or
+`tests/unit/agent.test.ts` fails.
 
 **Change the scene format.** New keys that old readers can ignore need nothing more. For anything old readers
 would misread (a renamed or reinterpreted key), bump `SCENE_VERSION` in `sceneFormat.ts` and append a migration to
@@ -552,7 +556,7 @@ shortcuts are automatically unavailable while playing.
 Update the help table in `index.html` and the README controls table.
 
 **Change what a built game does.** Edit `src/player.ts` (boot, input, error page) or `gameHTML()` in
-`src/editor/build.ts` (the page). Check it for real: `test:ui` builds the demo, unzips it to
+`src/gamePage.ts` (the page). Check it for real: `test:ui` builds the demo, unzips it to
 `tests/.out/game/index.html`, plays it from `file://` and screenshots `ui-game*.png`.
 
 **Add or change a showcase game.** Each scene of the demo project beyond `Main` is built by a function: the games
@@ -624,6 +628,27 @@ under hammers on motor-driven hinges, the cannonballs CCD bodies, and the exit a
 constants at the top of `scene.ts`. The player presses only lightly on moving bodies it rides (the raft), or it pushes
 them under. After changing the builder or its scripts, run `npm run generate:waterworks` and commit in
 `examples/Waterworks/`; `tests/unit/waterworks.test.ts` plays every obstacle and fails while the folder is stale.
+
+**Change the command line.** `scripts/messier.mjs` is the `messier` CLI's Node side (arguments, the folder on disk,
+the TypeScript checker, Dawn's WebGPU for screenshots, stdio, output); what it does to a project lives in `src/cli/`
+(engine imports only, no Node APIs; `src/cli/index.ts` is everything the script imports, bundled once so the engine's
+singletons exist once), so `tests/unit/check.test.ts` and `tests/unit/agent.test.ts` run it on a `MemoryFolder` and
+spawn the script for the rest. The script ends with `process.exit()`: Dawn keeps Node's event loop alive. `messier
+check` must never write to the project: it loads through an overlay that keeps writes (new `.meta` ids) in memory. A
+new problem it finds is a `Diagnostic` with a file when there is one; errors and warnings fail a check, infos don't.
+`messier run` (`src/cli/run.ts`) mirrors `Engine.step`'s phases and seeds `Math.random`; keep it in step when the
+frame changes.
+
+**Change the agent tools, the MCP server or the assistant.** `src/agent/` (engine-only) is the command layer both use:
+`tools.ts` (every tool validates its input against its schema and records its changes in a `ChangeSet`, so a failed
+call changes nothing), `fields.ts` (what each component's `set_…` tool takes: keep it in step with the engine's
+`*_FIELDS` lists; `tests/unit/agent.test.ts` fails otherwise) and `describe.ts` (paths like `Player/Body`, `Cube[1]`,
+`#id`). `src/cli/session.ts` runs them on a project folder (saving a changed scene, refusing to save one whose
+references didn't load unless `force`), `mcp.ts` speaks the protocol (stdout carries only JSON-RPC; scripts/messier.mjs
+sends the console to stderr). The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` +
+SSE; keep the conversation append-only and send each provider's replies back unchanged, thinking signatures and all),
+`editorHost.ts` (one undo step per tool call, no changes during Play), `panel.ts`. `tests/unit/assistant.test.ts`
+covers the wire formats; `test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
 
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use

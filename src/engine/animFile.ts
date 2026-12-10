@@ -37,7 +37,13 @@ export function encodeAnimationClip(clip: AnimationClip): string {
     labels: clip.labels.map((l) => ({ name: l.name, time: round(l.time) })),
     events: clip.events.map((e) => ({ time: round(e.time), name: e.name, ...(e.arg !== undefined ? { arg: e.arg } : {}) })),
   };
-  return `${JSON.stringify(doc, null, 2).replace(/\[\s+(-?[\d.e+-]+(?:,\s+-?[\d.e+-]+)*)\s+\]/g, (_m, inner: string) => `[${inner.split(/,\s+/).join(', ')}]`)}\n`;
+  return `${JSON.stringify(doc, null, 2).replace(/\[([^[\]{}"]*)\]/g, oneLine)}\n`;
+}
+
+/** Puts an array of numbers on one line (`[1, 2.5, -3]`); other arrays stay as they are. */
+function oneLine(whole: string, inner: string): string {
+  const items = inner.split(',').map((s) => s.trim());
+  return items.every((s) => s !== '' && Number.isFinite(Number(s))) ? `[${items.join(', ')}]` : whole;
 }
 
 /** The shortest decimal that reads back as the same float32 (0.1, not 0.10000000149011612). */

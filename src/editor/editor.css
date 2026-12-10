@@ -132,13 +132,14 @@ body {
 
 #app {
   display: grid;
-  /* Panel sizes come from the resize handles (resize.ts), capped so a size saved in a bigger window still fits. */
-  grid-template-columns: min(var(--hierarchy-width, 240px), 40vw) minmax(0, 1fr) min(var(--inspector-width, 300px), 40vw);
+  /* Panel sizes come from the resize handles (resize.ts), capped so a size saved in a bigger window still fits. The
+     last column is the assistant's: as wide as the panel when it's open, nothing when it's hidden. */
+  grid-template-columns: min(var(--hierarchy-width, 240px), 40vw) minmax(0, 1fr) min(var(--inspector-width, 300px), 40vw) auto;
   grid-template-rows: 42px minmax(0, 1fr) auto;
   grid-template-areas:
-    'toolbar toolbar toolbar'
-    'hierarchy viewport inspector'
-    'hierarchy dock inspector';
+    'toolbar toolbar toolbar toolbar'
+    'hierarchy viewport inspector assistant'
+    'hierarchy dock inspector assistant';
   height: 100vh;
 }
 
@@ -212,6 +213,17 @@ body.resizing-rows * {
   padding: 0 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
+}
+/* Narrower windows: tighter buttons, so the whole toolbar (Play and Build at its end) still fits. */
+@media (max-width: 1560px) {
+  #toolbar {
+    gap: 5px;
+    padding: 0 8px;
+  }
+  #toolbar .btn {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
 }
 .brand {
   white-space: nowrap;
@@ -1342,7 +1354,8 @@ body.timeline-recording:not(.playing) #viewport {
 #scripts-view {
   display: none;
   grid-row: 2 / -1;
-  grid-column: 1 / -1;
+  /* Everything but the assistant's column, which stays beside the code. */
+  grid-column: 1 / 4;
   /* Like #app's columns: sizes from the resize handles (resize.ts), capped for smaller windows. */
   grid-template-columns: min(var(--script-list-width, 220px), 40vw) minmax(0, 1fr) min(var(--script-info-width, 300px), 40vw);
   min-height: 0;
@@ -1945,3 +1958,442 @@ input.script-name {
 .layer-mask input {
   margin: 1px;
 }
+
+/* ---------------- Assistant (assistant/panel.ts) ---------------- */
+.assistant-panel {
+  grid-area: assistant;
+  position: relative;
+  width: min(var(--assistant-width, 380px), 40vw);
+  border-left: 1px solid var(--border);
+  min-height: 0;
+}
+.assistant-panel[hidden] {
+  display: none;
+}
+.assistant-chip {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.assistant-chip:hover {
+  border-color: var(--border);
+  color: var(--text);
+}
+.assistant-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.assistant-chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.assistant-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+.assistant-empty {
+  color: var(--muted);
+  padding: 8px 2px;
+}
+.assistant-empty p {
+  margin: 0 0 6px;
+}
+.msg {
+  border-radius: 7px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.msg-user {
+  align-self: flex-end;
+  max-width: 88%;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-dim);
+  padding: 6px 9px;
+  white-space: pre-wrap;
+}
+.msg-assistant {
+  padding: 0 2px;
+}
+.msg-assistant.pending:empty::after,
+.msg-assistant.pending .msg-text:empty::after {
+  content: '●●●';
+  letter-spacing: 2px;
+  color: var(--muted);
+  animation: assistant-pulse 1.2s ease-in-out infinite;
+}
+@keyframes assistant-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.msg-assistant.discarded {
+  opacity: 0.55;
+}
+.msg-text > :first-child {
+  margin-top: 0;
+}
+.msg-text > :last-child {
+  margin-bottom: 0;
+}
+.msg-text p,
+.msg-text ul,
+.msg-text ol,
+.msg-text pre {
+  margin: 0 0 7px;
+}
+.msg-text ul,
+.msg-text ol {
+  padding-left: 20px;
+}
+.msg-text h4,
+.msg-text h5 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+.msg-text code {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  background: var(--tint);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+.msg-text pre {
+  background: var(--code-bg);
+  color: var(--code-text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 7px 8px;
+  overflow-x: auto;
+}
+.msg-text pre code {
+  background: none;
+  padding: 0;
+}
+.msg-text a {
+  color: var(--accent-text);
+}
+.msg-text hr {
+  border: none;
+  border-top: 1px solid var(--border);
+}
+.msg-thinking {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.msg-thinking > summary {
+  cursor: pointer;
+  user-select: none;
+}
+.msg-thinking-text {
+  white-space: pre-wrap;
+  border-left: 2px solid var(--border);
+  padding: 2px 0 2px 8px;
+  margin: 4px 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.msg-tool {
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  font-size: 12px;
+}
+.msg-tool > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.msg-tool > summary::-webkit-details-marker {
+  display: none;
+}
+.tool-icon {
+  color: var(--muted);
+}
+.tool-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, monospace;
+}
+.tool-status {
+  color: var(--muted);
+}
+.msg-tool.done .tool-status {
+  color: var(--ok);
+}
+.msg-tool.failed {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+.msg-tool.failed .tool-status {
+  color: var(--danger);
+}
+.msg-tool.running .tool-status {
+  animation: assistant-pulse 1.2s ease-in-out infinite;
+}
+.tool-body {
+  padding: 0 8px 6px;
+}
+.tool-body pre {
+  margin: 4px 0;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+  color: var(--muted);
+}
+.tool-body pre.tool-result {
+  color: var(--text);
+}
+.tool-image {
+  display: block;
+  max-width: 100%;
+  border-radius: 4px;
+  margin-top: 4px;
+}
+.assistant-confirm {
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  padding: 7px 8px;
+  margin: 6px 0 2px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.assistant-confirm p {
+  margin: 0 0 6px;
+  color: var(--text);
+}
+.assistant-confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+.msg-notice {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+  padding: 0 2px;
+}
+.msg-error {
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--error-text);
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.msg-note {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 3px 0 0;
+}
+.msg-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 2px 4px;
+  border-bottom: 1px solid var(--tint);
+}
+.msg-usage {
+  color: var(--muted);
+  font-size: 11px;
+  flex: 1;
+  min-width: 0;
+}
+.assistant-composer {
+  border-top: 1px solid var(--border);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+textarea.assistant-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 58px;
+  max-height: 40vh;
+  background: var(--field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 7px;
+  font: inherit;
+  line-height: 1.4;
+}
+textarea.assistant-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.assistant-composer-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.assistant-composer-row select {
+  width: auto;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 48%;
+  font-size: 12px;
+}
+.assistant-composer-row .spacer {
+  flex: 1;
+}
+.assistant-composer-row select[hidden],
+.assistant-composer-row .btn[hidden] {
+  display: none;
+}
+.btn.assistant-send.stop {
+  background: color-mix(in srgb, var(--danger) 22%, var(--panel-2));
+  border-color: var(--danger);
+  color: var(--text);
+}
+.assistant-signin,
+.assistant-account {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.assistant-signin h3,
+.assistant-account h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.assistant-signin h4 {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.assistant-signin p,
+.assistant-account p {
+  margin: 0;
+}
+.assistant-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.assistant-provider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 8px;
+  text-align: left;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.assistant-provider > span:not(.assistant-signed) {
+  grid-column: 1;
+  color: var(--muted);
+  font-size: 11px;
+}
+.assistant-provider:hover {
+  border-color: var(--btn-hover-border);
+}
+.assistant-provider[aria-checked='true'] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.assistant-signed {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--ok);
+  font-size: 11px;
+}
+.assistant-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.assistant-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.assistant-field > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.assistant-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.assistant-advanced > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  user-select: none;
+}
+.assistant-advanced[open] > summary {
+  margin-bottom: 6px;
+}
+.assistant-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.assistant-status {
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.assistant-status:empty {
+  display: none;
+}
+.assistant-status.error {
+  color: var(--error-text);
+}
+.assistant-status input.text {
+  width: auto;
+  flex: 1;
+}
+.assistant-status a,
+.assistant-signin .hint a {
+  color: var(--accent-text);
+}
+.assistant-privacy {
+  margin-top: 4px;
+}
+

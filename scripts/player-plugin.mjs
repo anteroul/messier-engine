@@ -55,7 +55,8 @@ export function playerPlugin() {
   };
 }
 
-async function bundlePlayer(root, src) {
+/** Bundles the runtime: the contents of messier-player.js (for builds made outside the editor, `messier build`). */
+export async function bundlePlayer(root = fileURLToPath(new URL('..', import.meta.url)), src = fileURLToPath(new URL('../src', import.meta.url))) {
   const out = await build({
     configFile: false,
     root,

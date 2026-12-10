@@ -1,0 +1,274 @@
+// The assistant's tools on the editor's open scene. Each tool call that changes something becomes one step in the
+// editor's undo history, next to the user's own edits; panels refresh after it. Changes are refused while playing
+// (they'd go to the play copy and vanish at Stop). Adds a screenshot tool, rendered offscreen from the editor's view
+// or the game camera.
+import {
+  AudioSource, Camera, GameObject, instantiatePrefab, ScriptAsset, Script, type AudioClip, type Mesh, type Texture,
+} from '../../engine';
+import type { ChangeSet } from '../../agent/changes';
+import { objectRef } from '../../agent/describe';
+import { object, string } from '../../agent/schema';
+import { runTool, SCENE_TOOLS, type AgentHost, type AgentTool, type AssetInfo, type Json, type ScriptProblem, type ScriptWriteResult, type ToolOutput } from '../../agent/tools';
+import type { Editor } from '../editor';
+import type { Command } from '../history';
+import { kindOf } from '../project';
+import type { ToolRunner } from './agent';
+
+/** Longest side of a screenshot sent to the model (larger ones cost more and get scaled down anyway). */
+const SHOT_SIZE = 1024;
+
+export class EditorAgent {
+  /** Undo steps the assistant pushed, in order (for "undo this reply"). */
+  readonly commands: Command[] = [];
+
+  constructor(private readonly editor: Editor) {}
+
+  /** The scene tools, plus screenshot for models that see images. */
+  tools(vision: boolean): AgentTool[] {
+    return vision ? [...SCENE_TOOLS, this.screenshotTool()] : [...SCENE_TOOLS];
+  }
+
+  runner(tools: AgentTool[], confirmDeletes: boolean): ToolRunner {
+    return {
+      tools,
+      blocked: (tool) => (tool.mutates && this.editor.engine.playing ? 'The editor is playing, so changes would be lost at Stop. Ask the user to stop Play (Esc) first.' : null),
+      question: (tool, input) => (confirmDeletes && tool.confirm ? tool.confirm(input, this.host()) : null),
+      run: (tool, input) => this.run(tool, input),
+    };
+  }
+
+  /** What the model is told with each message: the scene and the selection. */
+  context(): string {
+    const ed = this.editor;
+    let count = 0;
+    ed.scene.traverse(() => void count++);
+    const sel = ed.selection.items;
+    const selected = sel.slice(0, 6).map((o) => `${objectRef(o)} (#${o.id})`).join(', ');
+    const name = ed.project.currentScene?.name ?? 'Scene';
+    return `[Editor: scene "${name}" with ${count} object${count === 1 ? '' : 's'}${ed.engine.playing ? ', playing (changes are refused until Play stops)' : ''}. Selected: ${
+      sel.length ? `${selected}${sel.length > 6 ? ` and ${sel.length - 6} more` : ''}` : 'nothing'
+    }.]`;
+  }
+
+  private async run(tool: AgentTool, input: Json): Promise<ToolOutput> {
+    const ed = this.editor;
+    // A timeline preview poses objects: changes go to the saved pose.
+    if (tool.mutates) ed.timeline.stopPreview();
+    const { output, changes } = await runTool(tool, input, this.host());
+    if (!changes.empty) {
+      const refresh = () => ed.agentChanged();
+      const command: Command = {
+        label: `Assistant: ${label(tool, input)}`,
+        undo: () => {
+          changes.undo();
+          refresh();
+        },
+        redo: () => {
+          changes.redo();
+          refresh();
+        },
+      };
+      ed.history.push(command);
+      this.commands.push(command);
+      refresh();
+    }
+    if (output.select?.length) ed.selection.setMany(output.select.filter((o) => o.scene === ed.scene));
+    return output;
+  }
+
+  /** The scene tools' view of the editor. */
+  host(): AgentHost {
+    const ed = this.editor;
+    const pm = ed.project;
+    return {
+      kind: 'editor',
+      scene: ed.scene,
+      sceneName: pm.currentScene?.name ?? 'Scene',
+      assetName: (id) => {
+        const a = pm.project.getAsset(id);
+        return a ? (a.path ?? a.name) : null;
+      },
+      assets: (): AssetInfo[] => pm.project.assets.map((a) => ({ id: a.id, name: a.name, path: a.path ?? null, kind: kindOf(a) })),
+      texture: (id): Texture | null => pm.texture(id),
+      sound: (id): AudioClip | null => pm.audioClip(id),
+      mesh: (id, index): Mesh | null => pm.prefabs.mesh({ asset: id, index }),
+      instantiate: (asset, warnings) => this.instantiate(asset, warnings),
+      writeScript: (name, source, changes) => this.writeScript(name, source, changes),
+      deleteScript: (name, changes) => this.deleteScript(name, changes),
+      scriptProblems: (name): ScriptProblem[] =>
+        (ed.scene.scripts.get(name)?.diagnostics ?? []).map((d) => ({
+          severity: 'error',
+          message: d.kind === 'runtime' ? `runtime: ${d.message}${d.object ? ` (on ${d.object})` : ''}` : d.message,
+          ...(d.line ? { line: d.line, column: d.column } : {}),
+        })),
+    };
+  }
+
+  private instantiate(asset: AssetInfo, warnings: string[]): GameObject | null {
+    const pm = this.editor.project;
+    if (asset.kind === 'model') {
+      const obj = pm.instantiateModel(asset.id);
+      if (!obj) warnings.push(`${asset.path ?? asset.name} didn't load, so it can't be placed`);
+      return obj;
+    }
+    if (asset.kind === 'prefab') {
+      const obj = instantiatePrefab(asset.id, this.editor.scene, pm.prefabs, warnings);
+      if (!obj) warnings.push(`${asset.path ?? asset.name} can't be read, so it can't be placed`);
+      return obj;
+    }
+    if (asset.kind === 'sound') {
+      const clip = pm.audioClip(asset.id);
+      if (!clip) {
+        warnings.push(`${asset.path ?? asset.name} didn't load, so it can't be placed`);
+        return null;
+      }
+      const obj = new GameObject(asset.name);
+      obj.attachComponent(new AudioSource({ clip, spatial: false }));
+      return obj;
+    }
+    warnings.push(`${asset.path ?? asset.name} is ${asset.kind === 'image' ? 'an image: use it as a texture or the sky' : 'not something to place'}`);
+    return null;
+  }
+
+  /** Compiles first, so a script that doesn't compile changes nothing; then creates or replaces it (undoably). */
+  private async writeScript(name: string, source: string, changes: ChangeSet): Promise<ScriptWriteResult> {
+    const ed = this.editor;
+    const lib = ed.scene.scripts;
+    const existing = lib.get(name);
+    const probe = new ScriptAsset(name, source);
+    probe.library = lib;
+    if (!probe.compile()) {
+      return {
+        created: !existing,
+        rolledBack: true,
+        problems: probe.diagnostics.map((d) => ({ severity: 'error', message: d.message, ...(d.line ? { line: d.line, column: d.column } : {}) })),
+      };
+    }
+    const show = (asset: ScriptAsset) => {
+      ed.compileScript(asset);
+      ed.scripts.reloadSource(asset);
+      ed.scripts.refresh();
+    };
+    if (existing) {
+      const before = existing.source;
+      const apply = (s: string) => {
+        existing.source = s;
+        show(existing);
+      };
+      apply(source);
+      changes.custom(() => apply(source), () => apply(before));
+    } else {
+      const asset = new ScriptAsset(name, source);
+      const index = lib.scripts.length;
+      lib.add(asset);
+      show(asset);
+      changes.custom(
+        () => {
+          lib.add(asset, Math.min(index, lib.scripts.length));
+          show(asset);
+        },
+        () => {
+          lib.remove(asset);
+          ed.scripts.refresh();
+        },
+      );
+    }
+    return { created: !existing, rolledBack: false, problems: [] };
+  }
+
+  /** Deletes a script and detaches it from this scene's objects (other scenes keep theirs until they're opened). */
+  private async deleteScript(name: string, changes: ChangeSet): Promise<string[]> {
+    const ed = this.editor;
+    const lib = ed.scene.scripts;
+    const asset = lib.get(name)!;
+    let detached = 0;
+    ed.scene.traverse((o) => {
+      for (const b of o.behaviours) {
+        if (b instanceof Script && b.asset === asset) {
+          changes.detach(o, b);
+          detached++;
+        }
+      }
+    });
+    const index = lib.scripts.indexOf(asset);
+    lib.remove(asset);
+    ed.scripts.refresh();
+    changes.custom(
+      () => {
+        lib.remove(asset);
+        ed.scripts.refresh();
+      },
+      () => {
+        lib.add(asset, Math.min(index, lib.scripts.length));
+        ed.scripts.refresh();
+      },
+    );
+    return detached ? [`detached from ${detached} object${detached > 1 ? 's' : ''}`] : [];
+  }
+
+  private screenshotTool(): AgentTool {
+    return {
+      name: 'screenshot',
+      description:
+        "Takes a picture of the scene to check how it looks: through the editor's view (view: editor, what the user sees, with the grid) " +
+        "or through the game's camera (view: camera, what a player sees). Use it when the look matters, not after every change.",
+      input: object({ view: string('editor (default) or camera', ['editor', 'camera']) }),
+      mutates: false,
+      scoped: true,
+      run: async (input) => {
+        const shot = await this.capture(input.view === 'camera' ? 'camera' : 'editor');
+        return { text: `${shot.width}×${shot.height} JPEG ${shot.what}`, image: { mediaType: 'image/jpeg', data: shot.data } };
+      },
+    };
+  }
+
+  /** Renders the scene offscreen (without gizmos and helpers) and encodes it as a JPEG. */
+  async capture(view: 'editor' | 'camera'): Promise<{ data: string; width: number; height: number; what: string }> {
+    const ed = this.editor;
+    const renderer = ed.engine.renderer;
+    const canvas = renderer.canvas;
+    const aspect = canvas.clientWidth > 0 && canvas.clientHeight > 0 ? canvas.clientWidth / canvas.clientHeight : 16 / 9;
+    const width = Math.round(aspect >= 1 ? SHOT_SIZE : SHOT_SIZE * aspect);
+    const height = Math.round(aspect >= 1 ? SHOT_SIZE / aspect : SHOT_SIZE);
+    const camera = new Camera();
+    let what: string;
+    if (view === 'camera') {
+      const cam = ed.scene.activeCamera();
+      if (!cam?.camera) throw new Error('The scene has no active camera: add one with set_camera');
+      ed.scene.updateMatrices();
+      cam.camera.applyTo(camera, cam.worldMatrix);
+      what = `through the game camera on ${objectRef(cam)}`;
+    } else {
+      const c = ed.camera;
+      Object.assign(camera, {
+        position: [...c.position],
+        target: [...c.target],
+        up: [...c.up],
+        fovDeg: c.fovDeg,
+        near: c.near,
+        far: c.far,
+        orthographic: c.orthographic,
+        orthoSize: c.orthoSize,
+      });
+      what = "from the editor's view";
+    }
+    ed.scene.updateMatrices();
+    const px = await renderer.renderToPixels(ed.scene, camera, width, height, { grid: view === 'editor' && ed.engine.showGrid });
+    for (let i = 3; i < px.length; i += 4) px[i] = 255;
+    const out = document.createElement('canvas');
+    out.width = width;
+    out.height = height;
+    const ctx = out.getContext('2d');
+    if (!ctx) throw new Error("Couldn't encode the picture");
+    ctx.putImageData(new ImageData(px, width, height), 0, 0);
+    const url = out.toDataURL('image/jpeg', 0.85);
+    return { data: url.slice(url.indexOf(',') + 1), width, height, what };
+  }
+}
+
+/** A short undo label: the tool and what it acted on. */
+function label(tool: AgentTool, input: Json): string {
+  const target = input.object ?? input.name ?? (Array.isArray(input.objects) ? input.objects.join(', ') : '') ?? '';
+  const words = tool.name.replace(/_/g, ' ');
+  return target ? `${words} ${String(target)}`.slice(0, 80) : words;
+}

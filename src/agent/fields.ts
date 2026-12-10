@@ -1,0 +1,433 @@
+import { Animator, ANIMATOR_FIELDS } from '../engine/animator';
+import { AudioClip } from '../engine/audioClip';
+import { AUDIO_SOURCE_FIELDS, AudioSource } from '../engine/audioSource';
+import { CAMERA_FIELDS, CameraComponent, PROJECTIONS } from '../engine/camera';
+import { CHARACTER_FIELDS, CharacterController } from '../engine/characterController';
+import { TEXT_ALIGNS, TEXT_BASELINES } from '../engine/font';
+import { JOINT_FIELDS, JOINT_TYPES, Joint } from '../engine/joint';
+import { Light, LIGHT_FIELDS, LIGHT_TYPE_INDEX, type LightType } from '../engine/light';
+import { BLEND_MODES, Material, MATERIAL_FIELDS, TEXTURE_SLOTS } from '../engine/material';
+import { vec3 } from '../engine/math';
+import { BODY_TYPES, COLLIDER_SHAPES, fitCollider, isFlatMesh, LAYER_COUNT, RigidBody, RIGID_BODY_FIELDS, type BodyType } from '../engine/physics';
+import { ANTIALIASING_MODES } from '../engine/postProcessing';
+import type { GameObject } from '../engine/scene';
+import { SFX_PRESETS } from '../engine/sfx';
+import { ANCHORS_2D, Shape2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, SPACES_2D, Text2D, TEXT2D_FIELDS } from '../engine/shapes2d';
+import { SKY_MODES } from '../engine/sky';
+import { WATER_FIELDS, WaterVolume } from '../engine/water';
+import { array, boolean, integer, number, string, tuple, type Schema } from './schema';
+
+// What agents may set on each built-in component: the fields a scene saves (the engine's *_FIELDS lists, which
+// tests/unit/agent.test.ts holds these to), with a type and a description each. Tool schemas are generated from
+// these, so a model can only name fields that exist and give them values of the right shape.
+
+export type FieldKind =
+  | 'number'
+  | 'integer'
+  | 'boolean'
+  | 'string'
+  | 'enum'
+  | 'vec3'
+  /** Linear RGB (materials, lights, ambient, sky): values above 1 are allowed where it says so. */
+  | 'color3'
+  /** RGBA, 0–1. */
+  | 'color4'
+  /** A list of numbers of any length. */
+  | 'numbers'
+  /** An image asset: its path under assets/, name or id; '' removes it. */
+  | 'texture'
+  /** An imported sound asset or a synthesizer preset name. */
+  | 'sound';
+
+export interface FieldSpec {
+  key: string;
+  kind: FieldKind;
+  description: string;
+  values?: readonly string[];
+  min?: number;
+  max?: number;
+  /** Not in the engine's saved-field list (saved separately, as a ref or a variable-length list). */
+  extra?: boolean;
+}
+
+export interface ComponentSpec {
+  /** The key saved scenes use for it (`light`, `rigidBody`…), also how tools name it. */
+  key: string;
+  /** The tool that adds and edits it. */
+  tool: string;
+  title: string;
+  description: string;
+  fields: FieldSpec[];
+  /** The engine's list of the fields a scene saves; `fields` (without extras) must match it. */
+  saved: readonly string[];
+  /** The component (for `material`: the material) on `obj`, or null. */
+  get(obj: GameObject): object | null;
+  /** A new one for `obj`, fitted to its mesh where that matters; `values` are the fields about to be set. */
+  create(obj: GameObject, values: Record<string, unknown>): object;
+}
+
+const f = (key: string, kind: FieldKind, description: string, extra: Partial<FieldSpec> = {}): FieldSpec => ({ key, kind, description, ...extra });
+const unit = { min: 0, max: 1 };
+const positive = { min: 0 };
+
+const TEXTURE_HELP: Record<(typeof TEXTURE_SLOTS)[number], string> = {
+  baseColorTexture: "Image multiplying the base color: an image asset's path under assets/, name or id ('' removes it)",
+  normalTexture: "Tangent-space normal map image ('' removes it)",
+  metallicRoughnessTexture: "Image whose G is roughness and B metallic ('' removes it)",
+  occlusionTexture: "Ambient occlusion image (R channel) ('' removes it)",
+  emissiveTexture: "Image multiplying the emissive color ('' removes it)",
+};
+
+const MASK = 'Bit mask of the collision layers it collides with (bit n = layer n; 65535 = all)';
+
+export const COMPONENTS: readonly ComponentSpec[] = [
+  {
+    key: 'material',
+    tool: 'set_material',
+    title: 'Material',
+    description:
+      "The object's PBR material (metallic-roughness, glTF-like). Colors are linear. Drawn only on objects with a mesh. " +
+      'Edits change the material in place: objects sharing it (parts of one imported model) change with it.',
+    saved: MATERIAL_FIELDS,
+    fields: [
+      f('name', 'string', 'Material name'),
+      f('baseColor', 'color4', 'Albedo RGBA, linear 0–1; alpha is the opacity when blend is alpha or additive', unit),
+      f('metallic', 'number', '0 = dielectric, 1 = metal', unit),
+      f('roughness', 'number', '0 = mirror-smooth, 1 = fully rough', unit),
+      f('emissive', 'color3', 'Emitted light color (linear, may exceed 1), times emissiveStrength', positive),
+      f('emissiveStrength', 'number', 'Multiplies emissive', positive),
+      f('normalScale', 'number', "Strength of the normal map's X and Y"),
+      f('occlusionStrength', 'number', 'How much the occlusion map darkens ambient light', unit),
+      f('alphaCutoff', 'number', 'Opaque materials: pixels with alpha below this are cut out (0 = off)', unit),
+      f('doubleSided', 'boolean', 'Draw back faces too'),
+      f('unlit', 'boolean', 'Skip lighting: shows base color + emissive as is'),
+      f('blend', 'enum', 'opaque; alpha mixes by the base color alpha (glass); additive adds light (fire, beams)', { values: BLEND_MODES }),
+      ...TEXTURE_SLOTS.map((slot) => f(slot, 'texture', TEXTURE_HELP[slot], { extra: true })),
+    ],
+    get: (o) => o.material,
+    create: (o) => new Material(`${o.name} material`, { baseColor: [0.8, 0.8, 0.8, 1], roughness: 0.5 }),
+  },
+  {
+    key: 'light',
+    tool: 'set_light',
+    title: 'Light',
+    description:
+      'A light. It shines along the object\'s local -Z axis (aim it with set_transform lookAt). Directional lights light everything ' +
+      'from a direction (sun); point lights shine in all directions within range; spot lights shine in a cone.',
+    saved: LIGHT_FIELDS,
+    fields: [
+      f('type', 'enum', 'directional, point or spot', { values: Object.keys(LIGHT_TYPE_INDEX) }),
+      f('color', 'color3', 'Light color, linear RGB', positive),
+      f('intensity', 'number', 'Brightness (directional: about 3 for daylight; point/spot: about 10–50)', positive),
+      f('range', 'number', 'Point/spot: distance where the light fades to zero', { min: 0.001 }),
+      f('innerAngle', 'number', 'Spot: full-intensity cone half-angle in degrees', { min: 0, max: 90 }),
+      f('outerAngle', 'number', 'Spot: cut-off cone half-angle in degrees', { min: 0, max: 90 }),
+      f('castShadows', 'boolean', 'Renders shadows (directional: the first one only; point/spot: while the shadow budget lasts)'),
+    ],
+    get: (o) => o.light,
+    create: (_o, v) => {
+      const type = (typeof v.type === 'string' && v.type in LIGHT_TYPE_INDEX ? v.type : 'point') as LightType;
+      const light = new Light(type);
+      if (type === 'spot') light.range = 15;
+      return light;
+    },
+  },
+  {
+    key: 'camera',
+    tool: 'set_camera',
+    title: 'Camera',
+    description:
+      "A camera looking along the object's local -Z axis with +Y up. The game renders through the active camera with the highest priority.",
+    saved: CAMERA_FIELDS,
+    fields: [
+      f('projection', 'enum', 'perspective or orthographic', { values: PROJECTIONS }),
+      f('fovDeg', 'number', 'Perspective: vertical field of view in degrees', { min: 1, max: 179 }),
+      f('orthoSize', 'number', 'Orthographic: half the visible height in world units', { min: 0.0001 }),
+      f('near', 'number', 'Near clip distance', { min: 0.0001 }),
+      f('far', 'number', 'Far clip distance', { min: 0.001 }),
+      f('priority', 'number', 'The visible camera with the highest priority is the one the game renders through'),
+    ],
+    get: (o) => o.camera,
+    create: () => new CameraComponent(),
+  },
+  {
+    key: 'rigidBody',
+    tool: 'set_rigid_body',
+    title: 'Rigid Body',
+    description:
+      'Physics body (simulated in Play). dynamic bodies fall and collide, static ones never move, kinematic ones are moved by scripts. ' +
+      "A new body's collider is fitted to the object's mesh. Collider sizes are in the object's local space.",
+    saved: RIGID_BODY_FIELDS,
+    fields: [
+      f('type', 'enum', 'dynamic, static or kinematic', { values: BODY_TYPES }),
+      f('shape', 'enum', "Collider: box, sphere, capsule, or the mesh's convex hull or triangles", { values: COLLIDER_SHAPES }),
+      f('center', 'vec3', 'Collider center in local space'),
+      f('halfExtents', 'vec3', 'Box half sizes in local space', positive),
+      f('radius', 'number', 'Sphere or capsule radius', positive),
+      f('height', 'number', 'Capsule height along local Y, caps included', positive),
+      f('isTrigger', 'boolean', "A trigger doesn't collide: it reports overlaps to scripts (onTriggerEnter/Exit)"),
+      f('layer', 'integer', 'Collision layer', { min: 0, max: LAYER_COUNT - 1 }),
+      f('collidesWith', 'integer', MASK, { min: 0, max: 2 ** LAYER_COUNT - 1 }),
+      f('mass', 'number', 'kg (dynamic bodies)', { min: 0.0001 }),
+      f('friction', 'number', 'Friction coefficient', positive),
+      f('restitution', 'number', 'Bounciness', unit),
+      f('linearDamping', 'number', 'Slows movement', positive),
+      f('angularDamping', 'number', 'Slows spinning', positive),
+      f('useGravity', 'boolean', 'Falls with the scene gravity'),
+      f('velocity', 'vec3', 'Initial world velocity in m/s'),
+      f('angularVelocity', 'vec3', 'Initial world angular velocity in rad/s'),
+      f('ccd', 'boolean', 'Continuous collision detection, for small fast bodies'),
+    ],
+    get: (o) => o.rigidBody,
+    create: (o, v) => {
+      const rb = new RigidBody((BODY_TYPES.includes(v.type as BodyType) ? v.type : isFlatMesh(o.mesh) ? 'static' : 'dynamic') as BodyType);
+      fitCollider(rb, o.mesh);
+      if (o.mesh?.name === 'Sphere') rb.shape = 'sphere';
+      return rb;
+    },
+  },
+  {
+    key: 'joint',
+    tool: 'set_joint',
+    title: 'Joint',
+    description:
+      "Connects this object's rigid body to another body (target, a path from this object such as '..' or '../Frame') or to the world (''). " +
+      'Needs a rigid body on this object (and on the target).',
+    saved: JOINT_FIELDS,
+    fields: [
+      f('type', 'enum', 'fixed welds; hinge turns about axis; ball turns any way; slider moves along axis; spring pulls toward distance', { values: JOINT_TYPES }),
+      f('target', 'string', "Path from this object to the connected object, '' for the world"),
+      f('anchor', 'vec3', 'Joint position in local space'),
+      f('axis', 'vec3', 'Hinge or slider axis in local space'),
+      f('useLimits', 'boolean', 'Limit the hinge angle or slider travel'),
+      f('limitMin', 'number', 'Lower limit (degrees for hinges, units for sliders)'),
+      f('limitMax', 'number', 'Upper limit'),
+      f('motorSpeed', 'number', 'Hinge/slider motor target speed (degrees or units per second)'),
+      f('motorForce', 'number', 'Most force the motor uses; 0 turns it off', positive),
+      f('distance', 'number', 'Spring rest length', positive),
+      f('stiffness', 'number', 'Spring stiffness', positive),
+      f('damping', 'number', 'Spring damping', positive),
+      f('collideConnected', 'boolean', 'Whether the two connected bodies still collide'),
+    ],
+    get: (o) => o.getComponent(Joint),
+    create: (o) => new Joint('hinge', { target: o.parent?.rigidBody ? '..' : '' }),
+  },
+  {
+    key: 'characterController',
+    tool: 'set_character_controller',
+    title: 'Character Controller',
+    description:
+      'Moves the object as an upright capsule when a script calls move(): it slides along walls, climbs steps and slopes. A new one is fitted ' +
+      "around the object's mesh.",
+    saved: CHARACTER_FIELDS,
+    fields: [
+      f('center', 'vec3', "Capsule center from the object's position"),
+      f('radius', 'number', 'Capsule radius', { min: 0.001 }),
+      f('height', 'number', 'Capsule height, caps included', { min: 0.001 }),
+      f('stepHeight', 'number', 'Tallest step it walks up', positive),
+      f('slopeLimit', 'number', 'Steepest slope it walks up, degrees', { min: 0, max: 90 }),
+      f('snapToGround', 'number', 'How far down it sticks to the ground when moving', positive),
+      f('skinWidth', 'number', 'Gap it keeps from what it touches', positive),
+      f('pushBodies', 'boolean', 'Pushes dynamic bodies it walks into'),
+      f('mass', 'number', 'Mass for pushing, kg', { min: 0.0001 }),
+      f('layer', 'integer', 'Collision layer', { min: 0, max: LAYER_COUNT - 1 }),
+      f('collidesWith', 'integer', MASK, { min: 0, max: 2 ** LAYER_COUNT - 1 }),
+    ],
+    get: (o) => o.getComponent(CharacterController),
+    create: (o) => {
+      const cc = new CharacterController();
+      const mesh = o.mesh;
+      if (mesh) {
+        const size = vec3.sub(mesh.boundsMax, mesh.boundsMin);
+        cc.radius = Math.max(0.05, Math.max(size[0], size[2]) / 2);
+        cc.height = Math.max(cc.radius * 2, size[1]);
+        cc.center = vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5);
+      }
+      return cc;
+    },
+  },
+  {
+    key: 'waterVolume',
+    tool: 'set_water_volume',
+    title: 'Water Volume',
+    description: "A box of water in the object's local space: dynamic bodies inside float and are slowed. A new one fills the object's mesh bounds.",
+    saved: WATER_FIELDS,
+    fields: [
+      f('center', 'vec3', 'Box center in local space'),
+      f('halfExtents', 'vec3', 'Box half sizes in local space (the top is the surface)', positive),
+      f('density', 'number', 'Mass per cubic unit; a body floats when lighter than density × its volume', positive),
+      f('linearDrag', 'number', 'How fast moving through it slows a body', positive),
+      f('angularDrag', 'number', 'How fast spinning slows', positive),
+      f('flow', 'vec3', 'The current (velocity bodies are pulled toward)'),
+    ],
+    get: (o) => o.getComponent(WaterVolume),
+    create: (o) => {
+      const water = new WaterVolume();
+      const mesh = o.mesh;
+      if (mesh) {
+        water.center = vec3.lerp(mesh.boundsMin, mesh.boundsMax, 0.5);
+        water.halfExtents = vec3.max(vec3.scale(vec3.sub(mesh.boundsMax, mesh.boundsMin), 0.5), [0.05, 0.05, 0.05]);
+      }
+      return water;
+    },
+  },
+  {
+    key: 'shape2d',
+    tool: 'set_shape2d',
+    title: 'Shape 2D',
+    description:
+      "A flat 2D shape centered on the object. world space: on the object's local XY plane facing +Z, in meters. screen space: a HUD element " +
+      'in CSS pixels from the anchor, +Y up (the object position is the offset). Colors are display-space RGBA 0–1.',
+    saved: SHAPE2D_FIELDS,
+    fields: [
+      f('space', 'enum', 'world or screen', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('order', 'number', 'Draw order: higher draws on top'),
+      f('shape', 'enum', 'rectangle, ellipse, polygon (regular, sides) or path (through points)', { values: SHAPE_KINDS_2D }),
+      f('width', 'number', 'Width in local units', positive),
+      f('height', 'number', 'Height in local units', positive),
+      f('cornerRadius', 'number', 'Rectangle corner radius', positive),
+      f('sides', 'integer', 'Polygon side count', { min: 3, max: 256 }),
+      f('closed', 'boolean', 'Path: joins the last point to the first'),
+      f('filled', 'boolean', 'Fills the shape'),
+      f('fillColor', 'color4', 'Fill RGBA, display space', unit),
+      f('strokeWidth', 'number', 'Outline width; 0 = none', positive),
+      f('strokeColor', 'color4', 'Outline RGBA, display space', unit),
+      f('points', 'numbers', 'Path: flat list of local x, y coordinates', { extra: true }),
+    ],
+    get: (o) => o.getComponent(Shape2D),
+    create: () => new Shape2D({ fillColor: [0.95, 0.55, 0.25, 1] }),
+  },
+  {
+    key: 'text2d',
+    tool: 'set_text2d',
+    title: 'Text 2D',
+    description:
+      "Text drawn with a distance-field font. world space: on the object's local XY plane facing +Z, sizes in meters. screen space: HUD text " +
+      'in CSS pixels from the anchor, +Y up. Colors are display-space RGBA 0–1.',
+    saved: TEXT2D_FIELDS,
+    fields: [
+      f('space', 'enum', 'world or screen', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('order', 'number', 'Draw order: higher draws on top'),
+      f('text', 'string', 'The text (\\n breaks lines)'),
+      f('fontSize', 'number', 'Em size in local units (meters in world space, pixels in screen space)', { min: 0.0001 }),
+      f('fontFamily', 'string', "CSS font family, e.g. 'sans-serif', 'serif', 'monospace'"),
+      f('bold', 'boolean', 'Bold'),
+      f('color', 'color4', 'Text RGBA, display space', unit),
+      f('align', 'enum', 'Which side of each line is at the origin', { values: TEXT_ALIGNS }),
+      f('verticalAlign', 'enum', 'Which side of the block is at the origin', { values: TEXT_BASELINES }),
+      f('lineHeight', 'number', 'Line spacing as a multiple of the font size', { min: 0.1 }),
+      f('maxWidth', 'number', 'Wraps to this width; 0 = no wrapping', positive),
+      f('outlineWidth', 'number', 'Outline width; 0 = none', positive),
+      f('outlineColor', 'color4', 'Outline RGBA, display space', unit),
+    ],
+    get: (o) => o.getComponent(Text2D),
+    create: (_o, v) =>
+      v.space === 'screen'
+        ? new Text2D({ space: 'screen', anchor: 'top-left', text: 'Text', fontSize: 28, align: 'left', verticalAlign: 'top', outlineWidth: 2 })
+        : new Text2D({ text: 'Text', fontSize: 0.5 }),
+  },
+  {
+    key: 'audioSource',
+    tool: 'set_audio_source',
+    title: 'Audio Source',
+    description: 'Plays a sound clip from the object while the game runs (scripts call play(); playOnStart plays it when the object becomes live).',
+    saved: AUDIO_SOURCE_FIELDS,
+    fields: [
+      f('volume', 'number', 'Volume', positive),
+      f('pitch', 'number', 'Playback speed: 2 is an octave up', { min: 0.01 }),
+      f('loop', 'boolean', 'Repeat'),
+      f('playOnStart', 'boolean', 'Play when the object becomes live in a running game'),
+      f('spatial', 'boolean', 'Heard from where the object is (off: same everywhere, for music and UI)'),
+      f('minDistance', 'number', 'Spatial: full volume up to this distance', positive),
+      f('maxDistance', 'number', 'Spatial: silent beyond this distance', positive),
+      f('clip', 'sound', `An imported sound asset (path, name or id) or a synthesized preset: ${Object.keys(SFX_PRESETS).join(', ')}`, { extra: true }),
+    ],
+    get: (o) => o.getComponent(AudioSource),
+    create: () => new AudioSource({ clip: AudioClip.synth(SFX_PRESETS.blip, 'blip') }),
+  },
+  {
+    key: 'animator',
+    tool: 'set_animator',
+    title: 'Animator',
+    description:
+      "Plays animation clips on the object and its descendants (imported models with animations get one). Clips come from the model's file " +
+      'or .anim assets; state machines are edited in the editor.',
+    saved: ANIMATOR_FIELDS,
+    fields: [
+      f('clip', 'string', "The clip played on start, by name ('' = the first)"),
+      f('speed', 'number', 'Playback speed: negative plays backwards'),
+      f('loop', 'boolean', 'Clips played by name start over at the end'),
+      f('playOnStart', 'boolean', 'Starts playing when the game starts'),
+      f('rootMotion', 'boolean', "Moves the object by the root bone's motion"),
+      f('rootBone', 'string', "The root bone's path from this object ('' = automatic)"),
+    ],
+    get: (o) => o.getComponent(Animator),
+    create: () => new Animator({ playOnStart: true }),
+  },
+];
+
+export const componentSpec = (key: string): ComponentSpec | null => COMPONENTS.find((c) => c.key === key) ?? null;
+
+/** The scene settings agents may change (Scene fields, `sky`, `post` and `physics`), grouped like saved scenes. */
+export const SCENE_FIELDS: readonly FieldSpec[] = [
+  f('ambientColor', 'color3', 'Ambient light color (linear), used while the sky mode is color', positive),
+  f('ambientIntensity', 'number', 'Ambient light strength (keep it low, 0.1–0.3)', positive),
+  f('background', 'color3', 'Clear color shown when the sky mode is color (display space, 0–1)', unit),
+  f('exposure', 'number', 'Brightness of the whole image before tone mapping', { min: 0.0001 }),
+  f('shadowDistance', 'number', 'How far from the camera directional-light shadows reach', { min: 0.01 }),
+  f('shadowCascades', 'integer', 'Shadow map cascades over that distance', { min: 1, max: 4 }),
+];
+
+export const SKY_SPEC: readonly FieldSpec[] = [
+  f('mode', 'enum', "color (the flat background), gradient (top → horizon → ground with a sun disc toward the first directional light) or image (a 2:1 panorama)", { values: SKY_MODES }),
+  f('top', 'color3', 'Gradient: color overhead (linear; a daylight sky is about 0.05–0.5)', positive),
+  f('horizon', 'color3', 'Gradient: color at the horizon (linear)', positive),
+  f('ground', 'color3', 'Gradient: color below the horizon (linear)', positive),
+  f('sunSize', 'number', 'Gradient: sun disc diameter in degrees (0 hides it)', positive),
+  f('sunGlow', 'number', 'Gradient: haze around the sun', positive),
+  f('intensity', 'number', 'Image: brightness multiplier', positive),
+  f('rotation', 'number', 'Image: turn around the vertical axis, degrees'),
+  f('lighting', 'number', 'Gradient and image: how strongly the sky lights the scene', positive),
+  f('texture', 'texture', "Image: a panorama image asset (path, name or id); '' removes it", { extra: true }),
+];
+
+export const POST_SPEC: readonly FieldSpec[] = [
+  f('antialiasing', 'enum', 'msaa (sharp edges) or taa (temporal: also smooths shading, slightly softer)', { values: ANTIALIASING_MODES }),
+  f('bloom', 'number', 'Bloom strength; 0 turns bloom off', positive),
+  f('bloomThreshold', 'number', 'Brightness where bloom starts', positive),
+  f('bloomScatter', 'number', 'How far the glow spreads', unit),
+];
+
+
+/** The JSON schema of one field's value. */
+export function fieldSchema(spec: FieldSpec): Schema {
+  const d = spec.description;
+  switch (spec.kind) {
+    case 'number':
+      return number(d, spec.min, spec.max);
+    case 'integer':
+      return integer(d, spec.min, spec.max);
+    case 'boolean':
+      return boolean(d);
+    case 'string':
+    case 'texture':
+    case 'sound':
+      return string(d);
+    case 'enum':
+      return string(d, spec.values);
+    case 'vec3':
+    case 'color3':
+      return tuple(3, d, spec.min, spec.max);
+    case 'color4':
+      return tuple(4, d, spec.min, spec.max);
+    case 'numbers':
+      return array(number(), d);
+  }
+}
+
+/** The properties of a set_<component> tool (plus whatever the caller adds, like the object). */
+export function fieldsSchema(fields: readonly FieldSpec[]): Record<string, Schema> {
+  return Object.fromEntries(fields.map((s) => [s.key, fieldSchema(s)]));
+}

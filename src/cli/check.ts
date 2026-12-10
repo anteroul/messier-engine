@@ -1,0 +1,140 @@
+// `messier check`: opens a project folder the way the editor does, without writing to it, and reports everything
+// that would go wrong there: folder and asset load problems, scripts that don't compile or type-check, scenes that
+// load with warnings, and build settings that point nowhere. Engine-only (no Node APIs), so the Node entry
+// (scripts/messier.mjs) supplies the folder and the type checker, and unit tests can run it on a MemoryFolder.
+import { loadProjectFolder, scriptPath, type FolderIO } from '../engine/projectFolder';
+import { ScriptAsset, ScriptLibrary } from '../engine/scripting';
+
+export type Severity = 'error' | 'warning' | 'info';
+
+export interface Diagnostic {
+  severity: Severity;
+  /** What found it: opening the folder, compiling a script, type-checking, loading a scene, or the build settings. */
+  source: 'project' | 'compile' | 'types' | 'scene' | 'build';
+  message: string;
+  /** Path in the project folder, when the problem belongs to a file. */
+  file?: string;
+  /** 1-based; absent when unknown. */
+  line?: number;
+  column?: number;
+}
+
+/** Type-checks the scripts (`scripts/<Name>.ts` → source); diagnostics name files by those paths. */
+export type TypeChecker = (scripts: Map<string, string>) => Diagnostic[] | Promise<Diagnostic[]>;
+
+export interface CheckOptions {
+  /** Skipped when absent. */
+  typecheck?: TypeChecker;
+  /** Finds where a script's JavaScript syntax error is, for the host's JS engine (see ScriptLibrary). */
+  locateSyntaxError?: ScriptLibrary['locateSyntaxError'];
+}
+
+export interface CheckReport {
+  /** Null when the folder couldn't be opened as a project. */
+  project: string | null;
+  counts: { scenes: number; scripts: number; assets: number };
+  diagnostics: Diagnostic[];
+  /** No errors or warnings (infos don't count). */
+  ok: boolean;
+}
+
+export async function checkProject(folder: FolderIO, options: CheckOptions = {}): Promise<CheckReport> {
+  const io = readOnly(folder);
+  const diagnostics: Diagnostic[] = [];
+  const report = (): CheckReport => ({
+    project: loaded?.project.name ?? null,
+    counts: {
+      scenes: loaded?.project.scenes.length ?? 0,
+      scripts: loaded?.project.scripts.length ?? 0,
+      assets: loaded?.project.assets.length ?? 0,
+    },
+    diagnostics,
+    ok: !diagnostics.some((d) => d.severity !== 'info'),
+  });
+
+  let loaded: Awaited<ReturnType<typeof loadProjectFolder>> | null = null;
+  try {
+    loaded = await loadProjectFolder(io);
+  } catch (err) {
+    diagnostics.push({ severity: 'error', source: 'project', message: (err as Error).message });
+    return report();
+  }
+  const { project, resources, warnings } = loaded;
+  for (const w of warnings) diagnostics.push({ severity: 'warning', source: 'project', message: w, ...fileOf(w) });
+  for (const path of io.created) {
+    if (path.endsWith('.meta')) {
+      const asset = path.slice(0, -'.meta'.length);
+      diagnostics.push({ severity: 'info', source: 'project', file: asset, message: `has no .meta yet; the editor gives it an id when it opens the project` });
+    }
+  }
+
+  const scripts = new ScriptLibrary();
+  scripts.locateSyntaxError = options.locateSyntaxError ?? null;
+  for (const { name, source } of project.scripts) {
+    const asset = scripts.add(new ScriptAsset(name, source));
+    if (asset.compile()) continue;
+    for (const d of asset.diagnostics) {
+      diagnostics.push({ severity: 'error', source: 'compile', file: scriptPath(name), message: d.message, ...(d.line ? { line: d.line, column: d.column } : {}) });
+    }
+  }
+  if (options.typecheck && project.scripts.length) {
+    diagnostics.push(...(await options.typecheck(new Map(project.scripts.map((s) => [scriptPath(s.name), s.source])))));
+  }
+
+  for (const entry of project.scenes) {
+    const sceneWarnings: string[] = [];
+    try {
+      await resources.instantiate(entry, scripts, sceneWarnings);
+    } catch (err) {
+      diagnostics.push({ severity: 'error', source: 'scene', file: entry.id, message: (err as Error).message });
+    }
+    for (const w of sceneWarnings) diagnostics.push({ severity: 'warning', source: 'scene', file: entry.id, message: w });
+  }
+
+  for (const e of project.build.scenes) {
+    if (!project.getScene(e.id)) diagnostics.push({ severity: 'warning', source: 'build', file: 'project.json', message: `the build lists a scene that doesn't exist: ${e.id}` });
+  }
+  if (project.buildScenes().length === 0) diagnostics.push({ severity: 'error', source: 'build', file: 'project.json', message: 'the build includes no scenes' });
+  return report();
+}
+
+/** Formats a report for a terminal, one problem per line (`file:line:col severity message`), then a summary. */
+export function formatReport(r: CheckReport): string {
+  const lines = r.diagnostics.map((d) => {
+    const where = d.file ? `${d.file}${d.line ? `:${d.line}:${d.column ?? 1}` : ''} ` : '';
+    return `${where}${d.severity}: ${d.message}`;
+  });
+  const count = (s: Severity) => r.diagnostics.filter((d) => d.severity === s).length;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const what = r.project === null ? 'not a project' : `${r.project}: ${plural(r.counts.scenes, 'scene')}, ${plural(r.counts.scripts, 'script')}, ${plural(r.counts.assets, 'asset')}`;
+  lines.push(`${r.ok ? 'OK' : 'FAILED'} (${what}; ${plural(count('error'), 'error')}, ${plural(count('warning'), 'warning')})`);
+  return lines.join('\n');
+}
+
+/** A load warning that starts with a folder path (`scenes/…: …`, `Could not load assets/…: …`) belongs to that file. */
+function fileOf(warning: string): { file?: string } {
+  const m = /(?:^|\s)((?:scenes|scripts|assets)\/[^:]+):/.exec(warning);
+  return m ? { file: m[1] } : {};
+}
+
+/** The folder as loading sees it, with writes (asset ids for files without a .meta) kept in memory. */
+export function readOnly(io: FolderIO): FolderIO & { created: string[] } {
+  const written = new Map<string, Uint8Array<ArrayBuffer>>();
+  const created: string[] = [];
+  return {
+    created,
+    list: (dir) => io.list(dir),
+    read: async (path) => written.get(path) ?? io.read(path),
+    async write(path, data) {
+      if (!written.has(path)) created.push(path);
+      written.set(path, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data));
+    },
+    async remove() {
+      throw new Error('checking a project never removes files');
+    },
+    async stat(path) {
+      const w = written.get(path);
+      return w ? { size: w.byteLength, modified: Date.now() } : io.stat(path);
+    },
+  };
+}

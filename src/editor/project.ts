@@ -59,7 +59,7 @@ import {
 } from '../engine';
 import type { Editor } from './editor';
 import { download } from './build';
-import { createZip } from './zip';
+import { createZip } from '../zip';
 import { canPickFolders, filesFolder, folderPermission, handleFolder, pickFolder } from './folderIO';
 import { FolderSync, type FolderChanges } from './folderSync';
 import type { CapturedInstance } from './editor';
