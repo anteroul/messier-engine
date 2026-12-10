@@ -65,7 +65,7 @@ picks up changes made outside it.
 
 - \`project.json\`: the project name, the start scene, the build settings (scene order) and the input actions.
 - \`scenes/<Name>.messier\`: one scene each, as JSON (objects, components, settings).
-- \`scripts/<Name>.ts\`: one script each: \`export default class <Name> extends Script { … }\`, importing only from \`'messier'\`.
+- \`scripts/<Name>.ts\`: one script each: \`export default class <Name> extends Script { … }\`, importing from \`'messier'\` and from each other (\`'./Name'\`).
 - \`assets/**\`: imported models, images, sounds and prefabs; every file has a \`<file>.meta\` holding its id. Move or rename an asset
   together with its \`.meta\`, or scenes lose it.
 - \`.messier/messier.d.ts\` and \`tsconfig.json\`: the script API's types, so editors and \`tsc\` can check \`scripts/\`.
