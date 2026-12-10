@@ -72,6 +72,15 @@ item to its design doc in `docs/design/` when it has one.
 - [ ] Desktop export: Tauri / Electron
 - [ ] Docs, tutorials, templates
 
+## Alongside: the command line and agent tools
+
+What the `messier` command line, the MCP server and the editor's assistant can do (they share `src/agent/`). Items
+here fill gaps as they turn up, next to whichever phase is under way.
+
+- [ ] Animation through the tools: create and edit `.anim` clips (channels and keyframes, labels, events), add clips
+  to an Animator and remove them, and screenshot a pose at a time in a clip, so clips agents make show up and edit in
+  the Timeline like any other
+
 ## Rough timing (solo)
 
 | Phases | Estimate |
