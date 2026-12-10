@@ -2,9 +2,12 @@
 // server and checks editor state after each interaction. Screenshots go to
 // tests/.out/. Run via `npm run test:ui` (see tests/ui/run.mjs).
 import puppeteer from 'puppeteer-core';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { startMockLLM } from './mockLLM.mjs';
+import { startBridge } from '../../scripts/bridge-server.mjs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const OUT = process.env.OUT_DIR;
 const URL = process.env.APP_URL;
@@ -1688,6 +1691,57 @@ check('a saved project folder gets the script types for code editors', typeFiles
 check('Ctrl+S during Play stops and saves to a project folder', saved.folder === 'ui-project' && !saved.playing && !saved.dirty && saved.scenes === 7 &&
   saved.top.join() === 'assets,project.json,scenes,scripts' && saved.scene === 'scenes/Main.messier' && saved.rot.every((v, i) => Math.abs(v - rotBefore[i]) < 1e-6),
   JSON.stringify(saved));
+
+// --- The editor bridge: `messier mcp` announces itself in the open folder's .messier/bridge.json and the editor connects.
+// The server runs here; the folder it serves is a stand-in, since the editor's folder lives in the browser.
+{
+  const bridgeDir = mkdtempSync(join(tmpdir(), 'messier-ui-bridge-'));
+  const bridge = await startBridge({ dir: bridgeDir, version: 'test' });
+  const announcement = readFileSync(join(bridgeDir, '.messier/bridge.json'), 'utf8');
+  await page.evaluate((text) => window.__fs.write('.messier/bridge.json', text), announcement);
+  const deadline = Date.now() + 8000;
+  while (!bridge.link.editor && Date.now() < deadline) await sleep(100);
+  const attached = bridge.link.editor;
+  check('the editor connects to messier mcp through the folder', attached?.folder === 'ui-project' && attached?.scene?.name === 'Main' && attached.scenes.length === 7, JSON.stringify(attached));
+
+  const y = await state(() => window.engine.scene.findByName('Torus').transform.position[1]);
+  const moved = await bridge.link.request({ type: 'call', tool: 'set_transform', input: { object: 'Torus', position: [7.25, y + 3, 0] }, client: 'Claude Code' });
+  const live = await state(() => window.engine.scene.findByName('Torus').transform.position[1]);
+  await page.evaluate(() => { document.querySelector('.bridge-menu').open = true; });
+  await sleep(100);
+  const chip = await state(() => ({ shown: !document.querySelector('.bridge-menu').hidden, text: document.querySelector('.bridge-chip').title, calls: [...document.querySelectorAll('.bridge-call')].map((e) => e.textContent) }));
+  await page.screenshot({ path: `${OUT}/ui-bridge.png` });
+  await page.evaluate(() => { document.querySelector('.bridge-menu').open = false; });
+  check('a call from the agent changes the open scene at once', !moved.isError && Math.abs(live - y - 3) < 1e-4, JSON.stringify({ moved, y, live }));
+  check('the toolbar shows who is connected and what it did', chip.shown && chip.text === 'Claude Code is connected through messier mcp' && chip.calls[0] === 'set transform Torus', JSON.stringify(chip));
+  const undone = await state(() => {
+    const cmd = window.editor.history.undo();
+    return { label: cmd?.label, y: window.engine.scene.findByName('Torus').transform.position[1] };
+  });
+  check('it is an undo step named after the agent', undone.label === 'Claude Code: set transform Torus' && Math.abs(undone.y - y) < 1e-4, JSON.stringify(undone));
+
+  const flushed = await bridge.link.request({ type: 'flush' });
+  check('a flush writes what the editor has', flushed.text === 'written', JSON.stringify(flushed));
+
+  await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+  await page.keyboard.press('KeyP');
+  await sleep(300);
+  const duringPlay = await bridge.link.request({ type: 'call', tool: 'set_transform', input: { object: 'Torus', position: [0, 0, 0] }, client: 'Claude Code' });
+  const playState = bridge.link.editor?.playing;
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  check('changes are refused during Play, and the server knows it is playing', duringPlay.isError && duringPlay.text.includes('Play') && playState === true, JSON.stringify({ duringPlay, playState }));
+
+  await page.click('.bridge-chip');
+  await page.click('.bridge-menu .menu-items button');
+  const gone = Date.now() + 3000;
+  while (bridge.link.editor && Date.now() < gone) await sleep(50);
+  await sleep(2500); // a discovery round: a disconnected server isn't joined again
+  const after = await state(() => ({ connected: window.editor.bridge.connected, chip: !document.querySelector('.bridge-menu').hidden }));
+  check('Disconnect lets go and stays disconnected', !bridge.link.editor && !after.connected && !after.chip, JSON.stringify(after));
+  bridge.close();
+  rmSync(bridgeDir, { recursive: true, force: true });
+}
 
 // Files put into assets/ from outside show up and load; a changed file reloads where it's used.
 await state(async () => window.__fs.write('assets/painted.png', await window.__fs.png(32, 16, '#e04040')));

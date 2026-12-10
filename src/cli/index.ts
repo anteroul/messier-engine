@@ -2,7 +2,9 @@
 // singletons (input, sceneManager, the physics module) exist once.
 export { checkProject, formatReport, readOnly, type CheckReport, type Diagnostic } from './check';
 export { ProjectSession } from './session';
-export { McpServer, MCP_VERSIONS } from './mcp';
+export { McpServer, MCP_VERSIONS, clientName } from './mcp';
+export { ToolRouter, EDITOR_TIMEOUT_MS, inOpenScene, type EditorLink, type ToolTarget } from './bridge';
+export { BRIDGE_FILE, BRIDGE_PROTOCOL } from '../agent/bridgeProtocol';
 export { projectTools } from './projectTools';
 export { runScene, type RunOptions, type RunReport } from './run';
 export { screenshot, decodeBitmap } from './screenshot';

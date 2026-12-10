@@ -101,6 +101,7 @@ import { bindGamepads, bindPointer } from '../inputBinding';
 import { InputDialog } from './inputDialog';
 import { MixerDialog } from './mixerDialog';
 import { AssistantPanel } from './assistant/panel';
+import { EditorBridge } from './bridge';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
 export type EditorView = 'scene' | 'scripts';
@@ -171,6 +172,8 @@ export class Editor {
   readonly timeline: TimelinePanel;
   /** The AI assistant's side panel (Ctrl+I). */
   readonly assistant: AssistantPanel;
+  /** The connection to `messier mcp` for the open project folder, when one is running. */
+  readonly bridge: EditorBridge;
   /** What's selected (hierarchy, inspector and viewport share it). */
   readonly selection = new Selection();
   /** Hierarchy editing (create, cut/copy/paste, duplicate, delete, visibility) on the selection. */
@@ -211,6 +214,7 @@ export class Editor {
     this.watchHistory(this.history);
     this.timeline = new TimelinePanel(this);
     this.assistant = new AssistantPanel(this);
+    this.bridge = new EditorBridge(this, ui.toolbar.querySelector<HTMLDetailsElement>('.bridge-menu'));
     ui.viewport.parentElement!.append(this.assets.root, this.timeline.root, this.assistant.root);
     bindPanelResizing(ui.viewport.parentElement!, {
       hierarchy: ui.hierarchy.parentElement!,
@@ -2410,6 +2414,7 @@ export class Editor {
     set('profiler', this.profiler.visible);
     set('timeline', this.timeline.visible);
     set('assistant', this.assistant?.visible ?? false);
+    this.bridge?.stateChanged();
     set('play', this.engine.playing);
     const mute = tb.querySelector<HTMLElement>('[data-action="mute"]');
     if (mute) {

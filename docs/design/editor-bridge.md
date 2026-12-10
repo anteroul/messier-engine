@@ -1,6 +1,7 @@
 # Editor bridge for the MCP server
 
-**Status:** step 1 (per-scene undo histories) done; the bridge itself not started. Decided: scene tools on another scene switch the editor to it, there are tools that
+**Status:** steps 1 (per-scene undo histories) and 2 (the bridge with automatic pairing, scene tools in the editor,
+`flush`, the status chip) done; steps 3–5 not started. Decided: scene tools on another scene switch the editor to it, there are tools that
 drive the editor (editor-only), an editor can be paired by hand, and the bridge only listens on `127.0.0.1`. Roadmap: "Alongside: the command line and agent tools".
 
 `messier mcp` works on a project folder's files. An editor with the same folder open picks the changes up about a
@@ -112,7 +113,7 @@ router picks one of these per call:
 | Scene tool naming another scene | Editor, which switches to it first (below) | Files |
 | Editor tools (below) | Editor | Error: "no editor attached; call pair_editor" (the play tools also point to `run_scene`) |
 | Project tools (`run_scene`, `check_project`, `build_game`, `get_project`…) | Node, on the folder after a `flush`, or on a snapshot | Node, on the folder |
-| `screenshot` | Editor (`EditorAgent.capture`, real GPU, `view: editor \| camera`) | Node (Dawn) |
+| `screenshot` | Editor (`EditorAgent.capture`, real GPU, `view: editor \| camera`) from step 3; Node (Dawn) until then | Node (Dawn) |
 | `pair_editor` | Node | Node |
 
 `flush` asks the editor to write its pending files now (`ProjectManager.writeChanges()` through `enqueue()`) and waits
@@ -189,7 +190,8 @@ Rules for the editor tools:
   play copy, and the result says so.
 - **Deletes:** Claude Code asks for permission itself, so the editor doesn't ask again by default. The assistant's
   "confirm deletes" setting can apply here too.
-- **Status chip:** "● Claude Code" in the toolbar while attached. Clicking it shows the last calls, the pairing (folder
+- **Status chip:** "● MCP" in the toolbar while attached (the client's name is in its tooltip and menu: a name would
+  push Build off narrower toolbars). Clicking it shows the last calls, the pairing (folder
   or by hand) and a Disconnect button, which tells the server `bye`. After a Disconnect the editor doesn't pair again
   automatically until the folder is opened again or a code is entered.
 - **Remembering a pairing:** a code entered by hand is kept for the session (`sessionStorage`) so a reload reconnects,

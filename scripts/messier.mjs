@@ -42,9 +42,11 @@ const USAGE = `Usage: messier <command> [folder] [options]   (folder: the projec
           Runs one of the MCP server's tools on the project, e.g.
             messier tool . set_transform '{"object": "Cube", "position": [0, 2, 0]}'
           Scene tools take "scene" (default: the start scene) and save the scene they change.
-  mcp [folder]
+  mcp [folder] [--no-bridge]
           Serves the project to coding agents over the Model Context Protocol (JSON-RPC on stdin/stdout), e.g. for
-          Claude Code: claude mcp add messier -- node ${join(root, 'scripts/messier.mjs')} mcp /path/to/project`;
+          Claude Code: claude mcp add messier -- node ${join(root, 'scripts/messier.mjs')} mcp /path/to/project
+          An editor with the folder open connects to it (through .messier/bridge.json) and runs the scene tools on
+          its open scene, as undo steps; --no-bridge works on the files only.`;
 
 const COMMANDS = {
   new: { flags: ['--name', '--template'], switches: [], positional: [1, 1] },
@@ -54,7 +56,7 @@ const COMMANDS = {
   screenshot: { flags: ['--scene', '--out', '--width', '--height', '--seconds', '--input'], switches: [], positional: [0, 1] },
   build: { flags: ['--out'], switches: [], positional: [0, 1] },
   tool: { flags: [], switches: ['--list'], positional: [0, 3] },
-  mcp: { flags: [], switches: [], positional: [0, 1] },
+  mcp: { flags: [], switches: ['--no-bridge'], positional: [0, 1] },
 };
 
 const [command, ...argv] = process.argv.slice(2);
@@ -234,7 +236,19 @@ async function mcp() {
   const dir = folderArg();
   const session = new cli.ProjectSession(nodeFolder(dir, true), { typecheck, locateSyntaxError });
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const server = new cli.McpServer(session, session.tools(projectExtras(session, dir)), { name: 'messier', version: pkg.version });
+  let link = null;
+  if (!flags['--no-bridge']) {
+    const { startBridge } = await import('./bridge-server.mjs');
+    try {
+      const bridge = await startBridge({ dir, version: pkg.version, log: (m) => console.error(`messier mcp: ${m}`) });
+      link = bridge.link;
+      console.error(`messier mcp: an editor with ${dir} open can connect (port ${bridge.port})`);
+    } catch (err) {
+      console.error(`messier mcp: no editor bridge (${err?.message ?? err}); working on the files only`);
+    }
+  }
+  const router = new cli.ToolRouter(session, link);
+  const server = new cli.McpServer(router, session.tools(projectExtras(session, dir)), { name: 'messier', version: pkg.version });
   console.error(`messier mcp: serving ${dir} (Messier ${pkg.version}) on stdio`);
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Set();

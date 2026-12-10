@@ -161,6 +161,11 @@ export class ProjectManager {
     return this.folder !== null;
   }
 
+  /** The open project folder's files (null for a project kept in the browser). */
+  get folderIO(): FolderIO | null {
+    return this.folder;
+  }
+
   /** File name for Download as .zip. */
   get fileName(): string {
     return `${safeFileName(this.project.name)}.zip`;
@@ -975,6 +980,13 @@ export class ProjectManager {
   /** Copies the live scene and scripts into the project now, instead of at the next periodic check. */
   flush(warnings?: string[]): void {
     this.capture(warnings);
+  }
+
+  /** A folder project: writes what changed to the folder now (the editor bridge, before the agent reads the files). */
+  async writeNow(): Promise<void> {
+    if (!this.folder || !this.ready || this.busy) return;
+    this.capture();
+    if (this.pendingWrites().length) await this.enqueue(() => this.writeChanges());
   }
 
   /** Copies the live scene and scripts into the project. Skipped while playing: Play mutates the scene and Stop restores it. */

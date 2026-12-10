@@ -685,6 +685,15 @@ wrong, and a call that fails changes nothing; a script that doesn't compile is n
 without some of its references (a deleted script, a missing model) isn't saved over unless the tool gets `force: true`,
 since saving would drop them. Files changed outside the server are read again before the next call.
 
+**With the editor open.** While `messier mcp` runs, an editor that has the same project folder open connects to it on
+its own: the server writes its port and a random token to `.messier/bridge.json` (left out of git with the rest of
+`.messier/`), and the editor reads it from the folder. Scene tools on the scene the editor shows then run in the editor:
+the change shows at once and is a step in the editor's undo history, named after the agent ("Claude Code: set transform
+Cube"). Everything else (other scenes, `run_scene`, `check_project`, builds) runs on the files, after the editor wrote
+what it had. A **● MCP** chip in the toolbar shows the connection and the last changes, and its menu disconnects.
+Changes are refused during Play, as the assistant's are. The server only listens on `127.0.0.1`; to reach an editor on
+another machine, tunnel the port (`ssh -L`). `messier mcp --no-bridge` works on the files only.
+
 ## Project layout
 
 ```

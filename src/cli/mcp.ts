@@ -3,7 +3,7 @@
 // messages, one per line, on stdin and stdout (scripts/messier.mjs is the transport). Only tools are offered; tool
 // calls run one at a time, since they share the loaded project.
 import type { AgentTool, ToolOutput } from '../agent/tools';
-import type { ProjectSession } from './session';
+import type { ToolTarget } from './bridge';
 
 /** Protocol versions this server speaks, newest first. */
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
@@ -34,7 +34,8 @@ export class McpServer {
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
-    private readonly session: ProjectSession,
+    /** The project session, or a ToolRouter that also reaches an attached editor. */
+    private readonly target: ToolTarget,
     private readonly tools: readonly AgentTool[],
     private readonly info: McpServerInfo,
   ) {}
@@ -77,6 +78,8 @@ export class McpServer {
       case 'initialize': {
         const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
         this.protocol = (MCP_VERSIONS as readonly string[]).includes(asked) ? asked : MCP_VERSIONS[0];
+        const client = clientName(params.clientInfo);
+        if (client) this.target.setClient?.(client);
         return result(id, {
           protocolVersion: this.protocol,
           capabilities: { tools: { listChanged: false } },
@@ -94,7 +97,7 @@ export class McpServer {
         if (!tool) return error(id, INVALID_PARAMS, `Unknown tool: ${String(name)}`);
         const args = params.arguments ?? {};
         if (typeof args !== 'object' || args === null || Array.isArray(args)) return error(id, INVALID_PARAMS, 'Tool arguments must be an object');
-        const output = await this.serially(() => this.session.call(tool, args as Record<string, unknown>));
+        const output = await this.serially(() => this.target.call(tool, args as Record<string, unknown>));
         return result(id, toolResult(output));
       }
       default:
@@ -134,6 +137,21 @@ function toolResult(out: ToolOutput): Record<string, unknown> {
   const content: Record<string, unknown>[] = [{ type: 'text', text: out.text }];
   if (out.image) content.push({ type: 'image', data: out.image.data, mimeType: out.image.mediaType });
   return { content, isError: !!out.isError };
+}
+
+/** The client's name to show people: its title, or its name made readable ('claude-code' → 'Claude Code'). */
+export function clientName(info: unknown): string {
+  if (typeof info !== 'object' || info === null) return '';
+  const { title, name } = info as { title?: unknown; name?: unknown };
+  if (typeof title === 'string' && title.trim()) return title.trim().slice(0, 40);
+  if (typeof name !== 'string' || !name.trim()) return '';
+  return name
+    .trim()
+    .slice(0, 40)
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(' ');
 }
 
 function titleOf(name: string): string {
