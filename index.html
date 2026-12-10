@@ -46,6 +46,10 @@
           <button class="view-tab" role="tab" data-action="view-scripts" title="Script editor (Ctrl+E toggles)">{ } Scripts<span class="tab-badge"></span></button>
         </nav>
 
+        <div class="group scene-only">
+          <button class="btn" data-action="view-2d" title="2D view: the game's screen through its camera, where you place and edit its UI; the 3D view hides the UI (2)">2D</button>
+        </div>
+
         <div class="group scene-only" role="group" aria-label="Transform tool">
           <button class="btn" data-action="translate" title="Move (W)">✥ Move</button>
           <button class="btn" data-action="rotate" title="Rotate (E)">⟳ Rotate</button>
@@ -135,6 +139,14 @@
         <canvas id="gpu-canvas" tabindex="0"></canvas>
         <div id="stats"></div>
         <div class="viewport-tabs" role="group" aria-label="Bottom panel">
+          <select class="view-aspect" title="The screen shape the 2D view and Play preview" aria-label="Screen shape" hidden>
+            <option value="free">Free size</option>
+            <option value="16:9">16:9</option>
+            <option value="16:10">16:10</option>
+            <option value="4:3">4:3</option>
+            <option value="9:16">9:16 phone</option>
+            <option value="9:19.5">9:19.5 phone</option>
+          </select>
           <button id="assets-tab" class="viewport-tab" data-action="assets" title="Show the assets">▤ Assets ▴</button>
           <button id="timeline-tab" class="viewport-tab" data-action="timeline" title="Show the timeline (T)">◷ Timeline ▴</button>
         </div>
@@ -181,6 +193,7 @@
           <tr><td>Ctrl+/</td><td>Scripts: toggle comment</td></tr>
           <tr><td>G / H</td><td>Toggle grid / light and camera helpers</td></tr>
           <tr><td>C</td><td>Look through the scene camera (Play turns it on)</td></tr>
+          <tr><td>2</td><td>Switch between the 3D view and the 2D view, where the game's UI is shown and edited</td></tr>
           <tr><td>F2</td><td>Profiler: frame time, CPU sections, GPU time per render pass (also during Play)</td></tr>
           <tr><td>T</td><td>Timeline: preview the selected animator's clip; drag the ruler to scrub, keys to move them, Ctrl+wheel to zoom</td></tr>
           <tr><td>Del (timeline focused)</td><td>Delete the selected keys</td></tr>

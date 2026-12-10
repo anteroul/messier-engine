@@ -82,11 +82,15 @@ Engine.step(dt)                         src/engine/engine.ts
   the free view the editor drives. A `CameraComponent` (`GameObject.camera`)
   holds lens settings and fills a `Camera` from its owner's world matrix with
   `applyTo()`, looking along local −Z. When `engine.useSceneCamera` is set
-  (the default; the editor turns it on in Play or with `C`), `Engine.step`
+  (the default; the editor turns it on in Play, with `C` or in its 2D view), `Engine.step`
   renders through `scene.activeCamera()`, which is the visible camera with the
   highest priority. It also exposes that camera as `engine.viewObject` and
   skips the grid. The editor then skips its overlay and ignores viewport
-  pointer input, because picking and gizmos use `engine.camera`.
+  pointer input, because picking and gizmos use `engine.camera`, except in its 2D view (`Editor.view2D`, the `2`
+  key), which picks and drags screen-space UI only and outlines it (`buildOverlay2D`). `engine.showScreen2D` turns
+  screen-space 2D on and off: the editor's 3D view hides it, so the UI doesn't cover the world or catch its clicks;
+  the 2D view, the camera view and Play show it. The 2D view and Play can letterbox the canvas to a screen shape
+  (`screenShape`, sized in CSS pixels by `applyScreenShape()`).
 - **Behaviours** (`behaviours.ts`): `Behaviour` is a component with Unity's
   lifecycle hooks. They only run while the scene runs (`Scene.setRunning`, set by
   `Engine.setPlaying`). Dispatch lists hold started, enabled behaviours whose
@@ -801,6 +805,8 @@ tab, a list of tags) to make or refresh releases for tags that already exist.
   gizmo axes and light icons.
 - Clicking empty viewport space **deselects**. In UI tests, focus the canvas
   with `canvas.focus()` instead of clicking it before sending shortcuts.
+- Screen-space UI isn't drawn or picked in the editor's 3D view. A UI test that clicks or drags a HUD element must be
+  in the 2D view (adding a screen-space element from the Add menu switches to it).
 - `createImageBitmap` doesn't exist under Node. The render test stubs it, so
   glTF textures fail to load there by design (a warning is logged). Textures
   are covered by the browser test.

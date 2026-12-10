@@ -184,6 +184,13 @@ export class Editor {
   dock: DockPanel | null = 'assets';
   /** Look through the scene's active camera instead of the editor camera (turned on by Play). */
   cameraView = false;
+  /**
+   * The 2D view: the game's screen (through its camera) with its screen-space UI shown and editable. The 3D view hides
+   * that UI, so it doesn't cover the world or catch clicks meant for it.
+   */
+  view2D = false;
+  /** The screen shape the 2D view and Play preview: 'free' fills the viewport, or a width:height ratio. */
+  screenShape = 'free';
 
   private pointerMode: PointerMode = 'none';
   /** What a 'drag2d' gesture moves (a HUD element, or the layout one belongs to). */
@@ -196,6 +203,7 @@ export class Editor {
   private editScene: Scene | null = null;
   private editHistory: History | null = null;
   private cameraViewBeforePlay = false;
+  private view2DBeforePlay = false;
   private lastStats: RenderStats | null = null;
   private statsTimer = 0;
 
@@ -205,6 +213,7 @@ export class Editor {
   ) {
     this.camera = engine.camera;
     engine.useSceneCamera = false;
+    engine.showScreen2D = false;
     this.controls = new OrbitControls(this.camera);
     this.gizmo = new Gizmo(this.camera);
     this.hierarchy = new HierarchyPanel(this, ui.hierarchy);
@@ -336,7 +345,13 @@ export class Editor {
 
   /** Adds an object to the scene as an undoable action and selects it. */
   addObject(obj: GameObject, parent: GameObject = this.scene.root, label = `Add ${obj.name}`): GameObject {
-    return this.actions.add(obj, parent, label);
+    this.actions.add(obj, parent, label);
+    // New UI would be hidden in the 3D view: show it where it's edited.
+    if (this.isScreenSpace(obj) && !this.view2D && !this.engine.playing) {
+      this.setView2D(true);
+      this.notify('Switched to the 2D view, where the game\'s UI is shown (2 switches back)');
+    }
+    return obj;
   }
 
   /** Deletes the selected objects (one undo step). */
@@ -1091,8 +1106,50 @@ export class Editor {
     this.endActiveGesture();
     this.gizmo.hover = null;
     this.cameraView = on;
-    this.engine.useSceneCamera = on;
+    if (on) this.view2D = false;
+    this.engine.useSceneCamera = on || this.view2D;
+    this.syncViewMode();
+  }
+
+  /** Switches the viewport between the 3D view and the 2D view of the game's screen and its UI. */
+  setView2D(on: boolean): void {
+    if (on === this.view2D || this.engine.playing) return;
+    this.endActiveGesture();
+    this.gizmo.hover = null;
+    this.view2D = on;
+    if (on) this.cameraView = false;
+    this.engine.useSceneCamera = on || this.cameraView;
+    this.syncViewMode();
+  }
+
+  /** Sets the 2D view's screen shape ('free' or 'w:h'). */
+  setScreenShape(shape: string): void {
+    this.screenShape = shape;
+    this.applyScreenShape();
+  }
+
+  /** What the engine draws for the view: the UI shows in the 2D view, through a scene camera and in Play. */
+  private syncViewMode(): void {
+    this.engine.showScreen2D = this.view2D || this.cameraView || this.engine.playing;
+    this.applyScreenShape();
     this.updateToolbar();
+  }
+
+  /** Sizes the canvas to the screen shape, letterboxed, in the 2D view and in Play; otherwise it fills the viewport. */
+  private applyScreenShape(): void {
+    const canvas = this.ui.canvas;
+    const [w, h] = this.screenShape.split(':').map(Number);
+    const on = (this.view2D || this.engine.playing) && w > 0 && h > 0;
+    document.body.classList.toggle('screen-shape', on);
+    if (!on) {
+      canvas.style.width = canvas.style.height = '';
+      return;
+    }
+    const box = this.ui.viewport;
+    if (!box.clientWidth || !box.clientHeight) return;
+    const k = Math.min(box.clientWidth / w, box.clientHeight / h);
+    canvas.style.width = `${Math.floor(w * k)}px`;
+    canvas.style.height = `${Math.floor(h * k)}px`;
   }
 
   /** A world-space 2D shape standing upright in front of the view, facing it. */
@@ -1575,11 +1632,12 @@ export class Editor {
     this.sceneSwitched(selected);
     // Play shows the game through its camera (when it has one) until Stop, unless toggled off meanwhile.
     this.cameraViewBeforePlay = this.cameraView;
+    this.view2DBeforePlay = this.view2D;
     if (this.scene.activeCamera()) this.setCameraView(true);
     // Take focus off the Play button (Space would click it again) and off any panel, so keys reach the game.
     if (this.view === 'scene') this.ui.canvas.focus();
     document.body.classList.add('playing');
-    this.updateToolbar();
+    this.syncViewMode();
   }
 
   stopPlay(): void {
@@ -1593,8 +1651,9 @@ export class Editor {
     this.editScene = this.editHistory = null;
     this.sceneSwitched(selected);
     this.setCameraView(this.cameraViewBeforePlay);
+    if (this.view2DBeforePlay) this.setView2D(true);
     document.body.classList.remove('playing');
-    this.updateToolbar();
+    this.syncViewMode();
   }
 
   /** Hierarchy paths of the selection, to find the same objects in another copy of the scene. */
@@ -1633,8 +1692,9 @@ export class Editor {
     this.hierarchy.update();
     this.timeline.update(f.dt);
     this.inspector.sync();
-    // Helpers and gizmos aren't part of the game's view.
-    if (!this.engine.viewObject) this.buildOverlay();
+    // Helpers and gizmos aren't part of the game's view; the 2D view outlines the selected UI.
+    if (this.view2D && !this.engine.playing) this.buildOverlay2D();
+    else if (!this.engine.viewObject) this.buildOverlay();
 
     this.profiler.update(f.dt, this.lastStats);
     this.statsTimer += f.dt;
@@ -1758,6 +1818,11 @@ export class Editor {
     }
   }
 
+  /** The 2D view's overlay: outlines of the selected screen-space UI. */
+  private buildOverlay2D(): void {
+    for (const o of this.selection.items) if (this.isScreenSpace(o)) this.outlineScreen2D(o, o === this.selected);
+  }
+
   private buildOverlay(): void {
     const overlay = this.engine.overlay;
     const vh = this.ui.canvas.clientHeight;
@@ -1797,7 +1862,7 @@ export class Editor {
     this.timeline.drawOnionSkin(overlay);
     for (const o of this.selection.items) {
       if (this.isScreenSpace(o)) {
-        this.outlineScreen2D(o, o === this.selected);
+        if (this.engine.showScreen2D) this.outlineScreen2D(o, o === this.selected);
         continue;
       }
       const b = worldBounds(o);
@@ -1933,9 +1998,10 @@ export class Editor {
   /** Object under the cursor: light and camera icons first, then meshes. */
   private pickObject(x: number, y: number): GameObject | null {
     const c = this.ui.canvas;
-    // The HUD is in front of everything.
-    const hud = pickScreen2D(this.scene, x, y, c.clientWidth, c.clientHeight);
+    // The HUD is in front of everything, where it's shown; the 2D view picks nothing else.
+    const hud = this.engine.showScreen2D ? pickScreen2D(this.scene, x, y, c.clientWidth, c.clientHeight) : null;
     if (hud) return hud.gameObject;
+    if (this.view2D) return null;
     const ray = this.rayAt(x, y);
     if (this.showHelpers) {
       let bestHelper: GameObject | null = null;
@@ -1999,6 +2065,19 @@ export class Editor {
       const [x, y] = this.localPointer(e);
       this.pointerStart = [x, y];
       this.pointerLast = [x, y];
+      if (this.view2D && !this.engine.playing) {
+        // The 2D view edits the UI: a click selects what's under the cursor, a drag moves the selected element.
+        if (e.button !== 0) return;
+        const hud = e.shiftKey ? null : pickScreen2D(this.scene, x, y, canvas.clientWidth, canvas.clientHeight)?.gameObject;
+        if (hud && (hud === this.selected || this.dragTarget2D(hud) === this.selected)) {
+          this.pointerMode = 'drag2d';
+          this.dragging2D = this.dragTarget2D(hud);
+          this.beginTransformEdit(this.dragging2D);
+          return;
+        }
+        this.pointerMode = 'click';
+        return;
+      }
       if (this.engine.viewObject) return; // looking through a scene camera: no navigation or picking
       if (e.button === 0 && !e.altKey) {
         const handle = this.pickGizmo(x, y);
@@ -2009,7 +2088,7 @@ export class Editor {
           return;
         }
         // Dragging the selected HUD element (or a layout, by one of its children) moves it in pixels.
-        const hud = e.shiftKey ? null : pickScreen2D(this.scene, x, y, canvas.clientWidth, canvas.clientHeight)?.gameObject;
+        const hud = e.shiftKey || !this.engine.showScreen2D ? null : pickScreen2D(this.scene, x, y, canvas.clientWidth, canvas.clientHeight)?.gameObject;
         if (hud && (hud === this.selected || this.dragTarget2D(hud) === this.selected)) {
           this.pointerMode = 'drag2d';
           this.dragging2D = this.dragTarget2D(hud);
@@ -2033,7 +2112,7 @@ export class Editor {
       this.pointerLast = [x, y];
       switch (this.pointerMode) {
         case 'none': {
-          const h = this.engine.viewObject ? null : this.pickGizmo(x, y);
+          const h = this.engine.viewObject || this.view2D ? null : this.pickGizmo(x, y);
           this.gizmo.hover = h;
           canvas.style.cursor = h !== null ? 'grab' : '';
           break;
@@ -2052,7 +2131,7 @@ export class Editor {
           canvas.style.cursor = 'grabbing';
           break;
         case 'click':
-          if (Math.hypot(x - this.pointerStart[0], y - this.pointerStart[1]) > CLICK_SLOP_PX) this.pointerMode = 'orbit';
+          if (!this.view2D && Math.hypot(x - this.pointerStart[0], y - this.pointerStart[1]) > CLICK_SLOP_PX) this.pointerMode = 'orbit';
           break;
         case 'orbit':
         case 'fly':
@@ -2083,7 +2162,7 @@ export class Editor {
       'wheel',
       (e) => {
         e.preventDefault();
-        if (this.engine.viewObject) return;
+        if (this.engine.viewObject || this.view2D) return;
         const scale = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
         this.controls.zoom(e.deltaY * scale);
       },
@@ -2219,6 +2298,7 @@ export class Editor {
         case 'KeyG': this.engine.showGrid = !this.engine.showGrid; this.updateToolbar(); break;
         case 'KeyH': this.showHelpers = !this.showHelpers; this.updateToolbar(); break;
         case 'KeyC': this.setCameraView(!this.cameraView); break;
+        case 'Digit2': this.setView2D(!this.view2D); break;
         case 'KeyX': this.gizmo.snap = !this.gizmo.snap; this.updateToolbar(); break;
         case 'KeyP': this.togglePlay(); break;
         case 'KeyT': this.toggleTimeline(); break;
@@ -2275,6 +2355,7 @@ export class Editor {
         this.updateToolbar();
       },
       'camera-view': () => this.setCameraView(!this.cameraView),
+      'view-2d': () => this.setView2D(!this.view2D),
       profiler: () => this.toggleProfiler(),
       assistant: () => this.assistant.toggle(),
       timeline: () => this.toggleTimeline(),
@@ -2337,6 +2418,13 @@ export class Editor {
       btn.closest('details')?.removeAttribute('open');
       btn.blur();
     });
+    const shape = this.ui.viewport.querySelector<HTMLSelectElement>('.view-aspect');
+    shape?.addEventListener('change', () => {
+      this.setScreenShape(shape.value);
+      shape.blur();
+    });
+    // The letterbox follows the viewport as panels open and close and the window resizes.
+    new ResizeObserver(() => this.applyScreenShape()).observe(this.ui.viewport);
     const sceneSelect = this.ui.toolbar.querySelector<HTMLSelectElement>('.scene-select');
     sceneSelect?.addEventListener('change', () => {
       void this.project.switchScene(sceneSelect.value);
@@ -2411,6 +2499,9 @@ export class Editor {
     set('grid', this.engine.showGrid);
     set('helpers', this.showHelpers);
     set('camera-view', this.cameraView);
+    set('view-2d', this.view2D);
+    const shape = this.ui.viewport.querySelector<HTMLSelectElement>('.view-aspect');
+    if (shape) shape.hidden = !this.view2D;
     set('profiler', this.profiler.visible);
     set('timeline', this.timeline.visible);
     set('assistant', this.assistant?.visible ?? false);

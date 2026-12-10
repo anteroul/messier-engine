@@ -452,6 +452,33 @@ body.resizing-rows * {
   flex-shrink: 0;
 }
 
+.view-aspect {
+  align-self: center;
+  margin-right: 6px;
+  padding: 2px 4px;
+  font-size: 12px;
+  width: auto;
+  flex: none;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 6px;
+  font: inherit;
+  flex-shrink: 0;
+}
+/* The 2D view letterboxes the viewport to the screen shape picked (the canvas is sized in px, centered). */
+body.screen-shape #viewport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+}
+body.screen-shape #gpu-canvas {
+  flex: none;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
 /* View tabs (Scene / Scripts) */
 .view-tabs {
   display: flex;

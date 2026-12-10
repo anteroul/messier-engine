@@ -48,6 +48,8 @@ export class Engine {
   readonly overlay = new OverlayBuilder();
   playing = false;
   showGrid = true;
+  /** Draws screen-space 2D (HUD, UI). The editor hides it in its 3D view, so the UI doesn't cover the world. */
+  showScreen2D = true;
   fps = 0;
 
   private _scene = new Scene();
@@ -232,6 +234,7 @@ export class Engine {
       grid: this.showGrid && !camObj,
       overlay: this.overlay,
       draw2d,
+      screen2D: this.showScreen2D,
     });
     for (const cb of this.afterRenderHooks) cb(stats);
   }

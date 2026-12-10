@@ -10,6 +10,12 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- A 2D view in the editor (the **2D** button or `2`): the game's screen through its camera, where screen-space UI is
+  shown, selected and dragged. The 3D view no longer draws the UI over the world or lets it catch clicks. A size menu
+  previews the 2D view and Play at a screen shape (16:9, 4:3, phones in portrait…). Adding UI switches to the 2D view.
+
 ### Changed
 
 - Every edit in the inspector is an undo step, not only materials and lights: cameras, rigid bodies and joints, 2D and
