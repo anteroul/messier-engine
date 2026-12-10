@@ -701,6 +701,7 @@ const addBehaviour: AgentTool = {
     const lib = ctx.host.scene.scripts;
     const asset = lib.get(name);
     let b: Behaviour;
+    if (asset && !asset.ctor && asset.exports) return fail(`"${name}" is a module (it has no default export), not a behaviour to attach.`);
     if (asset) b = asset.create();
     else if (name in BEHAVIOURS) b = createBehaviour(name);
     else {

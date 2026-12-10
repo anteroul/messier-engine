@@ -200,6 +200,9 @@ export class AssetsPanel {
     const entries: MenuEntry[] = [];
     if (kind === 'model' || kind === 'sound' || kind === 'prefab') entries.push({ label: 'Add to Scene', action: () => this.use(a) });
     if (kind === 'image') entries.push({ label: 'Use as Sky', action: () => this.use(a) });
+    if (kind === 'sound') {
+      entries.push({ label: 'Stream (for long music)', checked: () => !!a.stream, action: () => void pm.setAssetStream(a, !a.stream) });
+    }
     if (entries.length) entries.push('separator');
     entries.push(
       {

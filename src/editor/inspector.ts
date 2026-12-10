@@ -642,7 +642,8 @@ export class InspectorPanel {
     if (obstacle) out.push(this.buildNavObstacle(obj, obstacle));
 
     // --- Behaviours
-    const scripts = ed.scene.scripts.scripts;
+    // Scripts that compiled to a module (no default export) have nothing to attach.
+    const scripts = ed.scene.scripts.scripts.filter((sc) => sc.ctor || !sc.exports);
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
       source && joint && character && water && particles && streamer && surface && agent && obstacle
@@ -1164,7 +1165,8 @@ export class InspectorPanel {
       s.body.append(min.row, max.row);
       this.add(min.binding, max.binding);
     }
-    const length = src.clip ? `${src.clip.duration.toFixed(2)} s. ` : '';
+    const clip = src.clip;
+    const length = !clip ? '' : clip.streamed ? `Streamed${clip.duration ? `, ${clip.duration.toFixed(2)} s` : ''}. ` : `${clip.duration.toFixed(2)} s. `;
     s.body.append(el('p', {
       class: 'hint',
       text: `${length}Sounds play in Play mode; scripts call play() or playOneShot(). ` +

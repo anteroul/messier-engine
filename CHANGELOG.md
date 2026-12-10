@@ -12,6 +12,14 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- Streamed sounds: right-click a sound in the Assets panel → **Stream** to play long music from the encoded file as
+  it plays instead of decoding it into memory when the scene loads. It still goes through its Audio Source's volume,
+  pitch, bus and 3D panning. The setting is saved in the sound's `.meta` file (and in packed projects and builds);
+  `clip.streamed` tells scripts.
+- Scripts import each other: `import { clamp01 } from './Tuning'`, `import Health from './Health'` (the class, for
+  `getComponent()`, `instanceof` or a subclass). A script without a default export is a module of shared code and
+  isn't offered as a component. Changing a script recompiles and hot-swaps the scripts that import it; a circular
+  value import is a compile error (import types with `import type`).
 - `messier check` (`npm run messier -- check <folder>`): checks a project folder without changing it and reports
   what's wrong, by file and line: assets that don't load, scripts that don't compile or type-check, scenes that load
   with warnings, and build settings that point at missing scenes. `--json` prints the report for tools and coding

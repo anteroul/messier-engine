@@ -448,6 +448,9 @@ function typecheck(scripts) {
   host.fileExists = (name) => files.has(name) || fileExists(name);
   const readFile = host.readFile;
   host.readFile = (name) => files.get(name) ?? readFile(name);
+  // Module resolution only looks in directories that exist, so scripts can import each other ('./Name').
+  const directoryExists = host.directoryExists?.bind(host);
+  host.directoryExists = (dir) => [...files.keys()].some((f) => f.startsWith(dir.endsWith('/') ? dir : `${dir}/`)) || !!directoryExists?.(dir);
   host.getCurrentDirectory = () => base;
   const program = ts.createProgram([...files.keys()], options, host);
   return ts.getPreEmitDiagnostics(program).flatMap((d) => {

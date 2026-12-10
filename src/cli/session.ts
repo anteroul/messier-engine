@@ -67,7 +67,8 @@ export class ProjectSession {
     this.resources = loaded.resources;
     this.loadWarnings = loaded.warnings;
     for (const s of [...this.scripts.scripts]) this.scripts.remove(s);
-    for (const { name, source } of this.project.scripts) this.scripts.add(new ScriptAsset(name, source)).compile();
+    for (const { name, source } of this.project.scripts) this.scripts.add(new ScriptAsset(name, source));
+    this.scripts.compileAll();
     this.scenes.clear();
     this.typeProblems.clear();
     // Loading may have given new assets their .meta files.

@@ -157,3 +157,58 @@ import { readFileSync } from 'node:fs';
   const asset = scene.scripts.add(new ScriptAsset('Blaster', example));
   check('docs sound example compiles', example.includes('class Blaster') && asset.compile() && asset.ctor !== null, JSON.stringify(asset.diagnostics));
 }
+
+// ---- streamed sounds: kept encoded, played through a media element, saved as an asset setting
+{
+  const { FakeMediaElement } = await import('./fakeAudio');
+  const { MemoryFolder, loadProjectFolder, writeProjectFolder } = await import('@root/src/engine/projectFolder.ts');
+  audio.resume();
+  const ctx = FakeAudioContext.last!;
+  audio.stopAll();
+  const bytes = new Uint8Array([0x49, 0x44, 0x33, 1, 2, 3]);
+  const clip = AudioClip.streamed('Theme', 'Theme.mp3', bytes);
+  const probe = FakeMediaElement.all.at(-1)!;
+  check('a streamed clip holds no samples', clip.streamed && clip.channels.length === 0 && clip.duration === 0);
+  check('its file is a blob URL of the right type', probe.src.startsWith('blob:') && clip._stream!.type === 'audio/mpeg', probe.src);
+  probe.metadata(184.5);
+  eq('the duration comes from the header', [clip.duration, probe.src], [184.5, '']);
+
+  const voice = audio.play(clip, { loop: true, pitch: 0.5, volume: 0.25, bus: 'music' })!;
+  const el = voice._element as unknown as InstanceType<typeof FakeMediaElement>;
+  const source = ctx.mediaSources.at(-1)!;
+  check('it plays through a media element source', source.mediaElement === el && !el.paused && el.loop && ctx.playing.length === 0);
+  eq('pitch changes speed and pitch, like a decoded clip', [el.playbackRate, el.preservesPitch], [0.5, false]);
+  check('it goes through its bus like any sound', source.connections[0] === voice._gain && voice._gain.gain.value === 0.25);
+  voice.pitch = 100;
+  eq('pitch stays within what media elements play', el.playbackRate, 16);
+  voice.stop();
+  check('stopping pauses it and lets go of the file', el.paused && el.src === '' && !voice.playing);
+  const once = audio.play(clip)!;
+  (once._element as unknown as InstanceType<typeof FakeMediaElement>).finish();
+  check('a one-shot ends with its element', !once.playing && audio.activeVoices === 0);
+
+  const Audio = (globalThis as { Audio?: unknown }).Audio;
+  delete (globalThis as { Audio?: unknown }).Audio;
+  eq('without media elements (Node), a streamed clip doesn\'t play', audio.play(clip), null);
+  (globalThis as { Audio?: unknown }).Audio = Audio;
+
+  // The setting travels with the project: the packed form, the folder's .meta, and the loaded clip.
+  const p = new Project();
+  const main = new Scene();
+  for (const id of ['theme', 'zap']) {
+    const c = new AudioClip(id, [new Float32Array(1)], 8000);
+    c.ref = { asset: id, index: 0 };
+    main.add(new GameObject(id)).attachComponent(new AudioSource({ clip: c }));
+  }
+  p.scenes = [{ id: 's', name: 'Main', data: serializeScene(main) }];
+  p.startScene = 's';
+  p.assets = [{ id: 'theme', name: 'Theme', stream: true, files: [{ name: 'Theme.mp3', bytes }] }, { id: 'zap', name: 'Zap', files: [{ name: 'Zap.wav', bytes }] }];
+  const decoded = Project.decode(p.encode());
+  eq('packed projects keep it', decoded.assets.map((a) => a.stream ?? false), [true, false]);
+  const io = new MemoryFolder();
+  await writeProjectFolder(io, p);
+  check('the .meta saves it', JSON.parse(new TextDecoder().decode(await io.read('assets/Theme.mp3.meta'))).stream === true && !('stream' in JSON.parse(new TextDecoder().decode(await io.read('assets/Zap.wav.meta')))));
+  const loaded = await loadProjectFolder(io);
+  eq('reading the folder brings it back', loaded.project.assets.map((a) => [a.name, a.stream ?? false]), [['Theme', true], ['Zap', false]]);
+  check('a streamed asset loads without decoding (which Node can\'t do)', !!loaded.resources.clip({ asset: 'theme', index: 0 })?.streamed && !loaded.warnings.some((w) => w.includes('Theme')), JSON.stringify(loaded.warnings));
+}

@@ -46,9 +46,9 @@ async function main(): Promise<void> {
   scripts.onRuntimeError = (asset, diag, isNew) => {
     if (isNew) console.error(`${asset.name}.ts${diag.line ? `:${diag.line}` : ''}: ${diag.message}${diag.object ? ` (on ${diag.object})` : ''}`);
   };
-  for (const { name, source } of project.scripts) {
-    const asset = scripts.add(new ScriptAsset(name, source));
-    if (!asset.compile()) for (const d of asset.diagnostics) console.error(`${name}.ts${d.line ? `:${d.line}` : ''}: ${d.message}`);
+  for (const { name, source } of project.scripts) scripts.add(new ScriptAsset(name, source));
+  for (const asset of scripts.compileAll()) {
+    for (const d of asset.diagnostics) console.error(`${asset.name}.ts${d.line ? `:${d.line}` : ''}: ${d.message}`);
   }
 
   const resources = new ProjectResources(project);

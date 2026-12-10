@@ -972,7 +972,7 @@ export class Editor {
       if (existing) existing.source = source;
       else lib.add(new ScriptAsset(name, source));
     }
-    for (const s of lib.scripts) if (s.compiledSource !== s.source) s.compile();
+    lib.compileAll();
     this.scripts.refresh();
     this.updateToolbar();
   }
@@ -981,7 +981,8 @@ export class Editor {
   loadScripts(sources: ScriptSource[]): void {
     const lib = this.scene.scripts;
     for (const s of [...lib.scripts]) lib.remove(s);
-    for (const { name, source } of sources) lib.add(new ScriptAsset(name, source)).compile();
+    for (const { name, source } of sources) lib.add(new ScriptAsset(name, source));
+    lib.compileAll();
     this.scripts.refresh();
     this.updateToolbar();
   }

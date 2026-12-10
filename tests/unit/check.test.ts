@@ -132,3 +132,20 @@ async function folder(): Promise<MemoryFolder> {
   eq('exits 2 for a folder that is not a project', spawnSync(process.execPath, [`${root}/scripts/messier.mjs`, 'check', `${dir}/scenes`], { cwd: root }).status, 2);
   eq('exits 2 for bad usage', spawnSync(process.execPath, [`${root}/scripts/messier.mjs`, 'chek'], { cwd: root }).status, 2);
 }
+
+// ---- scripts that import each other compile and type-check across files
+{
+  const dir = `${root}/tests/.out/check-imports`;
+  rmSync(dir, { recursive: true, force: true });
+  const io = nodeFolder(dir);
+  const mem = await folder();
+  for (const [path, f] of mem.files) await io.write(path, f.bytes);
+  await io.write('scripts/Speeds.ts', 'export const FAST: number = 4;\n');
+  await io.write('scripts/Spin.ts', `import { FAST } from './Speeds';\n${SPIN.replace('speed = 2;', 'speed = FAST;')}`);
+  const run = () => spawnSync(process.execPath, [`${root}/scripts/messier.mjs`, 'check', dir, '--json'], { cwd: root, encoding: 'utf8' });
+  const ok = run();
+  eq('an import between scripts checks clean', [ok.status, JSON.parse(ok.stdout).diagnostics], [0, []]);
+  await io.write('scripts/Speeds.ts', "export const FAST = 'fast';\n");
+  const bad = JSON.parse(run().stdout).diagnostics;
+  eq('a type error through the import is found in the importer', bad.map((d: { file: string; line: number }) => `${d.file}:${d.line}`), ['scripts/Spin.ts:5']); // += a string
+}

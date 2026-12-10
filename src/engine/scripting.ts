@@ -9,6 +9,12 @@ import * as api from './index';
 /** Module name scripts import the engine API from: `import { Script, vec3 } from 'messier'`. */
 export const SCRIPT_MODULE = 'messier';
 
+/** The script a module specifier names: `./Name` (or `./Name.ts`, `./Name.js`) is `scripts/Name.ts`; null otherwise. */
+export function scriptImportName(specifier: string): string | null {
+  const m = /^\.\/([^/\\]+?)(?:\.ts|\.js)?$/.exec(specifier);
+  return m ? m[1] : null;
+}
+
 export interface ScriptDiagnostic {
   kind: 'compile' | 'runtime';
   message: string;
@@ -29,13 +35,20 @@ let functionLineOffset: number | null = null;
 // Our own preamble line (the import destructuring) before the user's code.
 const PREAMBLE_LINES = 1;
 
-/** A TypeScript source file holding one behaviour class. */
+/**
+ * A TypeScript source file: a behaviour class (`export default class … extends Script`) and/or named exports that
+ * other scripts import with `import { … } from './Name'`. A script without a default export is a module only.
+ */
 export class ScriptAsset {
   readonly id = nextScriptId++;
   name: string;
   source: string;
   /** Last successfully compiled class; kept while the source has errors so running objects keep working. */
   ctor: ScriptClass | null = null;
+  /** What other scripts import from this one, from the last successful compile (null before one). */
+  exports: Readonly<Record<string, unknown>> | null = null;
+  /** Names of the scripts the last compile imported, so they can recompile this one when they change. */
+  dependencies: readonly string[] = [];
   /** Bumped on every successful compile; attached behaviours hot-swap when it changes. */
   version = 0;
   /** Default values of the public number fields, from the last successful compile. */
@@ -75,55 +88,109 @@ export class ScriptAsset {
     return this.diagnostics.find((d) => d.kind === 'compile') ?? null;
   }
 
-  /** Compiles `source`. On failure the previous class stays active and a compile diagnostic is recorded. */
+  /**
+   * Compiles `source`, first compiling the scripts it imports if they changed, then recompiles the scripts that import
+   * this one so they see its new exports. On failure the previous class and exports stay active and a compile
+   * diagnostic is recorded.
+   */
   compile(): boolean {
+    const lib = this.library;
     this.compiledSource = this.source;
     this.diagnostics = [];
+    lib?._compiling.push(this);
+    let ok = false;
     try {
-      const cls = this.evaluate();
-      const defaults = this.probeDefaults(cls.ctor, cls.privateMembers);
-      this.ctor = cls.ctor;
+      const mod = this.evaluate();
+      const defaults = mod.ctor ? this.probeDefaults(mod.ctor, mod.privateMembers) : {};
+      this.ctor = mod.ctor;
+      this.exports = mod.exports;
       this.defaults = defaults;
       this.url = this.pendingUrl;
       this.version++;
       for (const s of [...this._instances]) s._hotSwap();
-      return true;
+      ok = true;
     } catch (err) {
       this.diagnostics = [this.toDiagnostic(err, 'compile', undefined, this.pendingUrl)];
-      return false;
+    } finally {
+      lib?._compiling.pop();
     }
-  }
-
-  private evaluate(): { ctor: ScriptClass; privateMembers: Set<string> } {
-    const res = stripTypes(this.source, { module: true });
-    const bindings: string[] = [];
-    for (const imp of res.imports) {
-      const at = lineColumn(this.source, imp.start);
-      if (imp.from !== SCRIPT_MODULE) throw new TranspileError(`Scripts can only import from '${SCRIPT_MODULE}'`, at.line, at.column);
-      if (imp.defaultName) throw new TranspileError(`'${SCRIPT_MODULE}' has no default export; use import { … }`, at.line, at.column);
-      if (imp.namespace) bindings.push(`const ${imp.namespace} = __api;`);
-      for (const { imported, local } of imp.names) {
-        if (!(imported in api)) throw new TranspileError(`'${imported}' is not exported by '${SCRIPT_MODULE}'`, at.line, at.column);
-        bindings.push(`const ${local} = __api.${imported};`);
+    // A probe compile (not in the library) mustn't hand its exports to the library's scripts.
+    if (ok && lib?.scripts.includes(this)) {
+      for (const s of [...lib.scripts]) {
+        if (s !== this && s.dependencies.includes(this.name) && !lib._compiling.includes(s)) s.compile();
       }
     }
-    if (!res.defaultExport) throw new TranspileError('A script must `export default` a class that extends Script', 1, 1);
+    return ok;
+  }
+
+  /** A script this one imports, compiled; throws a diagnostic at the import if it can't be. */
+  private dependency(name: string, at: { line: number; column: number }): ScriptAsset {
+    const lib = this.library;
+    const dep = lib?.get(name);
+    if (!lib || !dep) throw new TranspileError(`There's no script '${name}' to import`, at.line, at.column);
+    const chain = lib._compiling.indexOf(dep);
+    if (chain >= 0) {
+      const names = [...lib._compiling.slice(chain).map((s) => s.name), name].join(' → ');
+      throw new TranspileError(`Circular import (${names}): one side can only import types (import type { … })`, at.line, at.column);
+    }
+    if (!dep.exports || dep.compiledSource !== dep.source) dep.compile();
+    const err = dep.compileError;
+    if (err) throw new TranspileError(`'./${name}' doesn't compile${err.line ? ` (line ${err.line})` : ''}: ${err.message}`, at.line, at.column);
+    return dep;
+  }
+
+  private evaluate(): { ctor: ScriptClass | null; exports: Record<string, unknown>; privateMembers: Set<string> } {
+    const res = stripTypes(this.source, { module: true });
+    const bindings: string[] = [];
+    const modules: Readonly<Record<string, unknown>>[] = [];
+    const dependencies: string[] = [];
+    this.dependencies = dependencies;
+    for (const imp of res.imports) {
+      const at = lineColumn(this.source, imp.start);
+      if (imp.from === SCRIPT_MODULE) {
+        if (imp.defaultName) throw new TranspileError(`'${SCRIPT_MODULE}' has no default export; use import { … }`, at.line, at.column);
+        if (imp.namespace) bindings.push(`const ${imp.namespace} = __api;`);
+        for (const { imported, local } of imp.names) {
+          if (!(imported in api)) throw new TranspileError(`'${imported}' is not exported by '${SCRIPT_MODULE}'`, at.line, at.column);
+          bindings.push(`const ${local} = __api.${imported};`);
+        }
+        continue;
+      }
+      const name = scriptImportName(imp.from);
+      if (name === null) throw new TranspileError(`Scripts can import from '${SCRIPT_MODULE}' or another script ('./Name'), not '${imp.from}'`, at.line, at.column);
+      if (!dependencies.includes(name)) dependencies.push(name);
+      const exports = this.dependency(name, at).exports!;
+      const ref = `__modules[${modules.length}]`;
+      modules.push(exports);
+      const bind = (imported: string, local: string) => {
+        if (!(imported in exports)) {
+          throw new TranspileError(imported === 'default' ? `'./${name}' has no default export` : `'${imported}' is not exported by './${name}'`, at.line, at.column);
+        }
+        bindings.push(`const ${local} = ${ref}[${JSON.stringify(imported)}];`);
+      };
+      if (imp.defaultName) bind('default', imp.defaultName);
+      if (imp.namespace) bindings.push(`const ${imp.namespace} = ${ref};`);
+      for (const { imported, local } of imp.names) bind(imported, local);
+    }
     // Unique URL per compile so devtools and stack traces never mix versions.
     this.pendingUrl = `scripts/${encodeURIComponent(this.name)}.ts?v${this.id}.${++compileCount}`;
-    const body = `"use strict"; let __default; ${bindings.join(' ')}\n${res.code}\n;return ${res.defaultExport};\n//# sourceURL=${this.pendingUrl}`;
-    let factory: (scope: typeof api) => unknown;
+    const exported = res.exports.map((e) => `${JSON.stringify(e.exported)}: ${e.local}`);
+    if (res.defaultExport) exported.push(`default: ${res.defaultExport}`);
+    const body = `"use strict"; let __default; ${bindings.join(' ')}\n${res.code}\n;return { ${exported.join(', ')} };\n//# sourceURL=${this.pendingUrl}`;
+    let factory: (scope: typeof api, modules: Readonly<Record<string, unknown>>[]) => Record<string, unknown>;
     try {
-      factory = new Function('__api', body) as typeof factory;
+      factory = new Function('__api', '__modules', body) as typeof factory;
     } catch (err) {
       // The engine's own SyntaxError has no position; the host may be able to find it.
       const pos = this.library?.locateSyntaxError?.(`${res.code}`) ?? null;
       throw new TranspileError((err as Error).message, pos?.line ?? 0, pos?.column ?? 0);
     }
-    const ctor = factory(api);
-    if (typeof ctor !== 'function' || !(ctor.prototype instanceof Script)) {
+    const exports = Object.freeze(Object.assign(Object.create(null) as Record<string, unknown>, factory(api, modules)));
+    const ctor = exports.default;
+    if (res.defaultExport && (typeof ctor !== 'function' || !(ctor.prototype instanceof Script))) {
       throw new TranspileError('The default export must be a class that extends Script', 1, 1);
     }
-    return { ctor: ctor as ScriptClass, privateMembers: res.privateMembers };
+    return { ctor: res.defaultExport ? (ctor as ScriptClass) : null, exports, privateMembers: res.privateMembers };
   }
 
   /** Instantiates the class once to read the initial values of its public number fields. */
@@ -171,7 +238,7 @@ function getFunctionLineOffset(): number {
   if (functionLineOffset === null) {
     functionLineOffset = 0;
     try {
-      new Function('__api', 'throw new Error()\n//# sourceURL=messier-calibrate')();
+      new Function('__api', '__modules', 'throw new Error()\n//# sourceURL=messier-calibrate')();
     } catch (err) {
       const m = /messier-calibrate:(\d+):\d+/.exec((err as Error).stack ?? '');
       if (m) functionLineOffset = Number(m[1]) - 1;
@@ -183,6 +250,8 @@ function getFunctionLineOffset(): number {
 /** The scene's script assets. */
 export class ScriptLibrary {
   readonly scripts: ScriptAsset[] = [];
+  /** Scripts being compiled, outermost first: an import of one of them is circular. */
+  readonly _compiling: ScriptAsset[] = [];
   /** Called when a running script throws (the behaviour is paused until the script changes). */
   onRuntimeError: ((script: ScriptAsset, diag: ScriptDiagnostic, isNew: boolean) => void) | null = null;
   /**
@@ -195,6 +264,15 @@ export class ScriptLibrary {
     if (!this.scripts.includes(script)) this.scripts.splice(index, 0, script);
     script.library = this;
     return script;
+  }
+
+  /**
+   * Compiles every script whose source changed since its last compile. Add all of a project's scripts before calling
+   * it, since a script's imports are compiled with it. Returns the scripts that don't compile.
+   */
+  compileAll(): ScriptAsset[] {
+    for (const s of [...this.scripts]) if (s.compiledSource !== s.source) s.compile();
+    return this.scripts.filter((s) => s.compileError);
   }
 
   remove(script: ScriptAsset): void {

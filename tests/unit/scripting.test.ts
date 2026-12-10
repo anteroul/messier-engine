@@ -86,3 +86,89 @@ export default class Spin extends Script {
   }
   eq('docs example announces its lap', [laps, logged], [[1], ['Spinner obj finished lap 1']]);
 }
+
+// ---- scripts import each other: named exports, a default class, modules without a component, recompiles
+{
+  const scene = new Scene();
+  const lib = scene.scripts;
+  const util = lib.add(new ScriptAsset('Util', `import { vec3 } from 'messier';
+export const STEP: number = 2, NAME = 'util';
+export function twice(n: number): number { return n * STEP; }
+export class Counter { n = 0; }
+const hidden = 1;
+export { hidden as visible, vec3 };
+export type Pair = [number, number];
+`));
+  const base = lib.add(new ScriptAsset('Base', `import { Script } from 'messier';
+import { twice } from './Util';
+export default class Base extends Script { value = twice(1); }
+`));
+  const user = lib.add(new ScriptAsset('User', `import Base from './Base';
+import * as U from './Util.ts';
+import { twice as double, type Pair, Counter } from './Util';
+export default class User extends Base {
+  total = double(U.STEP) + U.visible;
+  pair: Pair = [0, 0];
+  counter = new Counter();
+}
+`));
+  eq('compileAll compiles the dependencies first and finds no errors', lib.compileAll().map((s) => s.name), []);
+  check('a script without a default export is a module', util.ctor === null && Object.keys(util.exports!).sort().join() === 'Counter,NAME,STEP,twice,vec3,visible');
+  eq('dependencies are recorded', [base.dependencies, user.dependencies], [['Util'], ['Base', 'Util']]);
+  const o = scene.add(new GameObject('o'));
+  const u = o.attachComponent(user.create());
+  check('a subclass of another script works', u instanceof base.ctor! && u instanceof Script);
+  eq('imported values reach the class', [(u as any).value, (u as any).total, (u as any).counter.n], [2, 5, 0]);
+
+  util.source = util.source.replace('STEP: number = 2', 'STEP: number = 3');
+  check('changing a dependency recompiles', util.compile(), JSON.stringify(util.diagnostics));
+  check('…and the scripts importing it, which hot-swap', u instanceof base.ctor! && (base.version === 2) && user.version >= 2, `base v${base.version} user v${user.version}`);
+  const fresh = user.create();
+  eq('new instances see the new exports', [(fresh as any).value, (fresh as any).total], [3, 10]);
+
+  util.source = util.source.replace('export function twice', 'function twice');
+  check('a dependency that drops an export compiles itself', util.compile());
+  check('…the script importing it fails at the import', /'twice' is not exported by '.\/Util'/.test(base.compileError?.message ?? '') && base.compileError?.line === 2, JSON.stringify(base.diagnostics));
+  check('…and keeps its last class', base.ctor !== null && u instanceof base.ctor);
+  util.source = util.source.replace('function twice', 'export function twice');
+  util.compile();
+  check('fixing the dependency recompiles the broken script', !base.compileError && !user.compileError, JSON.stringify([base.diagnostics, user.diagnostics]));
+}
+
+// ---- import errors
+{
+  const lib = new Scene().scripts;
+  const a = lib.add(new ScriptAsset('A', `import { b } from './B';\nexport const a = 1 + b;\n`));
+  const b = lib.add(new ScriptAsset('B', `import { a } from './A';\nexport const b = 2;\n`));
+  const c = lib.add(new ScriptAsset('C', `\nimport { x } from './Missing';\n`));
+  const d = lib.add(new ScriptAsset('D', `import { x } from '../elsewhere/D';\n`));
+  const e = lib.add(new ScriptAsset('E', `import Thing from './H2';\n`));
+  lib.add(new ScriptAsset('H2', `export const h2 = 1;\n`));
+  const f = lib.add(new ScriptAsset('F', `export default 5;\n`));
+  const g = lib.add(new ScriptAsset('G', `import type { a } from './A';\nimport type B from './F';\nexport const g = 1;\n`));
+  const h = lib.add(new ScriptAsset('H', `export const { p, q } = { p: 1, q: 2 };\n`));
+  lib.compileAll();
+  check('circular imports are refused with the chain', /Circular import \(A → B → A\)/.test(a.compileError?.message ?? '') || /Circular import \(B → A → B\)/.test(b.compileError?.message ?? ''), JSON.stringify([a.diagnostics, b.diagnostics]));
+  check('a missing script', /There's no script 'Missing'/.test(c.compileError?.message ?? '') && c.compileError?.line === 2, JSON.stringify(c.diagnostics));
+  check('other paths are refused', /another script \('\.\/Name'\)/.test(d.compileError?.message ?? ''), JSON.stringify(d.diagnostics));
+  check('a default import of a module without one', /'\.\/H2' has no default export/.test(e.compileError?.message ?? ''), JSON.stringify(e.diagnostics));
+  check('a default export must still be a Script class', /must be a class that extends Script/.test(f.compileError?.message ?? ''));
+  check('type-only imports are erased (no cycle, no dependency)', !g.compileError && g.dependencies.length === 0, JSON.stringify(g.diagnostics));
+  check('destructured exports are refused', /destructured/.test(h.compileError?.message ?? ''), JSON.stringify(h.diagnostics));
+}
+
+// ---- the import example in docs/scripting.md compiles, and the class import finds the component
+{
+  const doc = readFileSync(`${process.env.PROJECT_ROOT}/docs/scripting.md`, 'utf8');
+  const section = doc.slice(doc.indexOf('## Importing other scripts'));
+  const scene = new Scene();
+  for (const [, name, source] of section.matchAll(/```ts\r?\n\/\/ scripts\/(\w+)\.ts[^\n]*\n([\s\S]*?)```/g)) scene.scripts.add(new ScriptAsset(name, source));
+  eq('docs import example: three scripts, all compile', [scene.scripts.scripts.length, scene.scripts.compileAll().map((s) => s.name)], [3, []]);
+  const health = scene.scripts.get('Health')!.create();
+  scene.add(new GameObject('target')).attachComponent(health);
+  const spikes = scene.scripts.get('Spikes')!.create() as any;
+  scene.add(new GameObject('spikes')).attachComponent(spikes);
+  scene.update(0, 0, true);
+  spikes.onCollisionEnter({ gameObject: health.gameObject });
+  eq('docs import example: getComponent(Health) finds it', [(health as any).hp, (health as any).fraction], [90, 0.9]);
+}

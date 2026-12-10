@@ -1,4 +1,4 @@
-import type { AudioClip } from './audioClip';
+import { mediaElementClass, type AudioClip } from './audioClip';
 import { AudioBus, LOWPASS_OFF_HZ, type BusSettings } from './audioBus';
 import type { Camera } from './camera';
 import type { Component } from './component';
@@ -37,12 +37,24 @@ export class AudioVoice {
   readonly owner: Component | null;
   readonly loop: boolean;
   readonly startedAt: number;
-  readonly _node: AudioBufferSourceNode;
+  /** What makes the sound: a buffer source, or for a streamed clip, its media element's source node. */
+  readonly _node: AudioBufferSourceNode | MediaElementAudioSourceNode;
+  /** The element a streamed clip plays through. */
+  readonly _element: HTMLAudioElement | null;
   readonly _gain: GainNode;
   readonly _panner: PannerNode | null;
 
-  constructor(node: AudioBufferSourceNode, gain: GainNode, panner: PannerNode | null, owner: Component | null, loop: boolean, startedAt: number) {
+  constructor(
+    node: AudioBufferSourceNode | MediaElementAudioSourceNode,
+    element: HTMLAudioElement | null,
+    gain: GainNode,
+    panner: PannerNode | null,
+    owner: Component | null,
+    loop: boolean,
+    startedAt: number,
+  ) {
     this._node = node;
+    this._element = element;
     this._gain = gain;
     this._panner = panner;
     this.owner = owner;
@@ -59,16 +71,31 @@ export class AudioVoice {
   }
 
   set pitch(v: number) {
-    if (this._node.playbackRate.value !== v) this._node.playbackRate.value = Math.max(0.01, v);
+    const rate = Math.max(0.01, v);
+    const el = this._element;
+    if (el) {
+      // Browsers only play media between about 1/16 and 16 times as fast.
+      const clamped = Math.min(16, Math.max(0.0625, rate));
+      if (el.playbackRate !== clamped) el.playbackRate = clamped;
+    } else if ('playbackRate' in this._node && this._node.playbackRate.value !== rate) this._node.playbackRate.value = rate;
   }
 
   stop(): void {
     if (this.ended) return;
     this.ended = true;
-    try {
-      this._node.stop();
-    } catch {
-      // Already stopped.
+    const el = this._element;
+    if (el) {
+      el.onended = null;
+      el.pause();
+      // Lets go of the file, so the element stops buffering it.
+      el.removeAttribute('src');
+      el.load();
+    } else {
+      try {
+        (this._node as AudioBufferSourceNode).stop();
+      } catch {
+        // Already stopped.
+      }
     }
     this._node.disconnect();
     this._panner?.disconnect();
@@ -198,25 +225,42 @@ export class AudioSystem {
     return ctx.decodeAudioData(data.slice(0));
   }
 
-  /** Plays a clip once (or looping). Returns null when audio isn't running yet or the clip is empty. */
+  /**
+   * Plays a clip once (or looping). Returns null when audio isn't running yet or the clip is empty. A streamed clip
+   * plays through a media element (none under Node: null), so it may start a moment late while the file buffers.
+   */
   play(clip: AudioClip, options: PlayOptions = {}): AudioVoice | null {
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running' || !this.master || clip.duration === 0) return null;
+    const Media = mediaElementClass();
+    if (!ctx || ctx.state !== 'running' || !this.master || (clip.streamed ? !Media : clip.duration === 0)) return null;
     if (this.voices.length >= MAX_VOICES) {
       const oldest = this.voices.find((v) => !v.loop);
       if (!oldest) return null;
       oldest.stop();
       this.prune();
     }
-    if (!clip._buffer) {
-      const buf = ctx.createBuffer(clip.channels.length, clip.channels[0].length, clip.sampleRate);
-      clip.channels.forEach((data, c) => buf.copyToChannel(data, c));
-      clip._buffer = buf;
+    const loop = !!options.loop;
+    let node: AudioBufferSourceNode | MediaElementAudioSourceNode;
+    let element: HTMLAudioElement | null = null;
+    if (clip.streamed) {
+      element = new Media!();
+      element.preload = 'auto';
+      element.loop = loop;
+      // Pitch changes speed and pitch together, as it does for decoded clips.
+      element.preservesPitch = false;
+      element.src = clip._url();
+      node = ctx.createMediaElementSource(element);
+    } else {
+      if (!clip._buffer) {
+        const buf = ctx.createBuffer(clip.channels.length, clip.channels[0].length, clip.sampleRate);
+        clip.channels.forEach((data, c) => buf.copyToChannel(data, c));
+        clip._buffer = buf;
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = clip._buffer;
+      source.loop = loop;
+      node = source;
     }
-    const node = ctx.createBufferSource();
-    node.buffer = clip._buffer;
-    node.loop = !!options.loop;
-    node.playbackRate.value = Math.max(0.01, options.pitch ?? 1);
     const gain = ctx.createGain();
     gain.gain.value = Math.max(0, options.volume ?? 1);
     let panner: PannerNode | null = null;
@@ -232,13 +276,21 @@ export class AudioSystem {
       node.connect(panner).connect(gain);
     } else node.connect(gain);
     gain.connect(options.bus ? this.busInput(this.bus(options.bus)) : this.master);
-    const voice = new AudioVoice(node, gain, panner, options.owner ?? null, node.loop, ctx.currentTime);
+    const voice = new AudioVoice(node, element, gain, panner, options.owner ?? null, loop, ctx.currentTime);
+    voice.pitch = options.pitch ?? 1;
     if (position) voice._setPosition(position);
-    node.onended = () => {
+    const ended = () => {
       voice.stop();
       this.prune();
     };
-    node.start();
+    if (element) {
+      element.onended = ended;
+      // A file the browser can't play: the voice just ends.
+      element.play().catch(() => !voice.ended && ended());
+    } else {
+      (node as AudioBufferSourceNode).onended = ended;
+      (node as AudioBufferSourceNode).start();
+    }
     this.voices.push(voice);
     return voice;
   }
