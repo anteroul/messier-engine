@@ -1056,6 +1056,7 @@ await page.click('.add-menu summary');
 await page.click('[data-action="add-screen-text"]');
 await sleep(50);
 const hudPanel = await page.$eval('#inspector', (e) => e.innerText);
+check('adding screen-space UI switches to the 2D view', await state(() => window.editor.view2D && window.engine.showScreen2D));
 check('Add > Screen Text shows the Text 2D inspector', hudPanel.includes('Text 2D') && hudPanel.includes('Anchor') && hudPanel.includes('Outline width'));
 await page.focus('#inspector textarea');
 await page.keyboard.down('Control');
@@ -1093,6 +1094,36 @@ await sleep(150);
 await page.screenshot({ path: `${OUT}/ui-2d.png` });
 const atlasUsed = await state(() => window.engine.renderer.stats.elements2D >= 5);
 check('2D elements render (sign, title, ellipse, text, HUD)', atlasUsed);
+
+// The 3D view hides the UI: it isn't drawn and doesn't catch clicks. The 2D view can preview a screen shape.
+const elements2D = () => state(() => window.engine.renderer.stats.elements2D);
+const in2D = await elements2D();
+await page.$eval('#gpu-canvas', (e) => e.focus());
+await page.keyboard.press('Digit2');
+await sleep(150);
+const in3D = { view2D: await state(() => window.editor.view2D), elements: await elements2D() };
+await page.keyboard.press('Escape');
+await page.mouse.click(canvasBox[0] + 40, canvasBox[1] + 30);
+await sleep(50);
+in3D.picked = await state(() => window.editor.selected?.name ?? null);
+check('the 3D view draws no screen UI and a click passes through it', !in3D.view2D && in3D.elements < in2D && in3D.picked !== 'Screen Text', JSON.stringify({ in2D, in3D }));
+await page.click('[data-action="view-2d"]');
+await page.select('.view-aspect', '9:16');
+await sleep(150);
+const shaped = await state(() => {
+  const c = document.getElementById('gpu-canvas');
+  return { ratio: c.clientWidth / c.clientHeight, shown: !document.querySelector('.view-aspect').hidden };
+});
+await page.screenshot({ path: `${OUT}/ui-2d-phone.png` });
+await page.select('.view-aspect', 'free');
+await page.click('[data-action="view-2d"]');
+await sleep(100);
+const freed = await state(() => {
+  const c = document.getElementById('gpu-canvas');
+  const v = document.getElementById('viewport');
+  return { full: Math.abs(c.clientWidth - v.clientWidth) < 2, view2D: window.editor.view2D, menu: document.querySelector('.view-aspect').hidden };
+});
+check('a 9:16 screen shape letterboxes the 2D view; the 3D view fills the viewport again', Math.abs(shaped.ratio - 9 / 16) < 0.01 && shaped.shown && freed.full && !freed.view2D && freed.menu, JSON.stringify({ shaped, freed }));
 
 // --- Timeline: a new clip, record mode keys an edit at the playhead, scrubbing previews it, saving keeps the rest pose
 await state(() => window.editor.select(window.engine.scene.findByName('Crate 1')));
