@@ -859,20 +859,15 @@ The tests need a working Vulkan driver. On NixOS that means
   start turned the same way. Rapier's WebAssembly adds about 4.5 MB (1.8 MB
   gzipped) to the editor and to every built game.
 - **Skies:** panoramas are 8-bit images (no `.hdr`/`.exr`), so *Brightness*
-  stands in for real sky radiance. Sky reflections and ambient light use the
-  image's mipmaps instead of prefiltered maps: plausible, not exact. Nothing
-  occludes the sky light, so it reaches inside closed rooms too.
+  stands in for real sky radiance. Nothing occludes the sky light, so it
+  reaches inside closed rooms too.
 - **Audio:** no music streaming (sound files are decoded whole into memory),
-  effects (reverb, filters) or doppler. Up to 32 sounds play at once; another
+  reverb or doppler; the only effect is a bus's low-pass filter. Up to 32 sounds play at once; another
   one-shot replaces the oldest. Sound is silent until the first click or key
   press on the page, as browsers require.
-- **Scripts:** no type checking or autocompletion. Scripts run on the main
-  thread, so an infinite loop freezes the page. Scripts can only import from
-  `'messier'` (not from each other). Input is keyboard only (no mouse or
-  gamepad API yet).
-- **Editor:** Objects added or deleted during Play
-  stay that way after Stop (only transforms, light and camera settings and velocities are restored).
-  Material and light edits aren't part of undo.
+- **Scripts:** scripts run on the main thread, so an infinite loop freezes the
+  page. Scripts can only import from `'messier'` (not from each other).
+- **Editor:** material and light edits aren't part of undo.
 
 ## License
 
