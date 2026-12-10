@@ -121,7 +121,9 @@ const request = (model: ModelInfo, messages: ChatMessage[], extra: Record<string
   const a = new AnthropicAdapter('sk-ant-test');
   const turn: Turn = await a.chat(request(opus, [{ role: 'user', text: 'make the sun red', context: '[Editor: …]' }], { effort: 'high' }));
   const req = sent[0];
-  eq('Anthropic: headers', [req.headers['x-api-key'], req.headers['anthropic-version'], req.headers['anthropic-dangerous-direct-browser-access'], req.headers['anthropic-beta']], ['sk-ant-test', '2023-06-01', 'true', 'server-side-fallback-2026-07-01']);
+  // The key is compared, never printed: test output shouldn't carry anything shaped like a credential.
+  check('Anthropic: sends the key', req.headers['x-api-key'] === 'sk-ant-test');
+  eq('Anthropic: headers', [req.headers['anthropic-version'], req.headers['anthropic-dangerous-direct-browser-access'], req.headers['anthropic-beta']], ['2023-06-01', 'true', 'server-side-fallback-2026-07-01']);
   const body = req.body!;
   check('Anthropic: streamed, cached, adaptive thinking with summaries, effort, fallbacks', body.stream === true && (body.cache_control as { type: string }).type === 'ephemeral' &&
     JSON.stringify(body.thinking) === '{"type":"adaptive","display":"summarized"}' && JSON.stringify(body.output_config) === '{"effort":"high"}' && body.fallbacks === 'default' && body.max_tokens === 64000, JSON.stringify(body));
