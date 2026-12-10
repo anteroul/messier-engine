@@ -10,6 +10,12 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- A warning when the browser draws WebGPU on the CPU instead of the graphics card (Chrome's SwiftShader fallback, which
+  Chrome on Linux uses when Vulkan is off, or Mesa's llvmpipe), since everything then runs many times slower: a toast
+  in the editor with how to turn Vulkan on, and a note players can close in built games.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added

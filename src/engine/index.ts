@@ -46,6 +46,7 @@ export * from './shapes2d';
 export * from './gameUI';
 export * from './raycast';
 export * from './renderer';
+export { adapterName, type AdapterDescription } from './gpuAdapter';
 export * from './profiler';
 export * from './culling';
 export * from './batching';

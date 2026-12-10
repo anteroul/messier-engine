@@ -32,6 +32,7 @@ import { profiler } from './profiler';
 import { MAX_LOCAL_SHADOW_LAYERS, MAX_SHADOW_CASCADES, assignLocalShadows, computeCascades, type LocalShadowLight } from './shadows';
 import { frustumPlanes } from './culling';
 import { EnvironmentMaps, type EnvironmentHandles } from './environment';
+import { describeAdapter, isSoftwareAdapter, type AdapterDescription } from './gpuAdapter';
 import { MeshPipelines, allMeshVariantKeys, meshVariantKey, type MeshPass, type MeshVariantKey } from './pipelines';
 import type { Antialiasing, PostProcessing } from './postProcessing';
 
@@ -134,6 +135,13 @@ const ALPHA_BLEND: GPUBlendState = {
 export class Renderer {
   readonly device: GPUDevice;
   readonly canvas: HTMLCanvasElement;
+  /** What the adapter said about itself. */
+  readonly adapter: AdapterDescription;
+  /**
+   * The browser gave a software adapter (SwiftShader, llvmpipe…): everything draws on the CPU, many times slower. Hosts
+   * tell the user, since nothing else would (Chrome on Linux without Vulkan does this).
+   */
+  readonly softwareAdapter: boolean;
   readonly format: GPUTextureFormat;
   readonly sampleCount = 4;
   width = 0;
@@ -262,12 +270,14 @@ export class Renderer {
     // Optional: lets the profiler time passes on the GPU.
     const requiredFeatures: GPUFeatureName[] = adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
     const device = await adapter.requestDevice({ requiredFeatures });
-    return new Renderer(canvas, device);
+    return new Renderer(canvas, device, describeAdapter(adapter));
   }
 
-  private constructor(canvas: HTMLCanvasElement, device: GPUDevice) {
+  private constructor(canvas: HTMLCanvasElement, device: GPUDevice, adapter: AdapterDescription) {
     this.canvas = canvas;
     this.device = device;
+    this.adapter = adapter;
+    this.softwareAdapter = isSoftwareAdapter(adapter);
     device.lost.then((info) => console.error(`WebGPU device lost (${info.reason}): ${info.message}`));
     device.addEventListener('uncapturederror', (e) => console.error('WebGPU error:', (e as GPUUncapturedErrorEvent).error.message));
 
