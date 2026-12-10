@@ -218,7 +218,7 @@ Rules for the editor tools:
 - `src/editor/bridgeDialog.ts`: Connect to Claude Code… and the status chip's panel.
 - `src/editor/editor.ts`: per-scene undo histories.
 - `src/editor/assistant/editorHost.ts`: a label prefix option.
-- `index.html`, README: the menu item, the chip, and a "Driving the editor" part in the MCP section.
+- `index.html`, the wiki's Command-Line-and-MCP page: the menu item, the chip, and a "Driving the editor" part in the MCP section.
 
 ## Order of work
 
@@ -272,5 +272,5 @@ whoever holds the token can effectively run code in the editor's tab:
   certificates the browser warns about.
 
 Remote use, such as an editor on a tablet or a server on another machine, goes through a tunnel that already handles
-encryption and access, such as `ssh -L <port>:127.0.0.1:<port>` or Tailscale. The README's MCP section says so in a
+encryption and access, such as `ssh -L <port>:127.0.0.1:<port>` or Tailscale. The wiki's MCP section says so in a
 sentence. This can be reconsidered if someone needs more than a tunnel gives.
