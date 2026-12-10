@@ -101,6 +101,7 @@ import { bindGamepads, bindPointer } from '../inputBinding';
 import { InputDialog } from './inputDialog';
 import { MixerDialog } from './mixerDialog';
 import { AssistantPanel } from './assistant/panel';
+import { EditorBridge } from './bridge';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
 export type EditorView = 'scene' | 'scripts';
@@ -150,7 +151,10 @@ export class Editor {
   readonly camera;
   readonly controls: OrbitControls;
   readonly gizmo: Gizmo;
-  /** Undo history. Play gets a fresh one (its edits act on the play copy) and Stop brings the editing one back. */
+  /**
+   * Undo history of the open scene. Each scene keeps its own while the project is open (ProjectManager keeps the scenes
+   * switched away from). Play gets a fresh one (its edits act on the play copy) and Stop brings the editing one back.
+   */
   history = new History();
   readonly hierarchy: HierarchyPanel;
   readonly assets: AssetsPanel;
@@ -168,6 +172,8 @@ export class Editor {
   readonly timeline: TimelinePanel;
   /** The AI assistant's side panel (Ctrl+I). */
   readonly assistant: AssistantPanel;
+  /** The connection to `messier mcp` for the open project folder, when one is running. */
+  readonly bridge: EditorBridge;
   /** What's selected (hierarchy, inspector and viewport share it). */
   readonly selection = new Selection();
   /** Hierarchy editing (create, cut/copy/paste, duplicate, delete, visibility) on the selection. */
@@ -205,11 +211,10 @@ export class Editor {
     this.assets = new AssetsPanel(this);
     this.inspector = new InspectorPanel(this, ui.inspector);
     this.scripts = new ScriptsView(this, ui.scriptsView);
-    this.history.onChange = () => this.updateToolbar();
-    // Play's history doesn't need it: the timeline doesn't preview during Play, and Stop brings this one back.
-    this.history.onUndoRedo = () => this.timeline.historyMoved();
+    this.watchHistory(this.history);
     this.timeline = new TimelinePanel(this);
     this.assistant = new AssistantPanel(this);
+    this.bridge = new EditorBridge(this, ui.toolbar.querySelector<HTMLDetailsElement>('.bridge-menu'));
     ui.viewport.parentElement!.append(this.assets.root, this.timeline.root, this.assistant.root);
     bindPanelResizing(ui.viewport.parentElement!, {
       hierarchy: ui.hierarchy.parentElement!,
@@ -987,15 +992,25 @@ export class Editor {
     this.updateToolbar();
   }
 
-  /** Called by the project manager before it replaces the scene's objects. */
-  beforeSceneLoad(): void {
+  /** A new undo history for a scene being edited. */
+  newHistory(): History {
+    return this.watchHistory(new History());
+  }
+
+  private watchHistory(history: History): History {
+    history.onChange = () => this.updateToolbar();
+    // Play's history doesn't need it: the timeline doesn't preview during Play, and Stop brings this one back.
+    history.onUndoRedo = () => this.timeline.historyMoved();
+    return history;
+  }
+
+  /** Called by the project manager to open a scene with its undo history: one it just loaded, or one it kept. */
+  showScene(scene: Scene, history: History): void {
     this.endActiveGesture();
     this.timeline.stopPreview();
     this.select(null);
-    this.history.clear();
-  }
-
-  afterSceneLoad(): void {
+    this.engine.setActiveScene(scene);
+    this.history = history;
     this.prewarm();
     this.hierarchy.markDirty();
     this.inspector.show(null, true);
@@ -2399,6 +2414,7 @@ export class Editor {
     set('profiler', this.profiler.visible);
     set('timeline', this.timeline.visible);
     set('assistant', this.assistant?.visible ?? false);
+    this.bridge?.stateChanged();
     set('play', this.engine.playing);
     const mute = tb.querySelector<HTMLElement>('[data-action="mute"]');
     if (mute) {

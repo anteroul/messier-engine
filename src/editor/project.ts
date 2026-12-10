@@ -69,6 +69,7 @@ import { createZip } from '../zip';
 import { canPickFolders, filesFolder, folderPermission, handleFolder, pickFolder } from './folderIO';
 import { FolderSync, type FolderChanges } from './folderSync';
 import type { CapturedInstance } from './editor';
+import type { History } from './history';
 import { button, el } from './ui';
 
 // Project persistence for the editor. A project is either a *folder* on disk (project.json, scenes/*.messier,
@@ -125,6 +126,11 @@ export class ProjectManager {
   private storedAssets = new Set<string>();
   private autosaving = false;
   private autosaveOk = true;
+  /**
+   * Scenes switched away from, live, with their undo histories, so switching back finds both. `data` is what the scene
+   * was saved as when it was left: when the project's copy is replaced since (the file changed outside), it's stale.
+   */
+  private readonly kept = new Map<ProjectScene, KeptScene>();
   /** Set while a project or scene loads, so the periodic check doesn't save a half-built scene. */
   private busy = false;
   /** False until a project is in place: an early check would autosave an empty project over the stored one. */
@@ -153,6 +159,11 @@ export class ProjectManager {
 
   get isFolder(): boolean {
     return this.folder !== null;
+  }
+
+  /** The open project folder's files (null for a project kept in the browser). */
+  get folderIO(): FolderIO | null {
+    return this.folder;
   }
 
   /** File name for Download as .zip. */
@@ -431,6 +442,7 @@ export class ProjectManager {
 
   /** Replaces a prefab's contents (in a folder project, its file). Instances in the open scene are the caller's. */
   async writePrefab(asset: Asset, data: PrefabData): Promise<void> {
+    this.forgetKeptScenes();
     const bytes = new TextEncoder().encode(prefabText(data));
     asset.files[0] = { name: asset.files[0].name, bytes };
     if (this.folder && asset.path) {
@@ -876,6 +888,9 @@ export class ProjectManager {
     this.watcher?.stop();
     this.watcher = null;
     this.project = project;
+    this.kept.clear();
+    // Nothing of the previous project is shown any more, so showScene doesn't keep it.
+    this.sceneId = '';
     input.setActions(project.input.actions);
     audio.setBuses(project.audio.buses);
     // What Play saves stays in this browser, per project (☰ → Clear Save Data).
@@ -908,31 +923,70 @@ export class ProjectManager {
     this.onChange?.();
   }
 
+  /**
+   * Shows a scene: the one kept from when it was last left, or a fresh load of its data with a new undo history. The
+   * scene being left is kept when it's another scene of the project; callers capture() it first.
+   */
   private async showScene(id: string): Promise<void> {
     const entry = this.project.getScene(id);
     if (!entry) return;
     const warnings: string[] = [];
+    const leaving = this.currentScene;
+    const kept = this.kept.get(entry);
+    this.kept.delete(entry);
+    let scene: Scene;
+    let history: History;
     this.busy = true;
     try {
-      await this.resources.prepare(entry.data, warnings);
-      this.editor.beforeSceneLoad();
-      this.sceneId = id;
-      this.project.startScene = id;
-      this.editor.scene.prefabs = this.resources;
-      applySceneData(this.editor.scene, entry.data, this.resources, warnings);
+      if (kept && kept.data === entry.data) {
+        ({ scene, history } = kept);
+      } else {
+        await this.resources.prepare(entry.data, warnings);
+        scene = new Scene(this.editor.scene.scripts);
+        scene.prefabs = this.resources;
+        history = this.editor.newHistory();
+        applySceneData(scene, entry.data, this.resources, warnings);
+      }
     } catch (err) {
       warnings.push((err as Error).message);
+      scene = new Scene(this.editor.scene.scripts);
+      scene.prefabs = this.resources;
+      history = this.editor.newHistory();
     } finally {
       this.busy = false;
     }
-    this.editor.afterSceneLoad();
+    if (leaving && leaving !== entry && this.project.scenes.includes(leaving)) {
+      this.kept.set(leaving, { scene: this.editor.scene, history: this.editor.history, data: leaving.data });
+      for (const old of this.kept.keys()) {
+        if (this.kept.size <= KEPT_SCENES && this.project.scenes.includes(old)) continue;
+        this.kept.delete(old);
+      }
+    }
+    this.sceneId = id;
+    this.project.startScene = id;
+    this.editor.showScene(scene, history);
     this.report(warnings, 'Loaded without');
     this.onChange?.();
+  }
+
+  /**
+   * Drops the scenes kept from earlier (and their undo histories): they're loaded again when opened. For changes that
+   * would leave them out of date, such as a prefab's (instances in the open scene are rebuilt by the editor).
+   */
+  private forgetKeptScenes(): void {
+    this.kept.clear();
   }
 
   /** Copies the live scene and scripts into the project now, instead of at the next periodic check. */
   flush(warnings?: string[]): void {
     this.capture(warnings);
+  }
+
+  /** A folder project: writes what changed to the folder now (the editor bridge, before the agent reads the files). */
+  async writeNow(): Promise<void> {
+    if (!this.folder || !this.ready || this.busy) return;
+    this.capture();
+    if (this.pendingWrites().length) await this.enqueue(() => this.writeChanges());
   }
 
   /** Copies the live scene and scripts into the project. Skipped while playing: Play mutates the scene and Stop restores it. */
@@ -1059,6 +1113,7 @@ export class ProjectManager {
       if (this.usesOf(asset.id)) warnings.push(`${path} was removed, but the scene still uses it`);
     }
     if (reloaded.size) this.swapResources(reloaded);
+    if (prefabPaths.length) this.forgetKeptScenes();
     if (instances.length) {
       const ids = new Set(prefabPaths.map((p) => this.project.assets.find((a) => a.path === p.slice(ASSETS_DIR.length + 1))?.id ?? '').filter(Boolean));
       // A removed prefab's instances stay as they are (saving them turns them into plain objects).
@@ -1138,9 +1193,13 @@ export class ProjectManager {
     return loaded;
   }
 
-  /** Points objects in the open scene at the newly loaded meshes, textures, animations and sounds of `assetIds`. */
+  /** Points objects in the open and kept scenes at the newly loaded meshes, textures, animations and sounds of `assetIds`. */
   private swapResources(assetIds: Set<string>): void {
-    const scene = this.editor.scene;
+    for (const scene of [this.editor.scene, ...[...this.kept.values()].map((k) => k.scene)]) this.swapSceneResources(scene, assetIds);
+    this.editor.inspector.refresh();
+  }
+
+  private swapSceneResources(scene: Scene, assetIds: Set<string>): void {
     const res = this.resources;
     const ours = (ref: ResourceRef | ClipRef | null | undefined): ref is { asset: string; index: number } => !!ref && 'asset' in ref && assetIds.has(ref.asset);
     scene.traverse((o) => {
@@ -1154,7 +1213,6 @@ export class ProjectManager {
     });
     const sky = scene.sky.texture;
     if (sky && ours(sky.ref)) scene.sky.texture = res.texture(sky.ref) ?? sky;
-    this.editor.inspector.refresh();
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -1220,6 +1278,15 @@ export class ProjectManager {
     const more = warnings.length > 1 ? ` (+${warnings.length - 1} more)` : '';
     this.editor.notify(`${verb} some parts: ${warnings[0]}${more}`, 'error');
   }
+}
+
+/** How many scenes switched away from stay loaded with their undo histories. */
+const KEPT_SCENES = 8;
+
+interface KeptScene {
+  scene: Scene;
+  history: History;
+  data: SceneData;
 }
 
 /** Kind of an asset by its main file: what it can be used for. */

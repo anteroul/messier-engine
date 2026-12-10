@@ -22,7 +22,11 @@ export class EditorAgent {
   /** Undo steps the assistant pushed, in order (for "undo this reply"). */
   readonly commands: Command[] = [];
 
-  constructor(private readonly editor: Editor) {}
+  constructor(
+    private readonly editor: Editor,
+    /** Who makes the changes, for undo labels ("Assistant: set transform Cube"). */
+    private readonly who: () => string = () => 'Assistant',
+  ) {}
 
   /** The scene tools, plus screenshot for models that see images. */
   tools(vision: boolean): AgentTool[] {
@@ -59,7 +63,7 @@ export class EditorAgent {
     if (!changes.empty) {
       const refresh = () => ed.agentChanged();
       const command: Command = {
-        label: `Assistant: ${label(tool, input)}`,
+        label: `${this.who()}: ${label(tool, input)}`,
         undo: () => {
           changes.undo();
           refresh();

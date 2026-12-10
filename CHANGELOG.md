@@ -12,6 +12,16 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- `messier mcp` and the editor work together: an editor with the project folder open connects to the server (through
+  `.messier/bridge.json`, no setup), and the agent's changes to the open scene show at once, each one an undo step
+  named after it ("Claude Code: set transform Cube"). Other scenes and project tools still work on the files, after
+  the editor saved. A **● MCP** chip in the toolbar shows the connection and its last changes, and disconnects.
+  `--no-bridge` turns it off.
+
+### Changed
+
+- Each scene keeps its own undo history while the project is open: switching to another scene and back no longer
+  clears it. A prefab change made in the editor or outside still clears the histories of the scenes not shown.
 - A warning when the browser draws WebGPU on the CPU instead of the graphics card (Chrome's SwiftShader fallback, which
   Chrome on Linux uses when Vulkan is off, or Mesa's llvmpipe), since everything then runs many times slower: a toast
   in the editor with how to turn Vulkan on, and a note players can close in built games.

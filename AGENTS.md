@@ -465,7 +465,10 @@ Engine.step(dt)                         src/engine/engine.ts
   (`click` → `orbit` after a 4 px slop, `gizmo`, `pan`, `fly`), keyboard
   shortcuts, Play and the undo `History`. `editor.scene` is `engine.scene`, the
   active scene. Play runs `scene.clone()` with a fresh `History`, and Stop
-  switches back, so nothing has to be snapshotted or restored. Panels
+  switches back, so nothing has to be snapshotted or restored. Each scene has its own `History`: opening a scene
+  makes a new `Scene` (sharing the script library) and `ProjectManager` keeps the ones switched away from, live, with
+  their histories (`kept`, up to 8), since undo steps hold the live objects. A kept scene whose project data was
+  replaced since (its file changed outside) is loaded again, and a prefab change forgets them all. Panels
   (`hierarchy.ts`, `inspector.ts`) call back into `Editor`.
 
 ## Invariants (breaking these causes silent rendering bugs)
@@ -743,7 +746,13 @@ lists; `tests/unit/agent.test.ts` fails otherwise), `describe.ts` (paths like `P
 mixer buses, `audioBuses`/`setAudioBuses`) and `navigationTools.ts` (`bake_nav_mesh`, `find_path`: read-only, on the
 host's scene). `src/cli/session.ts` runs them on a project folder (saving a changed scene, refusing to save one whose
 references didn't load unless `force`), `mcp.ts` speaks the protocol (stdout carries only JSON-RPC; scripts/messier.mjs
-sends the console to stderr). The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` + SSE;
+sends the console to stderr). The editor bridge (`docs/design/editor-bridge.md`) lets `messier mcp` run scene tools in
+an open editor: `scripts/bridge-server.mjs` serves HTTP on 127.0.0.1 and announces itself in the folder's
+`.messier/bridge.json` (`BRIDGE_FILE`); `src/cli/bridge.ts`'s `ToolRouter` sends scene tools on the editor's open
+scene there and the rest to the session, after a `flush`; `src/editor/bridge.ts` finds the file, connects
+(`EventSource` for calls, `fetch` for replies and state) and runs calls through an `EditorAgent` of its own, so they
+are undo steps. Messages are in `src/agent/bridgeProtocol.ts` (bump `BRIDGE_PROTOCOL` when either side would misread
+the other); `tests/unit/bridge.test.ts` covers routing and the server, `test:ui` connects the real editor. The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` + SSE;
 keep the conversation append-only and send each provider's replies back unchanged, thinking signatures and all),
 `editorHost.ts` (one undo step per tool call, no changes during Play), `panel.ts`. `tests/unit/assistant.test.ts` covers
 the wire formats; `test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
