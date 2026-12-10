@@ -7,7 +7,7 @@ import { Rotator } from '@root/src/engine/behaviours.ts';
 import { MeshRenderer } from '@root/src/engine/meshRenderer.ts';
 import { Shape2D } from '@root/src/engine/shapes2d.ts';
 import { createCube } from '@root/src/engine/primitives.ts';
-import { copyKeys, fromEdit, keyValue, moveKeys, pasteKeys, removeKeys, setInterpolation, setKey, snapTime, toEdit } from '@root/src/editor/clipEditing.ts';
+import { copyKeys, fromEdit, keyValue, moveKeys, pasteKeys, removeKeys, setInterpolation, setKey, snapTime, toEdit } from '@root/src/agent/clipEditing.ts';
 import { captureOnion, movedShapes } from '@root/src/editor/onionSkin.ts';
 
 // The timeline panel's clip edits, the property helpers record mode uses, and onion skin outlines.

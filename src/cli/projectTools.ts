@@ -1,6 +1,7 @@
 // The tools an agent gets on a project folder besides the scene tools (src/agent/tools.ts): the project overview, the
 // check, new scenes, headless runs, screenshots and builds. Engine-only; the Node side supplies what needs Node.
 import { fileStem, isScenePath, scenePath, sceneText } from '../engine/projectFolder';
+import { applyPose, POSE_INPUT } from '../agent/animationTools';
 import { integer, number, object, string } from '../agent/schema';
 import type { AgentTool, ToolOutput } from '../agent/tools';
 import { buildGame, gameFileName, zipGame } from './build';
@@ -108,13 +109,15 @@ export function projectTools(session: ProjectSession, opts: ProjectToolOptions):
       name: 'screenshot',
       description:
         "Renders a scene through its active camera (or, without one, a view of everything) and returns the image. With seconds, the scene " +
-        'plays that long first (like run_scene, with the same input) and the end is shown. Textures other than PNGs show as plain white, and ' +
-        '2D text is not drawn (there is no font rasterizer here).',
+        'plays that long first (like run_scene, with the same input) and the end is shown. With pose, an animator is posed at a time of one ' +
+        'of its clips, to check an animation frame by frame. Textures other than PNGs show as plain white, and 2D text is not drawn (there is ' +
+        'no font rasterizer here).',
       input: object({
         width: integer('Pixels (default 1024)', 16, 2048),
         height: integer('Pixels (default 576)', 16, 2048),
         seconds: number('Play this long first (default 0: the scene as saved)', 0, 600),
         input: RUN_INPUT.input,
+        pose: POSE_INPUT,
       }),
       mutates: false,
       scoped: true,
@@ -131,13 +134,21 @@ export function projectTools(session: ProjectSession, opts: ProjectToolOptions):
           ran = await runScene(runSource(session), entry, { seconds: input.seconds, input: input.input as InputStep[] | undefined });
           scene = ran.scene;
         }
+        let unpose: (() => void) | null = null;
         try {
+          if (input.pose) {
+            const posed = applyPose(scene, input.pose as { object: string; clip?: string; time: number });
+            if (typeof posed === 'string') return { text: posed, isError: true };
+            unpose = posed;
+          }
           const shot = await screenshot(scene, { width: (input.width as number | undefined) ?? 1024, height: (input.height as number | undefined) ?? 576 });
           const notes = [`${shot.width}×${shot.height}, through ${shot.view === 'overview' ? 'an overview (the scene has no camera)' : `the camera on ${shot.view}`}`];
+          if (input.pose) notes.push(`posed as ${(input.pose as { clip?: string }).clip ?? 'its first clip'} at ${(input.pose as { time: number }).time} s`);
           if (shot.placeholders) notes.push(`${shot.placeholders} texture${shot.placeholders > 1 ? 's' : ''} shown as placeholders (not PNG)`);
           if (ran?.report.errors.length) notes.push(`script errors while playing: ${ran.report.errors.map((e) => `${e.script}: ${e.message}`).join('; ')}`);
           return { text: notes.join('. '), image: { mediaType: 'image/png', data: base64(shot.png) } };
         } finally {
+          unpose?.();
           ran?.scene.setRunning(false);
         }
       },
