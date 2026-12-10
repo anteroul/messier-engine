@@ -1713,6 +1713,9 @@ check('Ctrl+S during Play stops and saves to a project folder', saved.folder ===
   await page.screenshot({ path: `${OUT}/ui-bridge.png` });
   await page.evaluate(() => { document.querySelector('.bridge-menu').open = false; });
   check('a call from the agent changes the open scene at once', !moved.isError && Math.abs(live - y - 3) < 1e-4, JSON.stringify({ moved, y, live }));
+  // Only the undo history keeps the step: the bridge's agent must not hold on to every change for the session.
+  const kept = await state(() => window.editor.bridge.agent.commands.length);
+  check('the bridge keeps no changes of its own', kept === 0, JSON.stringify({ kept }));
   check('the toolbar shows who is connected and what it did', chip.shown && chip.text === 'Claude Code is connected through messier mcp' && chip.calls[0] === 'set transform Torus', JSON.stringify(chip));
   const undone = await state(() => {
     const cmd = window.editor.history.undo();

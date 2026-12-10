@@ -167,6 +167,9 @@ export class EditorBridge {
       } catch (err) {
         out = { text: (err as Error)?.message ?? String(err), isError: true };
       }
+      // The agent keeps its undo steps for the assistant's "undo this reply", which the bridge has no use for: kept
+      // here, they'd hold every object a call deleted for the whole session, long after the history let go of them.
+      this.agent.commands.length = 0;
     }
     this.recent.push({ label: `${name.replace(/_/g, ' ')}${typeof input.object === 'string' ? ` ${input.object}` : ''}`, ok: !out.isError });
     if (this.recent.length > RECENT) this.recent.shift();

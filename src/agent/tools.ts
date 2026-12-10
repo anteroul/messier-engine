@@ -757,7 +757,7 @@ const writeScript: AgentTool = {
     'export default class Name extends Script { speed = 2; update(dt: number, time: number) { … } }`. Public number fields are parameters ' +
     'set per object (add_behaviour params). Hooks: awake, start, update(dt, time), fixedUpdate(dt), lateUpdate(dt), onEnable, onDisable, ' +
     'onDestroy, onCollisionEnter/Exit(collision), onTriggerEnter/Exit(other). this.object is the object; this.scene, this.find(name). ' +
-    'Only imports from \'messier\' are allowed. Source that does not compile is not kept: the errors come back, fix them and write again.',
+    'Imports come from \'messier\' and from other scripts by file name (\'./Name\'). Source that does not compile is not kept: the errors come back, fix them and write again.',
   input: object({ name: string('Script name: a class name such as PlayerController'), source: string('The whole TypeScript file') }, ['name', 'source']),
   mutates: true,
   scoped: false,
