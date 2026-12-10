@@ -20,6 +20,12 @@ Add a line under **Unreleased** with every user-visible change.
 - A warning when the browser draws WebGPU on the CPU instead of the graphics card (Chrome's SwiftShader fallback, which
   Chrome on Linux uses when Vulkan is off, or Mesa's llvmpipe), since everything then runs many times slower: a toast
   in the editor with how to turn Vulkan on, and a note players can close in built games.
+- Animation through the agent tools (the MCP server, `messier tool` and the assistant): `create_animation_clip` makes an
+  `.anim` clip (or an editable copy of a model's), `set_animation_keys` / `remove_animation_keys` key any property the
+  Timeline can (rotations in Euler degrees, linear, step or cubic with tangents), `set_animation_clip` sets labels,
+  events and the frame rate, `add_animator_clip` / `remove_animator_clip` put clips on animators, and
+  `get_animation_clip` reads any clip back. `screenshot` takes a `pose` (an animator, a clip and a time) to check a frame.
+  Clips made this way open in the Timeline like any other; in the editor, each call is an undo step.
 
 ### Changed
 

@@ -14,6 +14,7 @@ import type { Editor } from '../editor';
 import type { Command } from '../history';
 import { kindOf } from '../project';
 import type { ToolRunner } from './agent';
+import { applyPose, POSE_INPUT } from '../../agent/animationTools';
 
 /** Longest side of a screenshot sent to the model (larger ones cost more and get scaled down anyway). */
 const SHOT_SIZE = 1024;
@@ -110,6 +111,19 @@ export class EditorAgent {
       setInputActions: (actions, changes) => this.setInputActions(actions, changes),
       audioBuses: () => pm.project.audio.buses.map((b) => ({ ...b })),
       setAudioBuses: (buses, changes) => this.setAudioBuses(buses, changes),
+      animation: (id, index) => pm.prefabs.animation({ asset: id, index }),
+      createAnimation: async (clip) => {
+        // Like the timeline's ＋ Clip, the new file isn't taken back by undo: what used it is, and an unused clip is harmless.
+        const asset = await pm.createAnimationAsset(clip);
+        return { id: asset.id, name: asset.name, path: asset.path ?? null, kind: 'animation' };
+      },
+      writeAnimation: (id, clip, changes) => {
+        const asset = pm.project.getAsset(id);
+        const before = pm.animationClip(id);
+        if (!asset || !before) throw new Error(`There's no animation asset ${id}`);
+        pm.writeAnimation(asset, clip);
+        changes.custom(() => pm.writeAnimation(asset, clip), () => pm.writeAnimation(asset, before));
+      },
     };
   }
 
@@ -246,19 +260,35 @@ export class EditorAgent {
       name: 'screenshot',
       description:
         "Takes a picture of the scene to check how it looks: through the editor's view (view: editor, what the user sees, with the grid) " +
-        "or through the game's camera (view: camera, what a player sees). Use it when the look matters, not after every change.",
-      input: object({ view: string('editor (default) or camera', ['editor', 'camera']) }),
+        "or through the game's camera (view: camera, what a player sees). With pose, an animator is posed at a time of one of its clips, " +
+        'to check an animation frame by frame. Use it when the look matters, not after every change.',
+      input: object({ view: string('editor (default) or camera', ['editor', 'camera']), pose: POSE_INPUT }),
       mutates: false,
       scoped: true,
       run: async (input) => {
-        const shot = await this.capture(input.view === 'camera' ? 'camera' : 'editor');
-        return { text: `${shot.width}×${shot.height} JPEG ${shot.what}`, image: { mediaType: 'image/jpeg', data: shot.data } };
+        const p = input.pose as { object: string; clip?: string; time: number } | undefined;
+        let problem = '';
+        const pose = p
+          ? () => {
+              const posed = applyPose(this.editor.scene, p);
+              if (typeof posed === 'string') problem = posed;
+              return typeof posed === 'string' ? null : posed;
+            }
+          : undefined;
+        const shot = await this.capture(input.view === 'camera' ? 'camera' : 'editor', pose);
+        if (problem) return { text: problem, isError: true };
+        const posed = p ? `, posed as ${p.clip ?? 'its first clip'} at ${p.time} s` : '';
+        return { text: `${shot.width}×${shot.height} JPEG ${shot.what}${posed}`, image: { mediaType: 'image/jpeg', data: shot.data } };
       },
     };
   }
 
-  /** Renders the scene offscreen (without gizmos and helpers) and encodes it as a JPEG. */
-  async capture(view: 'editor' | 'camera'): Promise<{ data: string; width: number; height: number; what: string }> {
+  /**
+   * Renders the scene offscreen (without gizmos and helpers) and encodes it as a JPEG. `pose` changes the scene for the
+   * picture only: it runs right before the frame is recorded (which happens before renderToPixels first awaits) and
+   * what it returns right after, so no editor frame sees it.
+   */
+  async capture(view: 'editor' | 'camera', pose?: () => (() => void) | null): Promise<{ data: string; width: number; height: number; what: string }> {
     const ed = this.editor;
     const renderer = ed.engine.renderer;
     const canvas = renderer.canvas;
@@ -287,8 +317,23 @@ export class EditorAgent {
       });
       what = "from the editor's view";
     }
-    ed.scene.updateMatrices();
-    const px = await renderer.renderToPixels(ed.scene, camera, width, height, { grid: view === 'editor' && ed.engine.showGrid });
+    const render = () => {
+      ed.scene.updateMatrices();
+      return renderer.renderToPixels(ed.scene, camera, width, height, { grid: view === 'editor' && ed.engine.showGrid });
+    };
+    // A pose replaces a timeline preview for the picture: the timeline steps aside and previews again afterwards.
+    const pending = pose
+      ? ed.withRestPose(() => {
+          const unpose = pose();
+          try {
+            return render();
+          } finally {
+            unpose?.();
+            ed.scene.updateMatrices();
+          }
+        })
+      : render();
+    const px = await pending;
     for (let i = 3; i < px.length; i += 4) px[i] = 255;
     const out = document.createElement('canvas');
     out.width = width;
@@ -303,7 +348,7 @@ export class EditorAgent {
 
 /** A short undo label: the tool and what it acted on. */
 function label(tool: AgentTool, input: Json): string {
-  const target = input.object ?? input.name ?? (Array.isArray(input.objects) ? input.objects.join(', ') : '') ?? '';
+  const target = input.object ?? input.name ?? input.clip ?? (Array.isArray(input.objects) ? input.objects.join(', ') : '') ?? '';
   const words = tool.name.replace(/_/g, ' ');
   return target ? `${words} ${String(target)}`.slice(0, 80) : words;
 }

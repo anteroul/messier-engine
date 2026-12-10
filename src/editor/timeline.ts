@@ -5,7 +5,7 @@
 // Play) goes through suspend(), which puts the rest pose back for the duration.
 //
 // Only .anim clips can be edited ("Make editable" copies a model's clip into one). Every edit builds a new clip from
-// an EditClip (clipEditing.ts), writes it to the asset and is one undo step.
+// an EditClip (src/agent/clipEditing.ts), writes it to the asset and is one undo step.
 //
 // Record mode keys what changes: after each preview it remembers every animatable value under the animator, and once
 // values have differed from that for a moment (and no pointer is held), it keys them at the playhead. Inspector
@@ -38,7 +38,7 @@ import {
 import { ContextMenu, type MenuEntry } from './contextMenu';
 import {
   copyKeys, findChannel, fromEdit, keyTime, moveKeys, pasteKeys, removeKeys, setInterpolation, setKey, snapTime, toEdit, type CopiedKey, type EditClip, type KeyRef,
-} from './clipEditing';
+} from '../agent/clipEditing';
 import { captureOnion, drawOnion, movedShapes, type OnionShape } from './onionSkin';
 import { el } from './ui';
 import type { Editor } from './editor';

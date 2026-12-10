@@ -1,12 +1,19 @@
 // A project folder opened for agents (the MCP server, `messier tool`): loads it like the editor does, keeps it in sync
 // with the files (anything changed outside is read again before the next call), and runs agent tools on its scenes,
 // saving a scene after a tool changed it. Engine-only: the Node side supplies the folder and the type checker.
+import type { AnimationClip } from '../engine/animation';
+import { ANIM_EXTENSION, encodeAnimationClip } from '../engine/animFile';
+import { Animator } from '../engine/animator';
 import { AudioSource } from '../engine/audioSource';
 import type { AudioClip } from '../engine/audioClip';
 import type { Texture } from '../engine/material';
 import type { Mesh } from '../engine/mesh';
-import { isPrefabAsset, type Project, type ProjectResources, type ProjectScene } from '../engine/project';
-import { ASSETS_DIR, PROJECT_MANIFEST, assetKind, joinPath, loadProjectFolder, manifestText, scriptPath, sceneText, snapshotFolder, type FolderIO, type FolderSnapshot } from '../engine/projectFolder';
+import { newAssetId } from '../engine/loaders';
+import { isPrefabAsset, type Asset, type Project, type ProjectResources, type ProjectScene } from '../engine/project';
+import {
+  ASSETS_DIR, PROJECT_MANIFEST, assetKind, joinPath, loadProjectFolder, manifestText, metaPath, metaText, safeFileName, scriptPath, sceneText, snapshotFolder,
+  type FolderIO, type FolderSnapshot,
+} from '../engine/projectFolder';
 import { DEFAULT_ACTIONS, copyAction, type InputAction } from '../engine/inputActions';
 import type { BusSettings } from '../engine/audioBus';
 import type { ChangeSet } from '../agent/changes';
@@ -47,6 +54,8 @@ export class ProjectSession {
   private snapshot: FolderSnapshot | null = null;
   /** A tool changed what project.json holds (the input actions): it's written when the call succeeds. */
   private manifestChanged = false;
+  /** Asset files a tool wrote (.anim clips and their .meta), by path: written when the call succeeds. */
+  private readonly pendingFiles = new Map<string, string>();
   private readonly scenes = new Map<string, LoadedScene>();
   /** Type-check problems by script path, from the last write_script. */
   private readonly typeProblems = new Map<string, ScriptProblem[]>();
@@ -159,6 +168,14 @@ export class ProjectSession {
           await this.noteWrites();
         }
       }
+      if (this.pendingFiles.size) {
+        const files = [...this.pendingFiles];
+        this.pendingFiles.clear();
+        if (!output.isError) {
+          for (const [path, text] of files) await this.io.write(path, text);
+          await this.noteWrites();
+        }
+      }
       if (!output.isError && !changes.empty && tool.scoped) {
         const warnings = await this.saveScene(entry, loaded.scene);
         if (warnings.length) return { ...output, text: `${output.text}\nSaved with warnings: ${warnings.join('; ')}` };
@@ -193,7 +210,61 @@ export class ProjectSession {
       setInputActions: (actions, changes) => session.setInputActions(actions, changes),
       audioBuses: () => session.project.audio.buses.map((b) => ({ ...b })),
       setAudioBuses: (buses, changes) => session.setAudioBuses(buses, changes),
+      animation: (id, index) => res.animation({ asset: id, index }),
+      createAnimation: (clip, changes) => Promise.resolve(session.createAnimation(clip, changes)),
+      writeAnimation: (id, clip, changes) => session.writeAnimation(id, clip, changes),
     };
+  }
+
+  /** A new .anim asset for `clip` at assets/<clip name>.anim (made unique). Its files are written when the call succeeds. */
+  private createAnimation(clip: AnimationClip, changes: ChangeSet): AssetInfo {
+    const taken = new Set(this.project.assets.map((a) => (a.path ?? '').toLowerCase()));
+    const base = safeFileName(clip.name) || 'Animation';
+    let stem = base;
+    for (let i = 2; taken.has(`${stem}${ANIM_EXTENSION}`.toLowerCase()); i++) stem = `${base} ${i}`;
+    const file = `${stem}${ANIM_EXTENSION}`;
+    const text = encodeAnimationClip(clip);
+    const asset: Asset = { id: newAssetId(), name: stem, path: file, files: [{ name: file, bytes: new TextEncoder().encode(text) }] };
+    const path = joinPath(ASSETS_DIR, file);
+    clip.ref = { asset: asset.id, index: 0 };
+    const add = () => {
+      this.project.assets.push(asset);
+      this.resources.register(asset.id, { meshes: [], textures: [], animations: [clip] });
+      this.pendingFiles.set(path, text);
+      this.pendingFiles.set(metaPath(path), metaText(asset.id));
+    };
+    const remove = () => {
+      this.project.assets = this.project.assets.filter((a) => a !== asset);
+      this.resources.forget(asset.id);
+      this.pendingFiles.delete(path);
+      this.pendingFiles.delete(metaPath(path));
+    };
+    add();
+    changes.custom(add, remove);
+    return { id: asset.id, name: asset.name, path: file, kind: 'animation' };
+  }
+
+  /** Replaces an .anim asset's clip: its file (when the call succeeds), and the clip in every loaded scene's animators. */
+  private writeAnimation(id: string, clip: AnimationClip, changes: ChangeSet): void {
+    const asset = this.project.getAsset(id);
+    if (!asset?.path) throw new Error(`There's no animation asset ${id}`);
+    const before = this.resources.animation({ asset: id, index: 0 });
+    const path = joinPath(ASSETS_DIR, asset.path);
+    const apply = (c: AnimationClip | null) => {
+      if (!c) return;
+      const text = encodeAnimationClip(c);
+      asset.files[0] = { name: asset.files[0].name, bytes: new TextEncoder().encode(text) };
+      c.ref = { asset: id, index: 0 };
+      this.resources.register(id, { meshes: [], textures: [], animations: [c] });
+      for (const { scene } of this.scenes.values()) {
+        scene.traverse((o) => {
+          for (const a of o.getComponents(Animator)) a.clips = a.clips.map((x) => (x.ref && 'asset' in x.ref && x.ref.asset === id ? c : x));
+        });
+      }
+      this.pendingFiles.set(path, text);
+    };
+    apply(clip);
+    changes.custom(() => apply(clip), () => apply(before));
   }
 
   private setAudioBuses(buses: BusSettings[], changes: ChangeSet): void {

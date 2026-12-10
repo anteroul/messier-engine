@@ -249,7 +249,7 @@ Engine.step(dt)                         src/engine/engine.ts
   events each playback passed and dispatches them after the pose is written. `.anim` assets (`animFile.ts`, kind
   `'animation'`) are one clip each, saved as `{ asset, index: 0 }`. `Animator.preview()` / `endPreview()` pose a clip
   in edit mode and put the rest pose back: end a preview before anything serializes the scene. The editor's
-  timeline panel (`src/editor/timeline.ts`, edits in `clipEditing.ts`, ghosts in `onionSkin.ts`) is the only previewer; code that keeps or
+  timeline panel (`src/editor/timeline.ts`, edits in `src/agent/clipEditing.ts`, ghosts in `onionSkin.ts`) is the only previewer; code that keeps or
   copies scene objects goes through `Editor.withRestPose(fn)`. The inspector marks animated rows by matching section
   titles and row labels against `ANIMATED_ROWS` in `inspector.ts`, so a new animatable inspector row goes there too.
 - **Game UI** (`gameUI.ts`): the widgets (`Button`, `Toggle`, `Slider`, `VirtualStick`) are `Widget2D`s, 2D renderers
@@ -744,8 +744,12 @@ frame changes.
 changes nothing), `fields.ts` (what each component's `set_…` tool takes: keep it in step with the engine's `*_FIELDS`
 lists; `tests/unit/agent.test.ts` fails otherwise), `describe.ts` (paths like `Player/Body`, `Cube[1]`, `#id`),
 `inputTools.ts` (the project's input actions, through `AgentHost.inputActions`/`setInputActions`), `audioTools.ts` (its
-mixer buses, `audioBuses`/`setAudioBuses`) and `navigationTools.ts` (`bake_nav_mesh`, `find_path`: read-only, on the
-host's scene). `src/cli/session.ts` runs them on a project folder (saving a changed scene, refusing to save one whose
+mixer buses, `audioBuses`/`setAudioBuses`), `navigationTools.ts` (`bake_nav_mesh`, `find_path`: read-only, on the
+host's scene) and `animationTools.ts` (`.anim` clips and animators: an edit builds a new clip with `clipEditing.ts`, which
+the timeline shares, and hands it to `AgentHost.writeAnimation`, which writes the file and swaps it into the animators;
+`createAnimation` adds the asset; the editor doesn't undo an asset's creation, as with the timeline's ＋ Clip). Tool
+modules import only types from `tools.ts`, which lists them all; `ToolError` and `findAsset` live in `lookup.ts`, so a
+module that needs them at run time doesn't make an import cycle. `src/cli/session.ts` runs them on a project folder (saving a changed scene, refusing to save one whose
 references didn't load unless `force`), `mcp.ts` speaks the protocol (stdout carries only JSON-RPC; scripts/messier.mjs
 sends the console to stderr). The editor bridge (`docs/design/editor-bridge.md`) lets `messier mcp` run scene tools in
 an open editor: `scripts/bridge-server.mjs` serves HTTP on 127.0.0.1 and announces itself in the folder's

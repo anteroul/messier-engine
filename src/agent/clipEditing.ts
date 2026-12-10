@@ -1,8 +1,9 @@
-// Edits to an animation clip, for the timeline panel. AnimationClip is immutable (typed arrays, a duration fixed at
-// construction), so an edit works on an EditClip (plain arrays), and the panel builds a new clip and .anim text from
-// it. No DOM here: tests/unit/clip-editing.test.ts runs these under Node.
+// Edits to an animation clip, for the editor's timeline panel and the agents' animation tools (animationTools.ts).
+// AnimationClip is immutable (typed arrays, a duration fixed at construction), so an edit works on an EditClip (plain
+// arrays), and the caller builds a new clip and .anim text from it. No DOM here: tests/unit/clip-editing.test.ts runs
+// these under Node.
 
-import { AnimationClip, channelWidth, type AnimationEvent, type AnimationLabel, type Interpolation } from '../engine';
+import { AnimationClip, channelWidth, type AnimationEvent, type AnimationLabel, type Interpolation } from '../engine/animation';
 
 export interface EditChannel {
   path: string;

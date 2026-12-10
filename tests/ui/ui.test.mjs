@@ -1726,6 +1726,37 @@ check('Ctrl+S during Play stops and saves to a project folder', saved.folder ===
   const flushed = await bridge.link.request({ type: 'flush' });
   check('a flush writes what the editor has', flushed.text === 'written', JSON.stringify(flushed));
 
+  // Animation tools run in the editor too: a new .anim clip on the Torus, keyed, each call one undo step.
+  const made = await bridge.link.request({ type: 'call', tool: 'create_animation_clip', input: { name: 'Spin', object: 'Torus' }, client: 'Claude Code' });
+  const keyed = await bridge.link.request({
+    type: 'call', tool: 'set_animation_keys', client: 'Claude Code',
+    input: { clip: 'Spin', path: '', property: 'rotation', keys: [{ time: 0, value: [0, 0, 0] }, { time: 1, value: [0, 180, 0] }] },
+  });
+  const anim = await state(() => {
+    const animator = window.engine.scene.findByName('Torus').components.find((c) => Array.isArray(c.clips));
+    const clip = animator?.clips.find((c) => c.name === 'Spin');
+    return { asset: window.editor.project.project.assets.some((a) => a.path === 'Spin.anim'), channels: clip?.channels.length };
+  });
+  check('the agent makes and keys a clip in the editor', !made.isError && !keyed.isError && anim.asset && anim.channels === 1, JSON.stringify({ made, keyed, anim }));
+  const rotBefore = await state(() => [...window.engine.scene.findByName('Torus').transform.rotation]);
+  const shot = await state(async () => {
+    const tool = window.editor.bridge.agent.tools(true).find((t) => t.name === 'screenshot');
+    const out = await tool.run({ pose: { object: 'Torus', clip: 'Spin', time: 0.5 } });
+    return { text: out.text, isError: !!out.isError, image: !!out.image, rotation: [...window.engine.scene.findByName('Torus').transform.rotation] };
+  });
+  check('a screenshot can pose the clip and leaves the scene as it was', !shot.isError && shot.image && shot.text.includes('posed as Spin') && shot.rotation.every((v, i) => Math.abs(v - rotBefore[i]) < 1e-6), JSON.stringify({ shot, rotBefore }));
+  const undoneKeys = await state(() => {
+    const label = window.editor.history.undo()?.label;
+    const animator = window.engine.scene.findByName('Torus').components.find((c) => Array.isArray(c.clips));
+    return { label, channels: animator?.clips.find((c) => c.name === 'Spin')?.channels.length };
+  });
+  check('undo takes the keys back', undoneKeys.label === 'Claude Code: set animation keys Spin' && undoneKeys.channels === 0, JSON.stringify(undoneKeys));
+  const undoneClip = await state(() => {
+    const label = window.editor.history.undo()?.label;
+    return { label, animator: window.engine.scene.findByName('Torus').components.some((c) => Array.isArray(c.clips)) };
+  });
+  check('and then the clip on the Torus', undoneClip.label === 'Claude Code: create animation clip Torus' && !undoneClip.animator, JSON.stringify(undoneClip));
+
   await page.evaluate(() => document.getElementById('gpu-canvas').focus());
   await page.keyboard.press('KeyP');
   await sleep(300);

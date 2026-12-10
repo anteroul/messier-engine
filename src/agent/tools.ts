@@ -1,3 +1,4 @@
+import type { AnimationClip } from '../engine/animation';
 import { BEHAVIOURS, createBehaviour, type Behaviour } from '../engine/behaviours';
 import { AudioClip } from '../engine/audioClip';
 import type { Component } from '../engine/component';
@@ -14,6 +15,8 @@ import { Script } from '../engine/scripting';
 import { SFX_PRESETS, type SfxPresetName } from '../engine/sfx';
 import { Shape2D } from '../engine/shapes2d';
 import { ChangeSet } from './changes';
+import { ToolError, fail, findAsset } from './lookup';
+import { ANIMATION_TOOLS } from './animationTools';
 import { describeBehaviour, describeObject, describeScene, findObject, findObjects, objectRef, round } from './describe';
 import { COMPONENTS, fieldsSchema, POST_SPEC, SCENE_FIELDS, SKY_SPEC, type ComponentSpec, type FieldSpec } from './fields';
 import { INPUT_TOOLS } from './inputTools';
@@ -26,6 +29,8 @@ import { array, boolean, integer, number, object, string, tuple, validate, type 
 // host and records every change in a ChangeSet, so a call that fails part way is rolled back.
 
 export type Json = Record<string, unknown>;
+
+export { ToolError, findAsset };
 
 /** Where tools run: the editor (live scene, undo history) or a project folder (the command line and MCP). */
 export type HostKind = 'editor' | 'project';
@@ -84,6 +89,12 @@ export interface AgentHost {
   audioBuses(): BusSettings[];
   /** Replaces the project's mixer buses, kept with the project and heard at once. Recorded in `changes`. */
   setAudioBuses(buses: BusSettings[], changes: ChangeSet): void;
+  /** A loaded animation clip: an .anim asset's (index 0) or a model's n-th. */
+  animation(assetId: string, index: number): AnimationClip | null;
+  /** Adds an .anim asset holding `clip`, its file named after the clip (made unique); the clip gets the asset's ref. */
+  createAnimation(clip: AnimationClip, changes: ChangeSet): Promise<AssetInfo>;
+  /** Replaces an .anim asset's clip, in its file and in every animator using it. Recorded in `changes`. */
+  writeAnimation(assetId: string, clip: AnimationClip, changes: ChangeSet): void;
 }
 
 export interface ToolContext {
@@ -119,8 +130,6 @@ export interface AgentTool {
   run(input: Json, ctx: ToolContext): ToolOutput | Promise<ToolOutput>;
 }
 
-/** A mistake the model can fix: reported to it as the tool's error. */
-export class ToolError extends Error {}
 
 /** What the model gets back from a tool call: the output, and the changes it made (empty after an error). */
 export interface ToolCallResult {
@@ -148,9 +157,6 @@ export async function runTool(tool: AgentTool, input: unknown, host: AgentHost):
 }
 
 const json = (v: unknown): ToolOutput => ({ text: JSON.stringify(v) });
-const fail = (message: string): never => {
-  throw new ToolError(message);
-};
 
 // ---- inputs shared by several tools
 
@@ -170,22 +176,6 @@ function target(ctx: ToolContext, ref: unknown): GameObject {
 /** The parent named by `ref` ('' or absent: the scene's top level). */
 function parentOf(ctx: ToolContext, ref: unknown): GameObject {
   return typeof ref === 'string' && ref.trim() ? target(ctx, ref) : ctx.host.scene.root;
-}
-
-/** An asset by id, path under assets/ (with or without its extension) or name. */
-export function findAsset(host: AgentHost, key: string, kinds?: readonly AssetKind[]): AssetInfo {
-  const k = key.trim().replace(/^assets\//, '');
-  const all = host.assets().filter((a) => !kinds || kinds.includes(a.kind));
-  const strip = (p: string) => p.replace(/\.[^./]+$/, '');
-  const found =
-    all.find((a) => a.id === k) ??
-    all.find((a) => a.path === k) ??
-    all.find((a) => a.path !== null && strip(a.path) === k) ??
-    all.filter((a) => a.name === k).at(0);
-  if (found) return found;
-  const what = kinds ? kinds.join(' or ') : 'asset';
-  const names = all.slice(0, 30).map((a) => a.path ?? a.name);
-  return fail(`There's no ${what} "${key}". ${names.length ? `Available: ${names.join(', ')}${all.length > 30 ? ', …' : ''}` : `The project has no ${what} assets`}.`);
 }
 
 function textureOf(ctx: ToolContext, key: string): Texture | null {
@@ -854,4 +844,5 @@ export const SCENE_TOOLS: readonly AgentTool[] = [
   ...INPUT_TOOLS,
   ...AUDIO_TOOLS,
   ...NAVIGATION_TOOLS,
+  ...ANIMATION_TOOLS,
 ];
