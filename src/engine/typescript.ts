@@ -203,9 +203,18 @@ export interface ModuleImport {
   start: number;
 }
 
+export interface ModuleExport {
+  /** The binding in the module's code. */
+  local: string;
+  /** The name importers see. */
+  exported: string;
+}
+
 export interface StripResult {
   code: string;
   imports: ModuleImport[];
+  /** Named exports (module mode; the default export is `defaultExport`). */
+  exports: ModuleExport[];
   /**
    * How the default export is reached after the rewrite: the declared name of
    * `export default class Foo`, or `__default` for `export default <expr>`.
@@ -245,6 +254,7 @@ class Stripper {
   private p = 0;
   private readonly out: string[];
   private readonly imports: ModuleImport[] = [];
+  private readonly exports: ModuleExport[] = [];
   private defaultExport: string | null = null;
   private readonly privateMembers = new Set<string>();
 
@@ -258,7 +268,7 @@ class Stripper {
 
   run(): StripResult {
     this.statements(null);
-    return { code: this.out.join(''), imports: this.imports, defaultExport: this.defaultExport, privateMembers: this.privateMembers };
+    return { code: this.out.join(''), imports: this.imports, exports: this.exports, defaultExport: this.defaultExport, privateMembers: this.privateMembers };
   }
 
   // ---------------------------------------------------------------- helpers
@@ -601,15 +611,21 @@ class Stripper {
             if (this.eat('as')) this.next();
             this.eat(',');
             this.blankFrom(specStart);
-          } else this.next();
+          } else {
+            const local = this.next().value;
+            const exported = this.eat('as') ? this.next().value : local;
+            this.addExport(local, exported);
+            if (!this.is('}')) this.expect(',');
+          }
         }
         this.expect('}');
       } else {
         this.next();
         if (this.eat('as')) this.next();
       }
-      if (this.eat('from')) {
+      if (this.is('from')) {
         if (this.options.module) this.error("Scripts can't re-export modules");
+        this.next();
         this.next();
       }
       this.eat(';');
@@ -656,8 +672,45 @@ class Stripper {
       if (erased || this.options.module) this.blank(exp.start, exp.end);
       return;
     }
-    if (this.options.module) this.blank(exp.start, exp.end);
+    if (!this.options.module) return this.statement();
+    this.blank(exp.start, exp.end);
+    const declared = this.declaredName();
+    const first = this.t;
     this.statement();
+    if (declared) this.addExport(declared, declared);
+    else if (this.is('const', first) || this.is('let', first) || this.is('var', first)) {
+      for (const name of this.boundNames(first.start, this.toks[this.p - 1].end)) this.addExport(name, name);
+    }
+  }
+
+  private addExport(local: string, exported: string): void {
+    if (!this.options.module) return;
+    if (exported === 'default') this.defaultExport = local;
+    else if (!this.exports.some((e) => e.exported === exported)) this.exports.push({ local, exported });
+  }
+
+  /** Names a `const`/`let`/`var` declaration in [start, end) declares, read from the type-stripped output. */
+  private boundNames(start: number, end: number): string[] {
+    const code = this.out.slice(start, end).join('');
+    const toks = tokenize(code).filter((t) => t.kind !== 'comment' && t.kind !== 'eof');
+    const names: string[] = [];
+    let depth = 0;
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i];
+      if (t.kind === 'punct' && (t.value === '(' || t.value === '[' || t.value === '{')) depth++;
+      else if (t.kind === 'punct' && (t.value === ')' || t.value === ']' || t.value === '}')) depth--;
+      else if (t.kind === 'template') depth += (t.value.endsWith('${') ? 1 : 0) - (t.value.startsWith('}') ? 1 : 0);
+      if (depth !== 0 || !(i === 0 || (t.kind === 'punct' && t.value === ','))) continue;
+      const name = toks[i + 1];
+      if (!name) break;
+      if (name.kind !== 'ident' && name.kind !== 'keyword') this.error("Scripts can't export destructured variables; export each name on its own", this.tokenAt(start + name.start));
+      names.push(name.value);
+    }
+    return names;
+  }
+
+  private tokenAt(offset: number): Token {
+    return this.toks.find((t) => t.start >= offset) ?? this.t;
   }
 
   /** For `export default <decl>`: the class/function name, '' if anonymous, undefined if an expression. */

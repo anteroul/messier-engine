@@ -39,6 +39,8 @@ export interface Asset {
   files: MemoryFile[];
   /** Where it lives under assets/ in a project folder (set by the folder format; not part of the packed form). */
   path?: string;
+  /** A sound file that streams as it plays instead of being decoded whole when it loads (long music). */
+  stream?: boolean;
 }
 
 export interface ProjectScene {
@@ -65,6 +67,7 @@ interface AssetEntry {
   name: string;
   /** Its place under assets/ in a project folder, so a browser copy saved to a folder keeps the layout. */
   path?: string;
+  stream?: boolean;
   files: { name: string; offset?: number; length: number }[];
 }
 
@@ -216,6 +219,7 @@ export class Project {
         id: a.id,
         name: a.name,
         ...(a.path ? { path: a.path } : {}),
+        ...(a.stream ? { stream: true } : {}),
         files: a.files.map((f) => ({ name: f.name, length: f.bytes.byteLength })),
       })),
     };
@@ -319,7 +323,9 @@ export class Project {
         }
         files.push({ name: f.name, bytes });
       }
-      if (files.length) p.assets.push({ id: entry.id, name: entry.name, ...(typeof a.path === 'string' && a.path ? { path: a.path } : {}), files });
+      if (files.length) {
+        p.assets.push({ id: entry.id, name: entry.name, ...(typeof a.path === 'string' && a.path ? { path: a.path } : {}), ...(a.stream === true ? { stream: true } : {}), files });
+      }
     }
     return p;
   }
@@ -382,7 +388,7 @@ export class ProjectResources implements SceneResources, PrefabSource {
     const [main, ...companions] = asset.files;
     try {
       if (isAudioFile(main.name)) {
-        const clip = await loadAudioClip(main.name, main.bytes.slice().buffer);
+        const clip = await loadAudioClip(main.name, main.bytes.slice().buffer, !!asset.stream);
         clip.ref = { asset: assetId, index: 0 };
         this.clips.set(assetId, clip);
       } else if (isImageFile(main.name)) {

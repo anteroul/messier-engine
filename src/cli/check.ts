@@ -78,11 +78,10 @@ export async function checkProject(folder: FolderIO, options: CheckOptions = {})
 
   const scripts = new ScriptLibrary();
   scripts.locateSyntaxError = options.locateSyntaxError ?? null;
-  for (const { name, source } of project.scripts) {
-    const asset = scripts.add(new ScriptAsset(name, source));
-    if (asset.compile()) continue;
+  for (const { name, source } of project.scripts) scripts.add(new ScriptAsset(name, source));
+  for (const asset of scripts.compileAll()) {
     for (const d of asset.diagnostics) {
-      diagnostics.push({ severity: 'error', source: 'compile', file: scriptPath(name), message: d.message, ...(d.line ? { line: d.line, column: d.column } : {}) });
+      diagnostics.push({ severity: 'error', source: 'compile', file: scriptPath(asset.name), message: d.message, ...(d.line ? { line: d.line, column: d.column } : {}) });
     }
   }
   if (options.typecheck && project.scripts.length) {

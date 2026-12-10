@@ -61,7 +61,9 @@ real-time scene editor. What changed in each version: [CHANGELOG.md](CHANGELOG.m
   `.mp3`, `.ogg`…, saved inside the project) or sound effects from a built-in
   synthesizer (lasers, coins, explosions, from a few parameters, no files), in
   2D or positioned in 3D relative to the camera, through the Web Audio API. A mixer routes sounds through named
-  buses (music, sfx…), each with its own volume, mute, solo, low-pass filter and fades.
+  buses (music, sfx…), each with its own volume, mute, solo, low-pass filter and fades. Long music can
+  stream as it plays instead of being decoded into memory when it loads (right-click the sound in the
+  Assets panel → **Stream**).
 - **Scene loading and streaming**: scenes load asynchronously with progress (built games show a bar), can be
   preloaded while another plays, and can be streamed into the running one: `sceneManager.loadAdditive()` or a
   `SceneStreamer` that brings a chunk of a big level in as the player comes near and takes it away behind them.
@@ -302,7 +304,9 @@ If WebGPU isn't available, the viewport shows an explanation instead of the scen
   multi-file assets, select or drop the `.gltf`/`.obj` *together with* its
   `.bin`, `.mtl` and texture files. Very large or very small models are rescaled
   to about 3 m and placed on the ground. Sound files (`.wav`, `.mp3`, `.ogg`,
-  `.flac`, `.m4a`) become an object with an *Audio Source* playing them. A model
+  `.flac`, `.m4a`) become an object with an *Audio Source* playing them; for long
+  music, turn on **Stream** in the sound's right-click menu in the Assets panel
+  (saved in its `.meta`), so it isn't decoded whole into memory. A model
   with animations gets an *Animator* on its root that plays its first clip in
   Play mode; pick another *Clip* or change *Speed* and *Loop* there. *Root motion*
   makes a walk cycle move the object instead of its root bone (*Root bone*
@@ -498,6 +502,10 @@ export default class Hover extends Script {
   did. Scripts can create and destroy objects (`GameObject.instantiate`,
   `GameObject.destroy`), add components and use typed `Signal`s; see
   [docs/scripting.md](docs/scripting.md).
+- Scripts import each other by file name: `import { clamp01 } from './MathUtil'`
+  or `import Enemy from './Enemy'` (a script's default export is its class). A
+  script without a default export is a module of shared code and isn't offered as
+  a component. Changing a script recompiles the scripts that import it.
 - Scripts compile while you type. Errors are underlined in the editor, listed
   under *Problems* and counted on the Scripts tab. Runtime errors are mapped
   back to the source line, and the throwing behaviour pauses until the script
@@ -861,12 +869,20 @@ The tests need a working Vulkan driver. On NixOS that means
 - **Skies:** panoramas are 8-bit images (no `.hdr`/`.exr`), so *Brightness*
   stands in for real sky radiance. Nothing occludes the sky light, so it
   reaches inside closed rooms too.
-- **Audio:** no music streaming (sound files are decoded whole into memory),
-  reverb or doppler; the only effect is a bus's low-pass filter. Up to 32 sounds play at once; another
+- **Audio:** no reverb or doppler; the only effect is a bus's low-pass filter.
+  Sound files are decoded whole into memory unless they stream (**Stream**). A
+  streamed sound may start a moment late while it buffers, can't be played
+  faster than 16× or slower than 1/16×, and its length is 0 until the browser
+  has read the file's header. Up to 32 sounds play at once; another
   one-shot replaces the oldest. Sound is silent until the first click or key
   press on the page, as browsers require.
-- **Scripts:** scripts run on the main thread, so an infinite loop freezes the
-  page. Scripts can only import from `'messier'` (not from each other).
+- **Scripts:** the Scripts tab has no type checking or autocompletion (open the
+  project folder in an editor such as VS Code for that, or run `messier check`).
+  Scripts run on the main thread, so an infinite loop freezes the page. Scripts
+  import only from `'messier'` and from each other (`'./Name'`): no npm packages.
+  Two scripts can't import values from each other (a cycle); one side can only
+  import types (`import type`). An imported `let` that the exporting script
+  reassigns later keeps the value it had when the importer compiled.
 - **Editor:** material and light edits aren't part of undo.
 
 ## License

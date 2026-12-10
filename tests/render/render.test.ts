@@ -287,8 +287,8 @@ export default class extends Base { k = helper(K) * (M.DEG2RAD > 0 ? 1 : 0); }
   check(
     'script rejects bad modules',
     bad(`import { Nope } from 'messier';`).includes("'Nope' is not exported") &&
-      bad(`import { x } from 'fs';`).includes('only import') &&
-      bad(`const a = 1;`).includes('export default') &&
+      bad(`import { x } from 'fs';`).includes("another script ('./Name')") &&
+      bad(`const a = 1;`) === 'none' &&
       bad(`export default class A {}`).includes('extends Script'),
   );
 }

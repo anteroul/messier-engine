@@ -123,15 +123,21 @@ export function manifestText(project: Project): string {
   )}\n`;
 }
 
-export function metaText(id: string): string {
-  return `${JSON.stringify({ id, format: META_FORMAT }, null, 2)}\n`;
+/** An asset's .meta file: its id, and its import settings (`stream`: a sound file streams as it plays). */
+export function metaText(id: string, settings: Pick<Asset, 'stream'> = {}): string {
+  return `${JSON.stringify({ id, format: META_FORMAT, ...(settings.stream ? { stream: true } : {}) }, null, 2)}\n`;
 }
 
 /** The id in an asset's .meta file, or null when it has none (or it can't be read). */
 export async function readMeta(io: FolderIO, assetPath: string): Promise<string | null> {
+  return (await readAssetMeta(io, assetPath))?.id ?? null;
+}
+
+/** What an asset's .meta file holds, or null when it has no id (or it can't be read). */
+export async function readAssetMeta(io: FolderIO, assetPath: string): Promise<{ id: string; stream: boolean } | null> {
   try {
     const json: unknown = JSON.parse(text(await io.read(metaPath(assetPath))));
-    return isObject(json) && typeof json.id === 'string' && json.id ? json.id : null;
+    return isObject(json) && typeof json.id === 'string' && json.id ? { id: json.id, stream: json.stream === true } : null;
   } catch {
     return null;
   }
@@ -209,7 +215,8 @@ export async function readScene(io: FolderIO, path: string): Promise<ProjectScen
  */
 export async function importAssetFile(io: FolderIO, path: string, project: Project, resources: ProjectResources, warnings: string[] = []): Promise<Asset> {
   const relative = path.slice(ASSETS_DIR.length + 1);
-  let id = await readMeta(io, path);
+  const meta = await readAssetMeta(io, path);
+  let id = meta?.id ?? null;
   const clash = id ? project.getAsset(id) : null;
   if (clash && clash.path !== relative) {
     // A copied file brought its original's .meta along: the copy is a different asset.
@@ -222,6 +229,7 @@ export async function importAssetFile(io: FolderIO, path: string, project: Proje
   }
   const bytes = await io.read(path);
   const asset: Asset = { id, name: fileStem(path), path: relative, files: [{ name: fileName(path), bytes }] };
+  if (meta?.id === id && meta.stream && assetKind(path) === 'sound') asset.stream = true;
   const existing = project.assets.findIndex((a) => a.id === id || a.path === relative);
   if (existing >= 0) project.assets.splice(existing, 1, asset);
   else project.assets.push(asset);
@@ -301,7 +309,7 @@ export async function writeProjectFolder(io: FolderIO, project: Project): Promis
     const dir = dirName(path);
     out.assets.push({ ...a, path, files: a.files.map((f) => ({ ...f })) });
     await io.write(joinPath(ASSETS_DIR, path), main.bytes);
-    await io.write(metaPath(joinPath(ASSETS_DIR, path)), metaText(a.id));
+    await io.write(metaPath(joinPath(ASSETS_DIR, path)), metaText(a.id, a));
     for (const [i, f] of companions.entries()) {
       const p = joinPath(ASSETS_DIR, dir, f.name);
       if (usedAssets.has(p.slice(ASSETS_DIR.length + 1).toLowerCase())) continue;

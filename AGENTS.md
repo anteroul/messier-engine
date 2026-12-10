@@ -167,7 +167,14 @@ Engine.step(dt)                         src/engine/engine.ts
   instance, and every successful compile hot-swaps live instances in place
   (`Script._hotSwap`). The prototype changes, so registry and dispatch-list
   membership is redone. Before an asset first compiles, its instances are
-  plain `Script` placeholders. `compile()` runs `stripTypes()`,
+  plain `Script` placeholders. Scripts import each other as `'./Name'`
+  (`scriptImportName()`): compiling one compiles its stale imports first
+  (`ScriptLibrary._compiling` is the stack that catches cycles), binds their
+  frozen `exports` (a snapshot, not live bindings), records `dependencies`, and a
+  successful compile recompiles the library's scripts that depend on it. A script
+  without a default export has `ctor` null (a module, not attachable). Load a
+  project's scripts by adding them all, then `compileAll()`, or an import of a
+  script not yet added fails. `compile()` runs `stripTypes()`,
   which blanks types with spaces so every token keeps its line and column.
   It then rewrites `import … from 'messier'` into destructuring of the engine
   barrel, evaluates the result with `new Function` (with a `sourceURL`), and
@@ -279,7 +286,10 @@ Engine.step(dt)                         src/engine/engine.ts
   (and under Node, where there is no `AudioContext`) `audio.play()` returns null. An `AudioClip` holds sample
   channels, with a lazily created `AudioBuffer`, and a `ClipRef`: `{ sfx }` (packed synthesizer parameters, rebuilt
   deterministically by `renderSfx`, like primitive args) or `{ asset, index: 0 }` (an imported sound file, a project
-  `Asset` whose first file has an audio extension; decoded with an `OfflineAudioContext`). `AudioSource` is a plain
+  `Asset` whose first file has an audio extension; decoded with an `OfflineAudioContext`, unless `Asset.stream`,
+  saved in the asset's `.meta` and the packed manifest: then `AudioClip.streamed()` keeps the encoded file, and
+  `audio.play()` plays it through an `Audio` element (`mediaElementClass()`, none under Node) and
+  `createMediaElementSource`, into the same panner, gain and bus). `AudioSource` is a plain
   component; `Engine.step` runs `updateAudioSources()` (`playOnStart` each time a source becomes live, live
   volume/pitch) and `audio.update()` (listener at the rendered camera, voices follow their owner, and voices whose
   owner isn't live in the running active scene stop). `setPlaying(false)` calls `audio.stopAll()`. Mixer buses

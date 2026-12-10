@@ -21,6 +21,7 @@ import {
   input,
   save,
   isAssetPath,
+  isMetaFile,
   isAudioFile,
   isScenePath,
   isScriptPath,
@@ -481,6 +482,29 @@ export class ProjectManager {
   /** Imported sounds in the project, for the inspector's clip picker. */
   audioAssets(): Asset[] {
     return this.project.assets.filter((a) => isAudioFile(a.files[0]?.name ?? ''));
+  }
+
+  /**
+   * Makes a sound stream as it plays (long music) or decode whole when it loads (short effects). In a folder project
+   * the setting is saved in its .meta. The clip reloads, and objects using it get the new one.
+   */
+  async setAssetStream(asset: Asset, stream: boolean): Promise<void> {
+    if (!!asset.stream === stream) return;
+    if (stream) asset.stream = true;
+    else delete asset.stream;
+    if (this.folder && asset.path) {
+      const io = this.folder;
+      const meta = metaPath(joinPath(ASSETS_DIR, asset.path));
+      await this.enqueue(async () => {
+        await io.write(meta, metaText(asset.id, asset));
+        await this.watcher?.noteWrite(meta);
+      });
+    }
+    const warnings: string[] = [];
+    await this.resources.load(asset.id, warnings);
+    this.swapResources(new Set([asset.id]));
+    for (const w of warnings) this.editor.notify(w, 'error');
+    this.onAssetsChange?.();
   }
 
   /** Renames an asset; in a folder project the file moves (with its .meta, so references hold). */
@@ -1001,8 +1025,13 @@ export class ProjectManager {
     const reloaded = new Set<string>();
     const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
-    // assets/: new and changed files, then models whose companion files changed.
+    // assets/: new and changed files (and sounds whose .meta changed: it holds the stream setting), then models whose
+    // companion files changed.
     const touched = [...c.added, ...c.changed].filter(isAssetPath);
+    for (const meta of c.changed.filter((p) => isMetaFile(p) && assetKind(p.slice(0, -'.meta'.length)) === 'sound')) {
+      const path = meta.slice(0, -'.meta'.length);
+      if (!touched.includes(path) && this.project.assets.some((a) => a.path === path.slice(ASSETS_DIR.length + 1))) touched.push(path);
+    }
     // Prefabs edited outside: instances in the scene are rebuilt from what they saved against the old version.
     const prefabPaths = [...touched, ...c.removed].filter((p) => isAssetPath(p) && assetKind(p) === 'prefab');
     const instances: CapturedInstance[] = prefabPaths.length && !this.editor.engine.playing ? this.editor.captureInstances() : [];

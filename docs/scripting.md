@@ -39,13 +39,63 @@ scene is a whole game made of scripts (`GameManager`, `PlayerBall`, `GemSpawner`
 example of input, physics, signals, groups and spawning from templates. The **Neon Run**, **Topple** and **Starfall** scenes each
 run on one larger script that hands out pooled objects, and **Arcade** switches scenes with `sceneManager`.
 
-Scripts can't import each other. To call another script, find it by name and describe the part you use:
+## Importing other scripts
+
+Scripts import each other by file name, `'./Name'` for `scripts/Name.ts`. A script's default export is its component
+class; named exports (`export const`, `export function`, `export class`, `export { a as b }`) are shared code. A script
+with no default export is a module only: it can't be attached to an object, and the **Add…** menu leaves it out.
 
 ```ts
-interface GameApi { addPoints(n: number): void; won: Signal<[]> }
-const game = this.scene.query(Script).find((s) => s.typeName === 'GameManager') as unknown as GameApi | undefined;
-game?.won.connect(() => (this.enabled = false), this);
+// scripts/Tuning.ts: a module
+export const MAX_HEALTH = 100;
+export function clamp01(v: number): number {
+  return Math.min(1, Math.max(0, v));
+}
 ```
+
+```ts
+// scripts/Health.ts
+import { Script, Signal } from 'messier';
+import { MAX_HEALTH, clamp01 } from './Tuning';
+
+export default class Health extends Script {
+  hp = MAX_HEALTH;
+  readonly died = new Signal<[]>();
+  get fraction(): number {
+    return clamp01(this.hp / MAX_HEALTH);
+  }
+  hit(damage: number): void {
+    this.hp -= damage;
+    if (this.hp <= 0) this.died.emit();
+  }
+}
+```
+
+```ts
+// scripts/Spikes.ts
+import { Script, type Collision } from 'messier';
+import Health from './Health';
+
+export default class Spikes extends Script {
+  damage = 10;
+  onCollisionEnter(c: Collision): void {
+    c.gameObject.getComponent(Health)?.hit(this.damage);
+  }
+}
+```
+
+- `import Health from './Health'` is the class itself, so `getComponent(Health)`, `scene.query(Health)` and
+  `instanceof Health` work, with full types in VS Code. A script can also extend another script's class.
+- When a script compiles, the scripts that import it compile again (and their running instances hot-swap), so they
+  always use its current exports. If it doesn't compile, the scripts importing it report that at their import and
+  keep running their last version.
+- Imports can't go in a circle: if `Player` imports `Enemy`, `Enemy` can only import `Player`'s types
+  (`import type Player from './Player'`), which disappear when the script compiles. Find the object at runtime
+  instead (`this.find('Player')?.getComponent(…)`, a group, or a signal).
+- A script is evaluated once per compile, and importers get its exports as they were then: an exported `let` that
+  the script reassigns later isn't seen by them. Export an object or a function to share state that changes.
+- Only `'messier'` and other scripts can be imported (no npm packages or other folders), and exports must be
+  plain names (no `export const { a, b } = …`).
 
 ## Lifecycle
 
@@ -444,6 +494,11 @@ the project, used in a scene or not, so scripts can spawn any of them.
 An `AudioSource` component plays a clip from its object. Clips are imported sound files (pick one in the inspector)
 or sound effects from the built-in synthesizer, which needs no files. Sounds play only while the scene runs, and stop
 when their source is disabled or destroyed or another scene loads.
+
+A sound file is decoded whole into memory when its scene loads, so it plays at once. Long music is better
+*streamed*: right-click it in the Assets panel → **Stream**. A streamed clip (`clip.streamed`) stays encoded and
+plays through the browser's media decoder, through the same volume, pitch, buses and 3D panning, but it can start a
+moment late, and `clip.duration` is 0 until the browser has read the file's header.
 
 ```ts
 import { AudioClip, AudioSource, SFX_PRESETS, Script, audio, input } from 'messier';

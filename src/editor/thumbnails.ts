@@ -204,6 +204,8 @@ function imageThumbnail(texture: Texture): string | null {
 
 /** The sound's loudest peaks across its length, mirrored around the middle. */
 function waveformThumbnail(clip: AudioClip): string | null {
+  // A streamed clip has no samples to draw: the list shows the note glyph.
+  if (clip.streamed) return null;
   const w = SIZE, h = Math.round(SIZE / 2);
   const samples = clip.channels[0];
   return canvasURL(w, h, (ctx) => {
