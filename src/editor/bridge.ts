@@ -2,7 +2,7 @@
 // looks for .messier/bridge.json, which the server writes there, and connects to the port it names with the token
 // in it: the folder is the rendezvous and the token the key. Then the server's calls run here, on the open scene, one
 // undo step each, through an EditorAgent of their own (so the assistant's "undo this reply" leaves them alone).
-import { BRIDGE_FILE, BRIDGE_PROTOCOL, readBridgeFile, type BridgeFile, type BridgeMessage, type BridgeOutput, type EditorState } from '../agent/bridgeProtocol';
+import { BRIDGE_FILE, BRIDGE_PROTOCOL, bridgeRetryDelay, readBridgeFile, type BridgeFile, type BridgeMessage, type BridgeOutput, type EditorState } from '../agent/bridgeProtocol';
 import { SCENE_TOOLS, type Json } from '../agent/tools';
 import type { FolderIO } from '../engine';
 import { EditorAgent } from './assistant/editorHost';
@@ -11,8 +11,6 @@ import { el } from './ui';
 
 /** How often the open folder is checked for a server. */
 const DISCOVER_MS = 2000;
-/** How long a bridge.json that didn't answer is left alone (a server that has stopped leaves one behind). */
-const RETRY_MS = 10_000;
 /** Calls listed in the status menu. */
 const RECENT = 8;
 
@@ -33,7 +31,7 @@ export class EditorBridge {
   private conn: Connection | null = null;
   /** A bridge.json the user disconnected from, or a server that said bye: not connected to again. */
   private declined = '';
-  private failed = { raw: '', at: 0 };
+  private failed = { raw: '', at: 0, count: 0 };
   private queue: Promise<unknown> = Promise.resolve();
   private sentState = '';
   private readonly tab = Math.random().toString(36).slice(2, 10);
@@ -64,11 +62,12 @@ export class EditorBridge {
       return; // No server for this folder.
     }
     if (this.conn || io !== this.editor.project.folderIO) return;
-    if (raw === this.declined || (raw === this.failed.raw && Date.now() - this.failed.at < RETRY_MS)) return;
+    const f = this.failed;
+    if (raw === this.declined || (raw === f.raw && Date.now() - f.at < bridgeRetryDelay(f.count))) return;
     const file = readBridgeFile(raw);
     if (!file) return;
     if (file.protocol !== BRIDGE_PROTOCOL) {
-      this.failed = { raw, at: Infinity };
+      this.failed = { raw, at: Infinity, count: 1 };
       this.editor.notify(`messier mcp ${file.version} speaks another bridge protocol than this editor: use the same version of both`, 'error');
       return;
     }
@@ -102,6 +101,7 @@ export class EditorBridge {
     source.onopen = () => {
       if (this.conn !== conn) return;
       conn.open = true;
+      this.failed = { raw: '', at: 0, count: 0 };
       this.sentState = '';
       this.stateChanged();
       this.render();
@@ -120,7 +120,7 @@ export class EditorBridge {
     source.onerror = () => {
       if (this.conn !== conn) return;
       const was = conn.open;
-      this.failed = { raw, at: Date.now() };
+      this.failed = { raw, at: Date.now(), count: !was && this.failed.raw === raw ? this.failed.count + 1 : 1 };
       this.close(was ? 'messier mcp stopped' : '');
     };
   }
@@ -178,8 +178,8 @@ export class EditorBridge {
   }
 
   private async flush(): Promise<BridgeOutput> {
-    await this.editor.project.writeNow();
-    return { text: 'written' };
+    if (await this.editor.project.writeNow()) return { text: 'written' };
+    return { text: "the editor is still loading a scene, so the files may not have its latest changes", isError: true };
   }
 
   private state(): EditorState {

@@ -157,3 +157,21 @@ const chain: GameObject[] = [];
   copy.transform.position[0] += 1;
   check('clone values are independent', src.transform.position[0] !== copy.transform.position[0]);
 }
+
+// ---- Euler angles: quat.toEulerDeg inverts fromEulerDeg everywhere, and stays exact near ±90° from float32 data
+{
+  let worst = 0;
+  for (let i = 0; i < 500; i++) {
+    const q = quat.fromEulerDeg(rnd() * 180, rnd() * 90, rnd() * 180);
+    const back = quat.fromEulerDeg(...quat.toEulerDeg(q));
+    const dot = Math.abs(q[0] * back[0] + q[1] * back[1] + q[2] * back[2] + q[3] * back[3]);
+    worst = Math.max(worst, 1 - dot);
+  }
+  check('Euler angles round-trip for random rotations', worst < 1e-9, String(worst));
+  const f32 = (q: Quat): Quat => [Math.fround(q[0]), Math.fround(q[1]), Math.fround(q[2]), Math.fround(q[3])];
+  near('90° about Y from a float32 quaternion reads back as 90', quat.toEulerDeg(f32(quat.fromEulerDeg(0, 90, 0))), [0, 90, 0], 1e-4);
+  near('and -90°', quat.toEulerDeg(f32(quat.fromEulerDeg(0, -90, 0))), [0, -90, 0], 1e-4);
+  const gimbal = quat.toEulerDeg(f32(quat.fromEulerDeg(30, 90, 0)));
+  near('at 90° the turn goes on X', [gimbal[1], gimbal[2]], [90, 0], 1e-4);
+  near('89.5° keeps its own angles', quat.toEulerDeg(f32(quat.fromEulerDeg(10, 89.5, 20))), [10, 89.5, 20], 1e-2);
+}

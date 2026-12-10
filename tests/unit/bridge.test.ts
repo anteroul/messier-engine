@@ -2,7 +2,7 @@ import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, eq } from './harness';
-import { readBridgeFile, type BridgeMessage, type EditorState } from '@root/src/agent/bridgeProtocol.ts';
+import { bridgeRetryDelay, readBridgeFile, type BridgeMessage, type EditorState } from '@root/src/agent/bridgeProtocol.ts';
 import { object } from '@root/src/agent/schema.ts';
 import type { AgentTool } from '@root/src/agent/tools.ts';
 import { ToolRouter, inOpenScene, type BridgeRequest, type EditorLink } from '@root/src/cli/bridge.ts';
@@ -52,9 +52,12 @@ class FakeLink implements EditorLink {
   editor: EditorState | null = editorState();
   sent: BridgeRequest[] = [];
   fail = false;
+  /** The editor is loading a scene and can't write its changes in time. */
+  busy = false;
   async request(message: BridgeRequest) {
     this.sent.push(message);
     if (this.fail) throw new Error('the editor closed the connection');
+    if (message.type === 'flush' && this.busy) return { text: 'the editor is still loading a scene', isError: true };
     return message.type === 'call' ? { text: `did ${message.tool}` } : { text: 'written' };
   }
 }
@@ -83,6 +86,10 @@ class FakeLink implements EditorLink {
   const runScene: AgentTool = { name: 'run_scene', description: '', input: object({}), mutates: false, scoped: false, run: async () => ({ text: 'ran' }) };
   const ran = await router.call(runScene, {});
   eq('a project tool runs on the files after a flush', [link.sent, ran.text], [[{ type: 'flush' }], '[files] ran']);
+  link.busy = true;
+  const stale = await router.call(runScene, {});
+  check('a flush the editor could not finish is noted in the result', !stale.isError && stale.text.startsWith('[files] ran') && stale.text.includes('still loading'), stale.text);
+  link.busy = false;
 
   link.sent = [];
   link.fail = true;
@@ -185,3 +192,6 @@ class FakeLink implements EditorLink {
   check('stopping removes the announcement', !existsSync(file));
   rmSync(dir, { recursive: true, force: true });
 }
+
+// ---- an editor backs off a bridge.json that keeps failing (a killed server's), and tries a new one at once
+eq('retry delays double up to five minutes', [1, 2, 3, 6, 20].map(bridgeRetryDelay), [10_000, 20_000, 40_000, 300_000, 300_000]);

@@ -89,7 +89,10 @@ import {
   type Projection,
   type Vec3,
   type Vec4,
+  LIGHT_FIELDS,
+  MATERIAL_FIELDS,
 } from '../engine';
+import type { Command } from './history';
 import {
   button, checkboxRow, colorRow, el, numberInput, numberRow, rangeRow, rgbaRow, row, section, selectRow, sliderRow, textAreaRow, textRow, vec3Row,
   type Binding,
@@ -187,6 +190,23 @@ let jointListId = 0;
 /** How often the animated marks are worked out again (they change when clips or the selection's animator do). */
 const ANIMATED_REFRESH_MS = 250;
 
+/** Changes to one row this close together are one undo step: a slider drag, a scrub, typing a number. */
+const MERGE_EDITS_MS = 800;
+
+type FieldValues = Record<string, unknown>;
+
+/** The values of `fields` on `holder`, arrays copied. */
+function readFields(holder: object, fields: readonly string[]): FieldValues {
+  const h = holder as FieldValues;
+  return Object.fromEntries(fields.map((f) => [f, Array.isArray(h[f]) ? [...(h[f] as unknown[])] : h[f]]));
+}
+
+function writeFields(holder: object, values: FieldValues): void {
+  for (const [f, v] of Object.entries(values)) (holder as FieldValues)[f] = Array.isArray(v) ? [...v] : v;
+}
+
+const sameFields = (a: FieldValues, b: FieldValues) => JSON.stringify(a) === JSON.stringify(b);
+
 /** Property editor for the selected object (or scene settings when nothing is selected). */
 export class InspectorPanel {
   private bindings: Binding[] = [];
@@ -199,6 +219,8 @@ export class InspectorPanel {
   private animatedRows: [HTMLElement, string][] = [];
   private animatedSig = '';
   private nextAnimated = 0;
+  /** The last field edit's undo step, which edits of the same row soon after join. */
+  private lastEdit: { holder: object; label: string; at: number; command: Command; after: FieldValues } | null = null;
 
   constructor(
     private readonly editor: Editor,
@@ -289,6 +311,39 @@ export class InspectorPanel {
           (recording ? 'Recording: edits become keys at the playhead.' : 'Play and the timeline show the clip\'s value; record in the timeline to change it.');
       } else label.removeAttribute('title');
     }
+  }
+
+  /**
+   * Wraps a row's setter so each edit is an undo step: `fields` (the saved ones of `holder`) before and after. Edits of
+   * the same row in quick succession join the step, as long as nothing else went into the history in between. While
+   * the timeline records, edits become keys, which are undo steps of their own.
+   */
+  private undoable<A extends unknown[]>(holder: object, fields: readonly string[], label: string, set: (...args: A) => void): (...args: A) => void {
+    return (...args) => {
+      const ed = this.editor;
+      if (ed.timeline.isRecording) return set(...args);
+      const now = performance.now();
+      const last = this.lastEdit;
+      const joins = !!last && last.holder === holder && last.label === label && now - last.at < MERGE_EDITS_MS && ed.history.endsWith([last.command]);
+      const before = joins ? null : readFields(holder, fields);
+      set(...args);
+      const after = readFields(holder, fields);
+      if (joins && last) {
+        last.after = after;
+        last.at = now;
+        return;
+      }
+      if (!before || sameFields(before, after)) return;
+      const apply = (values: FieldValues) => {
+        writeFields(holder, values);
+        // A type or blend change shows other rows.
+        this.refresh();
+      };
+      const entry = { holder, label, at: now, after, command: null as unknown as Command };
+      entry.command = { label: `Edit ${label}`, undo: () => apply(before), redo: () => apply(entry.after) };
+      ed.history.push(entry.command);
+      this.lastEdit = entry;
+    };
   }
 
   private add(...bs: (Binding | Binding[])[]): void {
@@ -507,20 +562,20 @@ export class InspectorPanel {
     const mat = obj.material;
     if (mat) {
       const s = section('Material');
-      const color = colorRow('Base color', () => linearToHex([mat.baseColor[0], mat.baseColor[1], mat.baseColor[2]]), (hex) => {
+      const color = colorRow('Base color', () => linearToHex([mat.baseColor[0], mat.baseColor[1], mat.baseColor[2]]), this.undoable(mat, MATERIAL_FIELDS, 'material base color', (hex) => {
         const c = hexToLinear(hex);
         mat.baseColor = [c[0], c[1], c[2], mat.baseColor[3]];
-      });
-      const metallic = sliderRow('Metallic', () => mat.metallic, (v) => (mat.metallic = v), 0, 1);
-      const roughness = sliderRow('Roughness', () => mat.roughness, (v) => (mat.roughness = v), 0, 1);
-      const emissive = colorRow('Emissive', () => linearToHex(mat.emissive), (hex) => (mat.emissive = hexToLinear(hex)));
-      const emissiveStrength = numberRow('Emissive ×', () => mat.emissiveStrength, (v) => (mat.emissiveStrength = v), { step: 0.1, min: 0, max: 100 });
-      const unlit = checkboxRow('Unlit', () => mat.unlit, (v) => (mat.unlit = v));
-      const doubleSided = checkboxRow('Double sided', () => mat.doubleSided, (v) => (mat.doubleSided = v));
-      const blend = selectRow('Blend', [...BLEND_MODES], () => mat.blend, (v) => {
+      }));
+      const metallic = sliderRow('Metallic', () => mat.metallic, this.undoable(mat, MATERIAL_FIELDS, 'material metallic', (v) => (mat.metallic = v)), 0, 1);
+      const roughness = sliderRow('Roughness', () => mat.roughness, this.undoable(mat, MATERIAL_FIELDS, 'material roughness', (v) => (mat.roughness = v)), 0, 1);
+      const emissive = colorRow('Emissive', () => linearToHex(mat.emissive), this.undoable(mat, MATERIAL_FIELDS, 'material emissive', (hex) => (mat.emissive = hexToLinear(hex))));
+      const emissiveStrength = numberRow('Emissive ×', () => mat.emissiveStrength, this.undoable(mat, MATERIAL_FIELDS, 'material emissive ×', (v) => (mat.emissiveStrength = v)), { step: 0.1, min: 0, max: 100 });
+      const unlit = checkboxRow('Unlit', () => mat.unlit, this.undoable(mat, MATERIAL_FIELDS, 'material unlit', (v) => (mat.unlit = v)));
+      const doubleSided = checkboxRow('Double sided', () => mat.doubleSided, this.undoable(mat, MATERIAL_FIELDS, 'material double sided', (v) => (mat.doubleSided = v)));
+      const blend = selectRow('Blend', [...BLEND_MODES], () => mat.blend, this.undoable(mat, MATERIAL_FIELDS, 'material blend', (v) => {
         mat.blend = v as BlendMode;
         this.refresh();
-      });
+      }));
 
       // Each texture slot: Load… imports an image as a project asset (so the scene saves with it); setTexture rebuilds the panel.
       const texRow = (label: string, slot: TextureSlot) => {
@@ -545,13 +600,13 @@ export class InspectorPanel {
       s.body.append(el('p', { class: 'hint', text: mat.name }), color.row, texRow('Texture', 'baseColorTexture'), metallic.row, roughness.row);
       s.body.append(texRow('Metal/rough', 'metallicRoughnessTexture'), texRow('Normal map', 'normalTexture'));
       if (mat.normalTexture) {
-        const normalScale = sliderRow('Normal ×', () => mat.normalScale, (v) => (mat.normalScale = v), 0, 2, 0.01);
+        const normalScale = sliderRow('Normal ×', () => mat.normalScale, this.undoable(mat, MATERIAL_FIELDS, 'material normal ×', (v) => (mat.normalScale = v)), 0, 2, 0.01);
         s.body.append(normalScale.row);
         this.add(normalScale.binding);
       }
       s.body.append(texRow('Occlusion', 'occlusionTexture'));
       if (mat.occlusionTexture) {
-        const occlusionStrength = sliderRow('Occlusion ×', () => mat.occlusionStrength, (v) => (mat.occlusionStrength = v), 0, 1, 0.01);
+        const occlusionStrength = sliderRow('Occlusion ×', () => mat.occlusionStrength, this.undoable(mat, MATERIAL_FIELDS, 'material occlusion ×', (v) => (mat.occlusionStrength = v)), 0, 1, 0.01);
         s.body.append(occlusionStrength.row);
         this.add(occlusionStrength.binding);
       }
@@ -559,7 +614,7 @@ export class InspectorPanel {
       this.add(color.binding, metallic.binding, roughness.binding, emissive.binding, emissiveStrength.binding, unlit.binding, doubleSided.binding, blend.binding);
       // The base color's alpha only matters to blended materials (and alpha-tested ones, which keep their texture's).
       if (mat.blend !== 'opaque') {
-        const opacity = sliderRow('Opacity', () => mat.baseColor[3], (v) => (mat.baseColor = [mat.baseColor[0], mat.baseColor[1], mat.baseColor[2], v]), 0, 1, 0.01);
+        const opacity = sliderRow('Opacity', () => mat.baseColor[3], this.undoable(mat, MATERIAL_FIELDS, 'material opacity', (v) => (mat.baseColor = [mat.baseColor[0], mat.baseColor[1], mat.baseColor[2], v])), 0, 1, 0.01);
         s.body.append(opacity.row);
         this.add(opacity.binding);
       }
@@ -570,26 +625,26 @@ export class InspectorPanel {
     const light = obj.light;
     if (light) {
       const s = section('Light');
-      const type = selectRow('Type', ['directional', 'point', 'spot'], () => light.type, (v) => {
+      const type = selectRow('Type', ['directional', 'point', 'spot'], () => light.type, this.undoable(light, LIGHT_FIELDS, 'light type', (v) => {
         light.type = v as LightType;
         this.refresh();
-      });
-      const color = colorRow('Color', () => linearToHex(light.color), (hex) => (light.color = hexToLinear(hex)));
-      const intensity = numberRow('Intensity', () => light.intensity, (v) => (light.intensity = v), { step: light.type === 'directional' ? 0.1 : 1, min: 0, max: 10000 });
+      }));
+      const color = colorRow('Color', () => linearToHex(light.color), this.undoable(light, LIGHT_FIELDS, 'light color', (hex) => (light.color = hexToLinear(hex))));
+      const intensity = numberRow('Intensity', () => light.intensity, this.undoable(light, LIGHT_FIELDS, 'light intensity', (v) => (light.intensity = v)), { step: light.type === 'directional' ? 0.1 : 1, min: 0, max: 10000 });
       s.body.append(type.row, color.row, intensity.row);
       this.add(type.binding, color.binding, intensity.binding);
       if (light.type !== 'directional') {
-        const range = numberRow('Range', () => light.range, (v) => (light.range = v), { step: 0.5, min: 0.1, max: 1000 });
+        const range = numberRow('Range', () => light.range, this.undoable(light, LIGHT_FIELDS, 'light range', (v) => (light.range = v)), { step: 0.5, min: 0.1, max: 1000 });
         s.body.append(range.row);
         this.add(range.binding);
       }
       if (light.type === 'spot') {
-        const inner = sliderRow('Inner angle', () => light.innerAngle, (v) => (light.innerAngle = Math.min(v, light.outerAngle)), 0, 89, 0.5);
-        const outer = sliderRow('Outer angle', () => light.outerAngle, (v) => (light.outerAngle = Math.max(v, light.innerAngle)), 1, 89, 0.5);
+        const inner = sliderRow('Inner angle', () => light.innerAngle, this.undoable(light, LIGHT_FIELDS, 'light inner angle', (v) => (light.innerAngle = Math.min(v, light.outerAngle))), 0, 89, 0.5);
+        const outer = sliderRow('Outer angle', () => light.outerAngle, this.undoable(light, LIGHT_FIELDS, 'light outer angle', (v) => (light.outerAngle = Math.max(v, light.innerAngle))), 1, 89, 0.5);
         s.body.append(inner.row, outer.row);
         this.add(inner.binding, outer.binding);
       }
-      const shadows = checkboxRow('Cast shadows', () => light.castShadows, (v) => (light.castShadows = v));
+      const shadows = checkboxRow('Cast shadows', () => light.castShadows, this.undoable(light, LIGHT_FIELDS, 'light cast shadows', (v) => (light.castShadows = v)));
       s.body.append(shadows.row);
       this.add(shadows.binding);
       const hint = {

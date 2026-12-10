@@ -142,22 +142,20 @@ export const quat = {
       c1 * c2 * c3 - s1 * s2 * s3,
     ];
   },
-  /** Inverse of fromEulerDeg. */
+  /**
+   * Inverse of fromEulerDeg. Works in double precision from the quaternion (not a float32 matrix), and takes the middle
+   * angle from atan2 instead of asin, which loses most of its precision near ±90°: 90 reads back as 90, not 89.98.
+   */
   toEulerDeg(q: Readonly<Quat>): Vec3 {
-    const m = mat4.fromTRS([0, 0, 0], q, [1, 1, 1]);
-    const m11 = m[0], m12 = m[4], m13 = m[8];
-    const m22 = m[5], m23 = m[9];
-    const m32 = m[6], m33 = m[10];
-    const y = Math.asin(clamp(m13, -1, 1));
-    let x: number, z: number;
-    if (Math.abs(m13) < 0.9999999) {
-      x = Math.atan2(-m23, m33);
-      z = Math.atan2(-m12, m11);
-    } else {
-      x = Math.atan2(m32, m22);
-      z = 0;
-    }
-    return [x * RAD2DEG, y * RAD2DEG, z * RAD2DEG];
+    const [x, y, z, w] = q;
+    const m11 = 1 - 2 * (y * y + z * z), m12 = 2 * (x * y - z * w), m13 = 2 * (x * z + y * w);
+    const m22 = 1 - 2 * (x * x + z * z), m23 = 2 * (y * z - x * w);
+    const m32 = 2 * (y * z + x * w), m33 = 1 - 2 * (x * x + y * y);
+    const cy = Math.hypot(m11, m12);
+    const ry = Math.atan2(m13, cy);
+    // At ±90° the first and last axes line up: put the whole turn on X.
+    if (cy < 1e-6) return [Math.atan2(m32, m22) * RAD2DEG, ry * RAD2DEG, 0];
+    return [Math.atan2(-m23, m33) * RAD2DEG, ry * RAD2DEG, Math.atan2(-m12, m11) * RAD2DEG];
   },
   rotateVec3(q: Readonly<Quat>, v: Readonly<Vec3>): Vec3 {
     const u: Vec3 = [q[0], q[1], q[2]];

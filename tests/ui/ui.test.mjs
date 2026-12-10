@@ -112,6 +112,39 @@ await yInput.type('2.5');
 await page.keyboard.press('Enter');
 check('inspector edit sets Y', Math.abs((await state(() => window.editor.selected.transform.position[1])) - 2.5) < 1e-6);
 
+// --- Material and light edits are undo steps; a slider drag or typing is one step
+const materialDrag = await state(async () => {
+  const mat = window.editor.selected.material;
+  const before = mat.roughness;
+  const slider = [...document.querySelectorAll('#inspector .row')].find((r) => r.querySelector('.row-label')?.textContent === 'Roughness').querySelector('input');
+  for (const v of [0.2, 0.3, 0.4, 0.45]) {
+    slider.value = String(v);
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const edited = mat.roughness;
+  const label = window.editor.history.undo()?.label;
+  const undone = mat.roughness;
+  window.editor.history.redo();
+  return { before, edited, label, undone, redone: mat.roughness };
+});
+check('a slider drag on a material is one undo step', materialDrag.edited === 0.45 && materialDrag.label === 'Edit material roughness' && materialDrag.undone === materialDrag.before && materialDrag.redone === 0.45, JSON.stringify(materialDrag));
+await state(() => window.editor.select(window.engine.scene.findByName('Sun')));
+await sleep(100);
+const sunBefore = await state(() => window.engine.scene.findByName('Sun').light.intensity);
+const intensityInput = await page.evaluateHandle(() => [...document.querySelectorAll('#inspector .row')].find((r) => r.querySelector('.row-label')?.textContent === 'Intensity').querySelector('input'));
+await intensityInput.click({ clickCount: 3 });
+await intensityInput.type('7.5');
+await page.keyboard.press('Enter');
+const lightEdit = await state(() => {
+  const light = window.engine.scene.findByName('Sun').light;
+  const edited = light.intensity;
+  const label = window.editor.history.undo()?.label;
+  return { edited, label, undone: light.intensity };
+});
+check('typing a light intensity is one undo step', lightEdit.edited === 7.5 && lightEdit.label === 'Edit light intensity' && lightEdit.undone === sunBefore, JSON.stringify({ lightEdit, sunBefore }));
+await state(() => window.editor.select(window.engine.scene.findByName('Plastic Sphere')));
+await sleep(100);
+
 // --- Rotate mode via keyboard + inspector rotation field
 await page.$eval('#gpu-canvas', (e) => e.focus());
 await page.keyboard.press('KeyE');
@@ -1637,6 +1670,10 @@ await state(async () => {
       await w.write(data);
       await w.close();
     },
+    async remove(path) {
+      const [d, name] = await at(path, false);
+      await d.removeEntry(name);
+    },
     async text(path) {
       const [d, name] = await at(path, false);
       return (await (await d.getFileHandle(name)).getFile()).text();
@@ -1776,6 +1813,24 @@ check('Ctrl+S during Play stops and saves to a project folder', saved.folder ===
   bridge.close();
   rmSync(bridgeDir, { recursive: true, force: true });
 }
+
+// A tool deleting the open scene's file (rebuilding the folder, say) isn't undone by the next autosave: the file stays
+// gone until the scene is edited.
+await until(() => !window.editor.project.dirty);
+await state(() => window.__fs.remove('scenes/Main.messier'));
+await sleep(3000);
+const openSceneGone = await state(async () => ({
+  file: await window.__fs.text('scenes/Main.messier').then(() => true, () => false),
+  open: window.editor.project.currentScene?.name,
+  notice: [...document.querySelectorAll('.toast')].map((t) => t.textContent).find((t) => t.includes('deleted outside')) ?? null,
+}));
+check('the open scene\'s file deleted outside stays deleted', !openSceneGone.file && openSceneGone.open === 'Main' && String(openSceneGone.notice).includes('written again only if you change it'), JSON.stringify(openSceneGone));
+await state(() => {
+  const torus = window.engine.scene.findByName('Torus');
+  torus.transform.position = [torus.transform.position[0], torus.transform.position[1] + 0.5, torus.transform.position[2]];
+});
+await until(async () => window.__fs.text('scenes/Main.messier').then(() => true, () => false));
+check('and comes back once the scene changes', await state(() => window.__fs.text('scenes/Main.messier').then((t) => t.includes('Torus'), () => false)));
 
 // Files put into assets/ from outside show up and load; a changed file reloads where it's used.
 await state(async () => window.__fs.write('assets/painted.png', await window.__fs.png(32, 16, '#e04040')));
