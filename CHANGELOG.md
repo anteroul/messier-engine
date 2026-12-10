@@ -10,6 +10,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-10
+
 ### Fixed
 
 - Every edit in the inspector is an undo step: materials, lights, cameras, rigid bodies and joints, 2D and UI, audio,
@@ -492,7 +494,8 @@ First version.
 
 - The script editor's caret drifted from the highlighted text.
 
-[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/anteroul/messier-engine/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anteroul/messier-engine/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/anteroul/messier-engine/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/anteroul/messier-engine/compare/v0.11.0...v0.12.0
