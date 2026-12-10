@@ -10,6 +10,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-10
+
 ### Added
 
 - Streamed sounds: right-click a sound in the Assets panel → **Stream** to play long music from the encoded file as
@@ -448,7 +450,8 @@ First version.
 
 - The script editor's caret drifted from the highlighted text.
 
-[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/anteroul/messier-engine/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/anteroul/messier-engine/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/anteroul/messier-engine/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/anteroul/messier-engine/compare/v0.9.0...v0.10.0
