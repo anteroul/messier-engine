@@ -2,6 +2,7 @@ import { Component } from './component';
 import type { Mat4, Vec4 } from './math';
 import { ellipsePoints, rectPoints, regularPolygonPoints, type Batch2D, type Point2 } from './draw2d';
 import { fontAtlas, layoutText, TEXT_ALIGNS, TEXT_BASELINES, type TextAlign, type TextBaseline, type TextLayout } from './font';
+import type { Texture } from './material';
 
 /**
  * Where a 2D renderer draws. `world`: on its object's local XY plane (facing +Z), in world units, depth tested
@@ -26,7 +27,7 @@ export function anchorPoint(anchor: Anchor2D, width: number, height: number): [n
   return [x, y];
 }
 
-/** Base of the 2D components: Shape2D and Text2D. Colors are display-space RGBA (like CSS), not linear. */
+/** Base of the 2D components: Shape2D, Image2D and Text2D. Colors are display-space RGBA (like CSS), not linear. */
 export abstract class Renderer2D extends Component {
   space: Space2D = 'world';
   /** Screen space: the viewport point the object's position is measured from. */
@@ -139,6 +140,62 @@ export class Shape2D extends Renderer2D {
     if (x0 > x1) return [0, 0, 0, 0];
     const s = this.strokeWidth > 0 ? this.strokeWidth / 2 : 0;
     return [x0 - s, y0 - s, x1 + s, y1 + s];
+  }
+}
+
+/** Fields saved with a scene (`texture` is saved separately, as a ref). Keep in sync with clone(). */
+export const IMAGE2D_FIELDS = ['space', 'anchor', 'order', 'width', 'height', 'color', 'region', 'preserveAspect'] as const;
+
+type Image2DInit = Partial<Pick<Image2D, (typeof IMAGE2D_FIELDS)[number] | 'texture'>>;
+
+/**
+ * An image (or a region of one, like a sprite sheet frame) on a rectangle centered on its object, times `color`.
+ * Without a texture it's a plain rectangle of `color`. Images are drawn as display colors, like the rest of 2D.
+ */
+export class Image2D extends Renderer2D {
+  texture: Texture | null = null;
+  /** Size in local units (meters in world space, pixels in screen space). */
+  width = 1;
+  height = 1;
+  /** Multiplies the image (display-space RGBA). */
+  color: Vec4 = [1, 1, 1, 1];
+  /** The part of the image shown: x, y, width, height as fractions of the image, from its top-left corner. */
+  region: Vec4 = [0, 0, 1, 1];
+  /** Fits the image inside width × height at its own aspect ratio instead of stretching it. */
+  preserveAspect = false;
+
+  constructor(init: Image2DInit = {}) {
+    super();
+    Object.assign(this, init);
+  }
+
+  /** Half the drawn size: width × height, or the image's aspect fitted inside it. */
+  private halfSize(): [number, number] {
+    let w = this.width, h = this.height;
+    const t = this.texture;
+    if (this.preserveAspect && t && t.source.width > 0 && t.source.height > 0) {
+      const aspect = Math.abs((t.source.width * this.region[2]) / (t.source.height * this.region[3]));
+      if (Number.isFinite(aspect) && aspect > 0) {
+        if (w / h > aspect) w = h * aspect;
+        else h = w / aspect;
+      }
+    }
+    return [w / 2, h / 2];
+  }
+
+  build(batch: Batch2D): void {
+    const [hw, hh] = this.halfSize();
+    if (!this.texture) {
+      batch.fillConvex(rectPoints(-hw, -hh, hw, hh), this.color);
+      return;
+    }
+    const [u, v, du, dv] = this.region;
+    batch.image(this.texture, -hw, -hh, hw, hh, u, v + dv, u + du, v, this.color);
+  }
+
+  localBounds(): [number, number, number, number] {
+    const [hw, hh] = this.halfSize();
+    return [-hw, -hh, hw, hh];
   }
 }
 

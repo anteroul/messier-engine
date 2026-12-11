@@ -1,12 +1,24 @@
 import type { Mat4, Vec3, Vec4 } from './math';
 import { fontAtlas, layoutText, outlineThreshold, SDF_EDGE, type FontAtlas, type TextAlign, type TextBaseline, type TextLayout } from './font';
+import type { Texture } from './material';
 
 // CPU tessellation of 2D shapes and text into one vertex stream, plus the immediate-mode `draw2d` API for HUDs.
 // Shapes are filled and stroked as triangles (the main pass's MSAA smooths their edges); glyphs are quads that sample
-// the font atlas's distance field.
+// the font atlas's distance field; images are quads that sample their own texture, so a stream is drawn in runs, one
+// per texture change.
 
 /** Floats per 2D vertex: position(3) + uv(2) + color(4) + threshold(1). Threshold < 0 = solid, else SDF edge. */
 export const VERTEX2D_FLOATS = 10;
+/** The threshold of a solid triangle's vertices. */
+const SOLID = -1;
+/** The threshold of an image's vertices: the color times the texture. Mirrored in shape2d.wgsl. */
+const IMAGE = -2;
+
+/** From vertex `first` on, a stream samples `texture` (null: the font atlas), until the next run. */
+export interface Run2D {
+  first: number;
+  texture: Texture | null;
+}
 
 export type Point2 = readonly [number, number];
 
@@ -125,6 +137,8 @@ export class Batch2D {
   length = 0;
   /** Local → target transform, column-major; null = identity. */
   matrix: Mat4 | null = null;
+  /** Texture changes, in vertex order; before the first one, the font atlas. Solid triangles don't care. */
+  readonly runs: Run2D[] = [];
 
   get vertexCount(): number {
     return this.length / VERTEX2D_FLOATS;
@@ -133,6 +147,16 @@ export class Batch2D {
   reset(): void {
     this.length = 0;
     this.matrix = null;
+    this.runs.length = 0;
+  }
+
+  /** Makes the vertices that follow sample `texture` (null: the font atlas). */
+  private bind(texture: Texture | null): void {
+    const runs = this.runs, last = runs[runs.length - 1];
+    if ((last?.texture ?? null) === texture) return;
+    const first = this.vertexCount;
+    if (last?.first === first) last.texture = texture;
+    else runs.push({ first, texture });
   }
 
   private reserve(floats: number): void {
@@ -168,9 +192,25 @@ export class Batch2D {
 
   triangle(a: Point2, b: Point2, c: Point2, color: Readonly<Vec4>): void {
     this.reserve(3 * VERTEX2D_FLOATS);
-    this.vertex(a[0], a[1], 0, 0, color, -1);
-    this.vertex(b[0], b[1], 0, 0, color, -1);
-    this.vertex(c[0], c[1], 0, 0, color, -1);
+    this.vertex(a[0], a[1], 0, 0, color, SOLID);
+    this.vertex(b[0], b[1], 0, 0, color, SOLID);
+    this.vertex(c[0], c[1], 0, 0, color, SOLID);
+  }
+
+  /**
+   * A quad from (x0, y0) to (x1, y1) showing `texture` times `color`, with texture coordinates (u0, v0) at the first
+   * corner and (u1, v1) at the second (v down the image).
+   */
+  image(texture: Texture, x0: number, y0: number, x1: number, y1: number, u0: number, v0: number, u1: number, v1: number, color: Readonly<Vec4>): void {
+    if (color[3] <= 0) return;
+    this.bind(texture);
+    this.reserve(6 * VERTEX2D_FLOATS);
+    this.vertex(x0, y0, u0, v0, color, IMAGE);
+    this.vertex(x1, y0, u1, v0, color, IMAGE);
+    this.vertex(x1, y1, u1, v1, color, IMAGE);
+    this.vertex(x0, y0, u0, v0, color, IMAGE);
+    this.vertex(x1, y1, u1, v1, color, IMAGE);
+    this.vertex(x0, y1, u0, v1, color, IMAGE);
   }
 
   /** Fills a convex polygon as a fan. */
@@ -242,7 +282,8 @@ export class Batch2D {
 
   /** Glyph quads of a layout. `threshold` is the distance-field edge (SDF_EDGE for the glyph itself). */
   glyphs(layout: TextLayout, size: number, color: Readonly<Vec4>, threshold = SDF_EDGE): void {
-    if (color[3] <= 0 || size <= 0) return;
+    if (color[3] <= 0 || size <= 0 || layout.glyphs.length === 0) return;
+    this.bind(null);
     this.reserve(layout.glyphs.length * 6 * VERTEX2D_FLOATS);
     for (const { glyph: g, x, y } of layout.glyphs) {
       const x0 = x + g.x0 * size, x1 = x + g.x1 * size, y0 = y + g.y0 * size, y1 = y + g.y1 * size;
@@ -270,6 +311,13 @@ export interface ShapeStyle2D {
   stroke?: Color2D;
   /** Outline width in pixels (default 1 when `stroke` is set). */
   strokeWidth?: number;
+}
+
+export interface ImageStyle2D {
+  /** Multiplies the image (default white). */
+  color?: Color2D;
+  /** The part of the image drawn: x, y, width, height as fractions of it from its top-left corner (default all of it). */
+  region?: Readonly<Vec4>;
 }
 
 export interface TextStyle2D {
@@ -340,6 +388,13 @@ export class Draw2D {
   polyline(points: readonly Point2[], color: Color2D = '#fff', width = 1, closed = false): void {
     this.batch.matrix = null;
     this.batch.stroke(points, closed, width, toColor(color));
+  }
+
+  /** `texture` (or a region of it) stretched over the rectangle whose top-left corner is at x, y. */
+  image(texture: Texture, x: number, y: number, width: number, height: number, style: ImageStyle2D = {}): void {
+    const [u, v, du, dv] = style.region ?? [0, 0, 1, 1];
+    this.batch.matrix = null;
+    this.batch.image(texture, x, y, x + width, y + height, u, v, u + du, v + dv, toColor(style.color));
   }
 
   private layout(str: string, s: TextStyle2D): TextLayout {

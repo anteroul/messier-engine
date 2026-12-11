@@ -205,7 +205,7 @@ Engine.step(dt)                         src/engine/engine.ts
   gradient's sun follows the shadow-casting (or first) directional light; the capture leaves its disc out
   (`skyRadiance(d, level, 0)`), since lit surfaces already get the light's specular highlight. Saved in `settings.sky`, with `texture` as an image
   asset ref; `sceneAssetIds()` (not `collectAssetIds()`) counts it.
-- **2D** (`shapes2d.ts`, `draw2d.ts`, `font.ts`): `Shape2D` and `Text2D` extend the abstract `Renderer2D`
+- **2D** (`shapes2d.ts`, `draw2d.ts`, `font.ts`): `Shape2D`, `Image2D` and `Text2D` extend the abstract `Renderer2D`
   component. Each frame the renderer queries them, tessellates them on the CPU into a `Batch2D` through
   `targetMatrix()` (world matrix, or for `space: 'screen'` a map to CSS pixels from the anchor with Y flipped),
   and draws world-space ones after the grid (depth-tested, no depth write, sorted by `order` then back to front)
@@ -213,7 +213,10 @@ Engine.step(dt)                         src/engine/engine.ts
   plain triangles (MSAA smooths them); text is glyph quads sampling the shared `fontAtlas`, a single-channel
   signed distance field built from glyphs that an `OffscreenCanvas` rasterizes (none under Node:
   `fontAtlas.setRasterizer()` lets tests supply glyphs). Outlines are the same quads drawn first with a lower
-  distance threshold. `raycastScene`/`worldBounds` include world-space 2D bounds; `pickScreen2D` picks the HUD.
+  distance threshold. Images are quads whose vertices have threshold −2 and sample the image's linear (`rgba8unorm`)
+  copy, so texels stay display colors; the batch records `runs` where the bound texture changes (glyphs bind the
+  atlas, images their texture, solid triangles neither), and the renderer draws each stream as one draw per run with
+  a bind group per texture and space. `raycastScene`/`worldBounds` include world-space 2D bounds; `pickScreen2D` picks the HUD.
 - **Skinning and animation** (`skin.ts`, `animation.ts`, `shaders/mesh.wgsl`'s `vs_skinned`): a skinned mesh carries
   a `Skin` (`Mesh.skin`: 4 joint indices and weights per vertex, inverse bind matrices, and each joint's *path* from the
   object drawing it, `..` for the parent), so a mesh ref brings it back and a cloned hierarchy drives its own bones.
@@ -507,7 +510,7 @@ Engine.step(dt)                         src/engine/engine.ts
   - `Material` (64 B): `meshData.wgsl` ↔ `Renderer.prepareMaterial()`. Its textures are bound in `TEXTURE_SLOTS` order
     (binding 1 base color, 2 the sampler, 3… the rest); `LINEAR_TEXTURE_SLOTS` are uploaded as `rgba8unorm`
     (`Texture.gpuLinear`), the others as sRGB (`Texture.gpu`).
-  - 2D vertex (40 B: position 3, uv 2, color 4, threshold 1; threshold < 0 = solid): `shape2d.wgsl` ↔
+  - 2D vertex (40 B: position 3, uv 2, color 4, threshold 1; threshold −1 = solid, −2 = image): `shape2d.wgsl` ↔
     `VERTEX2D_FLOATS` / `Batch2D.vertex()` and the 2D pipeline's attributes.
   - `Object` (model, normal matrix, previous model, then `vec4u` of the skin's joint offsets now and before and the morph
     delta and weight offsets, 208 B, `OBJECT_FLOATS`):

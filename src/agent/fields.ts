@@ -12,7 +12,7 @@ import { BODY_TYPES, COLLIDER_SHAPES, fitCollider, isFlatMesh, LAYER_COUNT, Rigi
 import { ANTIALIASING_MODES } from '../engine/postProcessing';
 import type { GameObject } from '../engine/scene';
 import { SFX_PRESETS } from '../engine/sfx';
-import { ANCHORS_2D, Shape2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, SPACES_2D, Text2D, TEXT2D_FIELDS } from '../engine/shapes2d';
+import { ANCHORS_2D, Image2D, IMAGE2D_FIELDS, Shape2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, SPACES_2D, Text2D, TEXT2D_FIELDS } from '../engine/shapes2d';
 import { SKY_MODES } from '../engine/sky';
 import { WATER_FIELDS, WaterVolume } from '../engine/water';
 import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
@@ -354,6 +354,29 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     ],
     get: (o) => o.getComponent(Shape2D),
     create: () => new Shape2D({ fillColor: [0.95, 0.55, 0.25, 1] }),
+  },
+  {
+    key: 'image2d',
+    tool: 'set_image2d',
+    title: 'Image 2D',
+    description:
+      "An image on a rectangle centered on the object (a sprite, an icon, a HUD picture). world space: on the object's local XY plane facing +Z, " +
+      'in meters. screen space: a HUD element in CSS pixels from the anchor, +Y up. The image is shown as is (display colors, no lighting), ' +
+      'times color. Without a texture it is a plain rectangle of color.',
+    saved: IMAGE2D_FIELDS,
+    fields: [
+      f('space', 'enum', 'world or screen', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('order', 'number', 'Draw order: higher draws on top'),
+      f('width', 'number', 'Width in local units', positive),
+      f('height', 'number', 'Height in local units', positive),
+      f('color', 'color4', 'Multiplies the image, RGBA display space (alpha fades it)', unit),
+      f('region', 'color4', 'The part of the image shown: x, y, width, height as fractions of it from its top-left corner (a sprite sheet frame); [0, 0, 1, 1] is all of it', unit),
+      f('preserveAspect', 'boolean', "Fits the image inside width × height at its own aspect ratio instead of stretching it"),
+      f('texture', 'texture', "The image asset (path, name or id); '' for a plain rectangle", { extra: true }),
+    ],
+    get: (o) => o.getComponent(Image2D),
+    create: (_o, v) => (v.space === 'screen' ? new Image2D({ space: 'screen', width: 128, height: 128 }) : new Image2D()),
   },
   {
     key: 'text2d',

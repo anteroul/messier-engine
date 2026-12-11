@@ -5,7 +5,7 @@ import { CameraComponent, CAMERA_FIELDS, PROJECTIONS } from './camera';
 import { BODY_TYPES, COLLIDER_SHAPES, RigidBody, RIGID_BODY_FIELDS } from './physics';
 import { BEHAVIOURS, createBehaviour, type Behaviour } from './behaviours';
 import { Script } from './scripting';
-import { ANCHORS_2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, Shape2D, SPACES_2D, Text2D, TEXT2D_FIELDS, type Renderer2D } from './shapes2d';
+import { ANCHORS_2D, Image2D, IMAGE2D_FIELDS, SHAPE2D_FIELDS, SHAPE_KINDS_2D, Shape2D, SPACES_2D, Text2D, TEXT2D_FIELDS, type Renderer2D } from './shapes2d';
 import {
   BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle,
   VirtualStick,
@@ -89,6 +89,8 @@ export interface ObjectData {
   navMeshObstacle?: Json;
   /** Shape2D fields plus `points` (flat x, y list). */
   shape2d?: Json;
+  /** Image2D fields plus `texture` (a ref to an image asset). */
+  image2d?: Json;
   text2d?: Json;
   /** AudioSource fields plus `clip` (a ClipRef) and, when it has one, `bus`. */
   audioSource?: Json;
@@ -434,6 +436,13 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
     d.shape2d = pickData(shape, SHAPE2D_FIELDS);
     if (shape.points.length > 1) d.shape2d.points = shape.points.slice(0, shape.points.length & ~1);
   }
+  const image = o.getComponent(Image2D);
+  if (image) {
+    d.image2d = pickData(image, IMAGE2D_FIELDS);
+    const tex = image.texture;
+    if (tex?.ref) d.image2d.texture = copyRef(tex.ref);
+    else if (tex) warnings.push(`${o.name}: image "${tex.name}" was created at runtime and can't be saved`);
+  }
   const text = o.getComponent(Text2D);
   if (text) d.text2d = pickData(text, TEXT2D_FIELDS);
   const button = o.getComponent(Button);
@@ -621,6 +630,16 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     if (!SHAPE_KINDS_2D.includes(sh.shape)) sh.shape = 'rectangle';
     fix2D(sh);
     o.attachComponent(sh);
+  }
+  if (isObject(d.image2d)) {
+    const im = assignKnown(new Image2D(), d.image2d, IMAGE2D_FIELDS);
+    const ref = d.image2d.texture;
+    if (ref !== undefined) {
+      im.texture = isResourceRef(ref) ? res.texture(ref) : null;
+      if (!im.texture) warnings.push(`${o.name}: image not found`);
+    }
+    fix2D(im);
+    o.attachComponent(im);
   }
   if (isObject(d.text2d)) {
     const t = assignKnown(new Text2D(), d.text2d, TEXT2D_FIELDS);

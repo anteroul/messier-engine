@@ -80,7 +80,7 @@ export interface RenderOptions {
   overlay?: OverlayBuilder | null;
   /** Immediate-mode 2D layer drawn over everything else (the engine passes `draw2d`). */
   draw2d?: Draw2D | null;
-  /** Draw screen-space Shape2D/Text2D components (default true). */
+  /** Draw screen-space 2D components (default true). */
   screen2D?: boolean;
   /**
    * Draws into this texture (the renderer's `format`, with RENDER_ATTACHMENT usage) at its size instead of into the
@@ -100,7 +100,7 @@ export interface RenderStats {
   lights: number;
   /** Mesh instances drawn into the shadow map, over all its cascades. */
   shadowCasters: number;
-  /** Shape2D/Text2D components drawn. */
+  /** 2D components drawn (shapes, images, text, widgets). */
   elements2D: number;
   /** Particle systems drawn (each one draw call). */
   particleSystems: number;
@@ -248,6 +248,10 @@ export class Renderer {
   private readonly view2DBuffers: [GPUBuffer, GPUBuffer];
   /** World-space and screen-space 2D bind groups (same atlas, different view matrix). */
   private readonly view2DGroups: [GPUBindGroup, GPUBindGroup];
+  private readonly layout2D: GPUBindGroupLayout;
+  private readonly image2DSampler: GPUSampler;
+  /** Image2D textures' world-space and screen-space bind groups, made when first drawn. */
+  private readonly imageGroups2D = new WeakMap<GPUTexture, [GPUBindGroup | null, GPUBindGroup | null]>();
   private buffer2D: GPUBuffer | null = null;
   private capacity2D = 0;
   private atlasGeneration = -1;
@@ -452,14 +456,14 @@ export class Renderer {
       });
     this.mipPipelines = { srgb: makeMipPipeline(TEXTURE_FORMAT), linear: makeMipPipeline(LINEAR_TEXTURE_FORMAT) };
 
-    const layout2D = device.createBindGroupLayout({
+    const layout2D = (this.layout2D = device.createBindGroupLayout({
       label: '2d',
       entries: [
         { binding: 0, visibility: VS, buffer: { type: 'uniform' } },
         { binding: 1, visibility: FS, texture: { sampleType: 'float' } },
         { binding: 2, visibility: FS, sampler: { type: 'filtering' } },
       ],
-    });
+    }));
     const module2D = device.createShaderModule({ label: 'shape2d', code: shape2dWGSL });
     const make2DPipeline = (label: string, depthCompare: GPUCompareFunction) =>
       device.createRenderPipeline({
@@ -551,6 +555,7 @@ export class Renderer {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
     const atlasSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    this.image2DSampler = device.createSampler({ label: 'image-2d', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
     const atlasView = this.atlasTexture.createView();
     const makeView2D = (label: string): [GPUBuffer, GPUBindGroup] => {
       const buffer = device.createBuffer({ label, size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -802,9 +807,9 @@ export class Renderer {
 
   /**
    * Builds the 2D vertex streams (world-space components, then screen-space components and the immediate layer) and
-   * uploads them with any new glyphs. Returns the vertex counts of the two parts.
+   * uploads them with any new glyphs and images. Returns the draws of the two parts, one per texture change.
    */
-  private prepare2D(scene: Scene, camera: Camera, viewProj: Mat4, options: RenderOptions): [number, number] {
+  private prepare2D(scene: Scene, camera: Camera, viewProj: Mat4, options: RenderOptions): [Draw2DRange[], Draw2DRange[]] {
     const cssW = (!options.target && this.canvas.clientWidth) || this.width;
     const cssH = (!options.target && this.canvas.clientHeight) || this.height;
     const world = this.world2D, screen = this.screen2D;
@@ -839,7 +844,7 @@ export class Renderer {
     }
     const worldFloats = world.length, screenFloats = screen.length + (immediate?.batch.length ?? 0);
     const total = worldFloats + screenFloats;
-    if (total === 0) return [0, 0];
+    if (total === 0) return [[], []];
 
     const device = this.device;
     const atlas = fontAtlas;
@@ -868,7 +873,43 @@ export class Renderer {
     device.queue.writeBuffer(this.view2DBuffers[0], 0, viewProj);
     // CSS pixels (y down) → NDC.
     device.queue.writeBuffer(this.view2DBuffers[1], 0, new Float32Array([2 / cssW, 0, 0, 0, 0, -2 / cssH, 0, 0, 0, 0, 0, 0, -1, 1, 0.5, 1]));
-    return [worldFloats / VERTEX2D_FLOATS, screenFloats / VERTEX2D_FLOATS];
+    const worldRanges = this.ranges2D(world, 0, 0, []);
+    const screenRanges = this.ranges2D(screen, 1, world.vertexCount, []);
+    if (immediate) this.ranges2D(immediate.batch, 1, world.vertexCount + screen.vertexCount, screenRanges);
+    return [worldRanges, screenRanges];
+  }
+
+  /** Appends the draws of `batch`, whose first vertex is `base` in the 2D buffer, uploading the images it shows. */
+  private ranges2D(batch: Batch2D, space: 0 | 1, base: number, out: Draw2DRange[]): Draw2DRange[] {
+    let first = 0;
+    let group = this.view2DGroups[space];
+    const end = (until: number) => {
+      if (until > first) out.push({ first: base + first, count: until - first, group });
+    };
+    for (const run of batch.runs) {
+      end(run.first);
+      first = run.first;
+      group = run.texture ? this.imageGroup2D(run.texture, space) : this.view2DGroups[space];
+    }
+    end(batch.vertexCount);
+    return out;
+  }
+
+  /** The 2D bind group that samples `texture` instead of the font atlas. */
+  private imageGroup2D(texture: Texture, space: 0 | 1): GPUBindGroup {
+    // Not sRGB-decoded: 2D colors are display-space.
+    const gpu = this.ensureTexture(texture, true);
+    let groups = this.imageGroups2D.get(gpu);
+    if (!groups) this.imageGroups2D.set(gpu, (groups = [null, null]));
+    return (groups[space] ??= this.device.createBindGroup({
+      label: `2d ${texture.name}`,
+      layout: this.layout2D,
+      entries: [
+        { binding: 0, resource: { buffer: this.view2DBuffers[space] } },
+        { binding: 1, resource: gpu.createView() },
+        { binding: 2, resource: this.image2DSampler },
+      ],
+    }));
   }
 
   /** Renders one frame. World matrices must be up to date (Scene.updateMatrices). */
@@ -1101,7 +1142,7 @@ export class Renderer {
     if (overlay) this.uploadOverlay(overlay);
     profiler.end();
     profiler.begin('2D');
-    const [world2DCount, screen2DCount] = this.prepare2D(scene, camera, viewProj, options);
+    const [world2D, screen2D] = this.prepare2D(scene, camera, viewProj, options);
     profiler.end();
     profiler.begin('particles');
     this.particles.prepare(scene, camera);
@@ -1205,7 +1246,7 @@ export class Renderer {
     g.addRenderPass('overlay', (pass) => {
       pass.colorAttachment(display, { loadOp: 'load', resolveTarget: output });
       pass.depthAttachment(displayDepth ?? depth, { depthLoadOp: 'load' });
-      return (encoder) => this.drawDisplay(encoder, { grid: !!options.grid, overlay, world2DCount, screen2DCount });
+      return (encoder) => this.drawDisplay(encoder, { grid: !!options.grid, overlay, world2D, screen2D });
     });
     g.timer = profiler.enabled ? this.gpuTimer : null;
     profiler.begin('passes');
@@ -1496,20 +1537,16 @@ export class Renderer {
 
   /** The overlay pass, display space: grid, world 2D, depth-tested overlay, screen 2D (HUD), then the overlay on top. */
   private drawDisplay(pass: GPURenderPassEncoder, f: DisplayPassInput): void {
-    const stats = this.stats;
-    const { overlay, world2DCount, screen2DCount } = f;
+    const { overlay, world2D, screen2D } = f;
     pass.setBindGroup(0, this.frameBindGroup);
     if (f.grid) {
       pass.setPipeline(this.gridPipeline);
       pass.draw(6);
     }
 
-    if (world2DCount > 0) {
+    if (world2D.length) {
       pass.setPipeline(this.world2DPipeline);
-      pass.setBindGroup(0, this.view2DGroups[0]);
-      pass.setVertexBuffer(0, this.buffer2D!);
-      pass.draw(world2DCount);
-      stats.drawCalls++;
+      this.draw2DRanges(pass, world2D);
     }
 
     // Editor helpers hidden by the scene, then the HUD, then the helpers that stay on top (gizmo, selection).
@@ -1521,12 +1558,9 @@ export class Renderer {
       pass.setVertexBuffer(0, this.overlayBuffer!);
       pass.draw(depthCount);
     }
-    if (screen2DCount > 0) {
+    if (screen2D.length) {
       pass.setPipeline(this.screen2DPipeline);
-      pass.setBindGroup(0, this.view2DGroups[1]);
-      pass.setVertexBuffer(0, this.buffer2D!);
-      pass.draw(screen2DCount, 1, world2DCount);
-      stats.drawCalls++;
+      this.draw2DRanges(pass, screen2D);
     }
     if (topCount > 0) {
       pass.setPipeline(this.overlayTopPipeline);
@@ -1535,12 +1569,29 @@ export class Renderer {
       pass.draw(topCount, 1, depthCount);
     }
   }
+
+  private draw2DRanges(pass: GPURenderPassEncoder, ranges: readonly Draw2DRange[]): void {
+    pass.setVertexBuffer(0, this.buffer2D!);
+    let bound: GPUBindGroup | null = null;
+    for (const r of ranges) {
+      if (r.group !== bound) pass.setBindGroup(0, (bound = r.group));
+      pass.draw(r.count, 1, r.first);
+      this.stats.drawCalls++;
+    }
+  }
+}
+
+/** One draw of the 2D vertex buffer: `count` vertices from `first`, with the font atlas or an image bound. */
+interface Draw2DRange {
+  first: number;
+  count: number;
+  group: GPUBindGroup;
 }
 
 interface DisplayPassInput {
   grid: boolean;
   overlay: OverlayBuilder | null;
-  world2DCount: number;
-  screen2DCount: number;
+  world2D: Draw2DRange[];
+  screen2D: Draw2DRange[];
 }
 

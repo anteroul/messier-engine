@@ -68,7 +68,7 @@ export const EXPANDED_KEYS = ['id', 'instanceOf', 'missingPrefab'] as const;
 const ROOT_KEYS = new Set(['name', 'position', 'rotation', 'scale']);
 /** Object keys holding a component's fields, compared field by field. Everything else is compared whole. */
 const COMPONENT_KEYS = new Set([
-  'material', 'light', 'camera', 'rigidBody', 'joint', 'characterController', 'waterVolume', 'particles', 'shape2d', 'text2d', 'button', 'toggle',
+  'material', 'light', 'camera', 'rigidBody', 'joint', 'characterController', 'waterVolume', 'particles', 'shape2d', 'image2d', 'text2d', 'button', 'toggle',
   'slider', 'virtualStick', 'layout2d', 'sceneStreamer', 'audioSource', 'animator', 'navMeshSurface', 'navMeshAgent', 'navMeshObstacle',
 ]);
 const NOT_COMPARED = new Set<string>(['children', ...EXPANDED_KEYS]);

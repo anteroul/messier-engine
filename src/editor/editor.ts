@@ -18,6 +18,7 @@ import {
   pickScreen2D,
   uiScale,
   Renderer2D,
+  Image2D,
   Shape2D,
   Text2D,
   type ShapeKind2D,
@@ -409,6 +410,8 @@ export class Editor {
           create('Rectangle', (p) => this.createShape2D('rectangle', p)),
           create('Ellipse', (p) => this.createShape2D('ellipse', p)),
           create('Polygon', (p) => this.createShape2D('polygon', p)),
+          create('Image', (p) => this.createImage2D(false, p)),
+          create('Screen Image (HUD)', (p) => this.createImage2D(true, p)),
           create('Text', (p) => this.createText2D(false, p)),
           create('Screen Text (HUD)', (p) => this.createText2D(true, p)),
         ],
@@ -647,6 +650,19 @@ export class Editor {
     };
     apply(texture);
     this.history.push({ label: `Particle texture ${obj.name}`, undo: () => apply(before), redo: () => apply(texture) });
+  }
+
+  /** Sets the image `obj`'s Image2D shows (null: a plain rectangle). Undoable. */
+  setImage2DTexture(obj: GameObject, texture: Texture | null): void {
+    const im = obj.getComponent(Image2D);
+    if (!im || im.texture === texture) return;
+    const before = im.texture;
+    const apply = (t: Texture | null) => {
+      im.texture = t;
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(texture);
+    this.history.push({ label: `Image ${obj.name}`, undo: () => apply(before), redo: () => apply(texture) });
   }
 
   createAudioSource(parent?: GameObject): GameObject {
@@ -1168,7 +1184,18 @@ export class Editor {
     return this.addCreated(obj, parent);
   }
 
-  /** World-space text in front of the view, or (`screen`) a HUD label near the top-left corner of the viewport. */
+  /** A world-space image standing upright in front of the view, or (`screen`) a HUD image in the middle of the viewport. */
+  createImage2D(screen: boolean, parent?: GameObject): GameObject {
+    const obj = new GameObject(screen ? 'Screen Image' : 'Image');
+    if (screen) {
+      obj.attachComponent(new Image2D({ space: 'screen', width: 128, height: 128, preserveAspect: true }));
+      return this.addObject(obj, parent);
+    }
+    obj.attachComponent(new Image2D({ preserveAspect: true }));
+    this.placeFacingView(obj, 0.5);
+    return this.addCreated(obj, parent);
+  }
+
   /**
    * A UI widget on the screen: a button, toggle or slider in the middle, a virtual stick in the bottom-left corner, or
    * a menu (a column of buttons under a Layout2D).
@@ -1191,6 +1218,7 @@ export class Editor {
     return this.addObject(obj, parent);
   }
 
+  /** World-space text in front of the view, or (`screen`) a HUD label near the top-left corner of the viewport. */
   createText2D(screen: boolean, parent?: GameObject): GameObject {
     const obj = new GameObject(screen ? 'Screen Text' : 'Text');
     if (screen) {
@@ -2394,6 +2422,8 @@ export class Editor {
       'add-rectangle': () => this.createShape2D('rectangle'),
       'add-ellipse': () => this.createShape2D('ellipse'),
       'add-polygon': () => this.createShape2D('polygon'),
+      'add-image': () => this.createImage2D(false),
+      'add-screen-image': () => this.createImage2D(true),
       'add-text': () => this.createText2D(false),
       'add-screen-text': () => this.createText2D(true),
       'add-audio': () => this.createAudioSource(),

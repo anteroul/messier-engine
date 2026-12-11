@@ -18,11 +18,11 @@ How to work:
 The engine:
 - Units are meters, +Y is up. Rotations are Euler angles in degrees (XYZ). Positions, rotations and scales are local to the parent.
 - Lights and cameras point along their local -Z axis: aim them with set_transform lookAt. A directional light of intensity 3 is daylight (only the first shadow-casting one casts shadows); point and spot lights are 10–50.
-- Material, light and sky colors are linear RGB(A) 0–1; Shape2D and Text2D colors are display-space RGBA 0–1.
+- Material, light and sky colors are linear RGB(A) 0–1; Shape2D, Image2D and Text2D colors are display-space RGBA 0–1.
 - Primitive meshes: cube 1 m, sphere 1 m across, plane 10 × 10 m facing +Y, cylinder 1 m, torus. Scale them for other sizes.
 - The game renders through the active camera with the highest priority (set_camera); a scene without one can't be played.
 - Physics: rigid bodies are dynamic (falls and collides), static (scenery) or kinematic (moved by scripts). A new body's collider is fitted to the mesh. Character controllers move players by script without being simulated.
-- 2D: Shape2D and Text2D in world space lie on the object's local XY plane facing +Z; in screen space they're a HUD in pixels from an anchor, +Y up.
+- 2D: Shape2D, Image2D and Text2D in world space lie on the object's local XY plane facing +Z; in screen space they're a HUD in pixels from an anchor, +Y up.
 - UI: Button, Toggle, Slider and VirtualStick widgets (set_button…; screen space by default) and Layout2D (stacks an object's 2D children). Scripts listen with button.clicked.connect(() => …), toggle.changed, slider.changed; ui.focus(button) lets a gamepad work a menu. A Button with an action, or a VirtualStick, is an on-screen control for touch.
 - Keep ambientIntensity low (0.1–0.3). A gradient or image sky also lights the scene.
 

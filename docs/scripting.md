@@ -374,9 +374,9 @@ export default class Guard extends Script {
   `samplePosition(point, maxDistance)` (the nearest walkable point), `raycast(from, to)` (whether a straight walk is
   clear), `randomPoint({ near, radius })` (a reachable place to wander to). Each takes the agent type too.
 
-## 2D shapes and text
+## 2D shapes, images and text
 
-`Shape2D` and `Text2D` are components. With `space: 'world'` they lie on the object's local XY plane (facing +Z,
+`Shape2D`, `Image2D` and `Text2D` are components. With `space: 'world'` they lie on the object's local XY plane (facing +Z,
 sizes in meters); with `space: 'screen'` they're a HUD, positioned in pixels from `anchor` (+Y up). Colors are
 display-space RGBA (0…1), like CSS colors.
 
@@ -404,6 +404,22 @@ export default class Score extends Script {
 | `width` / `height` | size in local units |
 | `filled`, `fillColor`, `strokeWidth`, `strokeColor` | fill and outline (`strokeWidth` 0 = none) |
 
+| `Image2D` | |
+| --- | --- |
+| `texture` | the image (set it in the inspector); `null` draws a plain rectangle of `color` |
+| `width` / `height` | size in local units |
+| `color` | multiplies the image (alpha fades it) |
+| `region` | the part shown: `[x, y, width, height]` as fractions of the image from its top-left corner, e.g. a sprite sheet frame |
+| `preserveAspect` | fits the image inside `width` × `height` at its own aspect ratio instead of stretching it |
+
+Images are drawn as they are, in display colors, like the rest of 2D. To flip through a sprite sheet, step `region`:
+
+```ts
+const FRAMES = 8;
+const image = this.object.getComponent(Image2D)!; // 12 frames a second
+image.region = [(Math.floor(Time.time * 12) % FRAMES) / FRAMES, 0, 1 / FRAMES, 1];
+```
+
 | `Text2D` | |
 | --- | --- |
 | `text` | the string (`\n` breaks lines) |
@@ -412,7 +428,7 @@ export default class Score extends Script {
 | `lineHeight`, `maxWidth` | line spacing (× size); wrap width (0 = none) |
 | `outlineWidth`, `outlineColor` | outline around the glyphs |
 
-Both have `space`, `anchor` (screen space: `'top-left'`, `'top'`, … `'center'` … `'bottom-right'`) and `order` (higher
+All three have `space`, `anchor` (screen space: `'top-left'`, `'top'`, … `'center'` … `'bottom-right'`) and `order` (higher
 draws on top).
 
 For throwaway drawing, `draw2d` draws over the frame in pixels from the top-left corner (y down). It only lasts one
@@ -424,6 +440,7 @@ draw2d.rect(12, 12, 196 * health, 20, { fill: [0.9, 0.2, 0.2] });
 draw2d.circle(x, y, 8, { fill: '#ffcc33' });
 draw2d.line(x1, y1, x2, y2, '#f00', 2);
 draw2d.polygon([[0, 0], [20, 10], [0, 20]], { fill: '#fff' });
+draw2d.image(icon, 10, 40, 32, 32, { region: [0, 0, 0.5, 1], color: '#fff8' }); // icon: a Texture, e.g. an Image2D's
 draw2d.text('Paused', draw2d.width / 2, 40, { size: 32, align: 'center', bold: true, outlineWidth: 2 });
 draw2d.measureText('Paused', { size: 32 }); // { width, height }
 ```

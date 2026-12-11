@@ -15,6 +15,10 @@ Add a line under **Unreleased** with every user-visible change.
 - A 2D view in the editor (the **2D** button or `2`): the game's screen through its camera, where screen-space UI is
   shown, selected and dragged. The 3D view no longer draws the UI over the world or lets it catch clicks. A size menu
   previews the 2D view and Play at a screen shape (16:9, 4:3, phones in portrait…). Adding UI switches to the 2D view.
+- `Image2D`, a 2D component that shows an image (**＋ Add → 2D → Image** or **Screen Image (HUD)**): in the world like a
+  sprite, or on the screen as part of the HUD. It is tinted by `color`, can show one `region` of the image (a sprite
+  sheet frame, which a clip can animate) and can keep the image's aspect ratio. Scripts can also draw images for one
+  frame with `draw2d.image()`, and agents set it with the `set_image2d` tool.
 
 ### Changed
 

@@ -46,6 +46,7 @@ import {
   MESH_SHAPES,
   SHAPE_KINDS_2D,
   SPACES_2D,
+  Image2D,
   Shape2D,
   TEXT_ALIGNS,
   TEXT_BASELINES,
@@ -104,6 +105,7 @@ import {
   PARTICLE_FIELDS,
   POST_FIELDS,
   RIGID_BODY_FIELDS,
+  IMAGE2D_FIELDS,
   SHAPE2D_FIELDS,
   SKY_FIELDS,
   SLIDER_FIELDS,
@@ -141,6 +143,7 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     Closed: 'shape2d.closed', Filled: 'shape2d.filled', 'Fill color': 'shape2d.fillColor', 'Outline width': 'shape2d.strokeWidth',
     'Outline color': 'shape2d.strokeColor',
   },
+  'Image 2D': { Order: 'image2d.order', Width: 'image2d.width', Height: 'image2d.height', Color: 'image2d.color', Region: 'image2d.region' },
   'Text 2D': {
     Order: 'text2d.order', 'Font size': 'text2d.fontSize', Bold: 'text2d.bold', Color: 'text2d.color', 'Line height': 'text2d.lineHeight',
     'Wrap width': 'text2d.maxWidth', 'Outline width': 'text2d.outlineWidth', 'Outline color': 'text2d.outlineColor',
@@ -682,6 +685,8 @@ export class InspectorPanel {
     if (obj.camera) out.push(this.buildCamera(obj));
     const shape = obj.getComponent(Shape2D);
     if (shape) out.push(this.buildShape2D(shape));
+    const image = obj.getComponent(Image2D);
+    if (image) out.push(this.buildImage2D(obj, image));
     const text = obj.getComponent(Text2D);
     if (text) out.push(this.buildText2D(text));
     const btn = obj.getComponent(Button);
@@ -891,7 +896,7 @@ export class InspectorPanel {
     return s.root;
   }
 
-  /** Space, anchor and order rows shared by Shape2D and Text2D. */
+  /** Space, anchor and order rows shared by the 2D renderers. */
   private placement2D(r: Renderer2D, body: HTMLElement): void {
     const space = selectRow('Space', [...SPACES_2D], () => r.space, this.undoable(r, ['space', 'order', 'anchor'], '2D space', (v) => {
       r.space = v as Space2D;
@@ -953,6 +958,53 @@ export class InspectorPanel {
     const stroke = rgbaRow('Outline color', () => sh.strokeColor, this.undoable(sh, SHAPE2D_FIELDS, 'shape outline color', (c) => (sh.strokeColor = c)));
     s.body.append(filled.row, fill.row, strokeWidth.row, stroke.row, this.hint2D(sh));
     this.add(filled.binding, fill.bindings, strokeWidth.binding, stroke.bindings);
+    return s.root;
+  }
+
+  private buildImage2D(obj: GameObject, im: Image2D): HTMLElement {
+    const ed = this.editor;
+    const s = section('Image 2D');
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.value = '';
+      const texture = await ed.importImage(file);
+      if (texture) ed.setImage2DTexture(obj, texture);
+    });
+    s.body.append(
+      row(
+        'Image',
+        el('span', { class: 'tex-name', text: im.texture?.name ?? 'none' }),
+        button('Load…', () => input.click(), 'btn btn-small'),
+        button('✕', () => ed.setImage2DTexture(obj, null), 'btn btn-small'),
+        input,
+      ),
+    );
+    this.placement2D(im, s.body);
+    const unit = im.space === 'screen' ? 1 : 0.05;
+    const width = numberRow('Width', () => im.width, this.undoable(im, IMAGE2D_FIELDS, 'image width', (v) => (im.width = v)), { step: unit, min: 0 });
+    const height = numberRow('Height', () => im.height, this.undoable(im, IMAGE2D_FIELDS, 'image height', (v) => (im.height = v)), { step: unit, min: 0 });
+    const aspect = checkboxRow('Keep aspect', () => im.preserveAspect, this.undoable(im, IMAGE2D_FIELDS, 'image keep aspect', (v) => (im.preserveAspect = v)));
+    aspect.row.title = 'Fits the image inside the width and height at its own aspect ratio instead of stretching it';
+    const color = rgbaRow('Color', () => im.color, this.undoable(im, IMAGE2D_FIELDS, 'image color', (c) => (im.color = c)));
+    // x, y, width, height of the part shown, as fractions of the image.
+    const setRegion = this.undoable(im, IMAGE2D_FIELDS, 'image region', (i: number, v: number) => {
+      const r = [...im.region] as Vec4;
+      r[i] = v;
+      im.region = r;
+    });
+    const regionInputs = (['X', 'Y', 'W', 'H'] as const).map((axis, i) => {
+      const n = numberInput(() => im.region[i], (v) => setRegion(i, v), { step: 0.01, min: 0, max: 1 });
+      const tag = el('span', { class: 'axis-tag range-tag', text: axis });
+      n.scrub(tag);
+      this.add(n.binding);
+      return el('div', { class: 'vec-field' }, [tag, n.input]);
+    });
+    const region = row('Region', ...regionInputs);
+    region.title = 'The part of the image shown (a sprite sheet frame): x, y, width and height as fractions of the image, from its top-left corner';
+    s.body.append(width.row, height.row, aspect.row, color.row, region, this.hint2D(im));
+    this.add(width.binding, height.binding, aspect.binding, color.bindings);
     return s.root;
   }
 
