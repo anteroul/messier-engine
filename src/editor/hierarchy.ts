@@ -1,4 +1,4 @@
-import { AudioSource, Renderer2D, Text2D, type GameObject } from '../engine';
+import { AudioSource, Image2D, Renderer2D, Text2D, type GameObject } from '../engine';
 import { ASSET_MIME, OBJECT_MIME } from './assets';
 import { kindOf } from './project';
 import { el } from './ui';
@@ -95,7 +95,7 @@ export class HierarchyPanel {
     });
     const is2D = !obj.mesh && !!obj.getComponent(Renderer2D);
     const sound = !obj.mesh && !is2D && !!obj.getComponent(AudioSource);
-    const icon = obj.light ? '✦' : obj.camera ? '◉' : obj.mesh ? '◆' : is2D ? (obj.getComponent(Text2D) ? 'T' : '▢') : sound ? '♪' : '○';
+    const icon = obj.light ? '✦' : obj.camera ? '◉' : obj.mesh ? '◆' : is2D ? (obj.getComponent(Text2D) ? 'T' : obj.getComponent(Image2D) ? '▣' : '▢') : sound ? '♪' : '○';
     const iconClass = obj.light ? 'icon-light' : obj.camera ? 'icon-camera' : obj.mesh ? 'icon-mesh' : is2D ? 'icon-2d' : sound ? 'icon-audio' : 'icon-empty';
     // Prefab instances: their roots and the objects that come from the prefab are tinted.
     const prefab = obj.prefab ? (obj.prefabMissing ? ' prefab-missing' : ' prefab-root') : obj.prefabNode !== null && this.editor.prefabRootOf(obj) ? ' prefab-part' : '';

@@ -2,7 +2,7 @@ import type { Behaviour } from '../engine/behaviours';
 import { quat, type Vec3 } from '../engine/math';
 import { AudioSource } from '../engine/audioSource';
 import { Animator } from '../engine/animator';
-import { Shape2D, Text2D } from '../engine/shapes2d';
+import { Image2D, Shape2D, Text2D } from '../engine/shapes2d';
 import { Script } from '../engine/scripting';
 import type { GameObject, Scene } from '../engine/scene';
 import type { ResourceRef } from '../engine/mesh';
@@ -98,6 +98,7 @@ export function componentTags(o: GameObject, assetName: AssetNamer): string[] {
     const c = spec.get(o);
     if (!c) continue;
     if (c instanceof Shape2D) tags.push(`shape2d:${c.shape}${c.space === 'screen' ? ',screen' : ''}`);
+    else if (c instanceof Image2D) tags.push(`image2d${c.space === 'screen' ? ':screen' : ''}`);
     else if (c instanceof Text2D) tags.push(`text2d${c.space === 'screen' ? ':screen' : ''}`);
     else tags.push(spec.key);
   }

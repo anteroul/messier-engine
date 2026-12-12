@@ -712,12 +712,33 @@ scene.traverse((o: any) => {
   draw2d.text('draw2d', W - 75, 140, { size: 18, align: 'center', color: '#ffffff' });
 }
 
+// ---- 2D images: a red | green image (its GPU texture made here, as Node can't decode images) as a screen-space
+// Image2D, and its red half through draw2d between two texts, so the atlas is bound again after it.
+const IMAGE_AT = { x: 60, y: 150, size: 64 }, DRAWN_AT = { x: 10, y: 190, w: 40, h: 20 };
+{
+  const { Texture, Image2D, draw2d } = engine;
+  const device = renderer.device;
+  const N = 16;
+  const gpu = device.createTexture({ size: [N, N], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const px = new Uint8Array(N * N * 4);
+  for (let i = 0; i < N * N; i++) px.set(i % N < N / 2 ? [255, 0, 0, 255] : [0, 255, 0, 255], i * 4);
+  device.queue.writeTexture({ texture: gpu }, px, { bytesPerRow: N * 4 }, [N, N]);
+  const texture = new Texture({ width: N, height: N } as ImageBitmap, 'red-green');
+  texture.gpuLinear = gpu;
+  const picture = new GameObject('Picture');
+  picture.attachComponent(new Image2D({ space: 'screen', anchor: 'top-left', texture, width: IMAGE_AT.size, height: IMAGE_AT.size }));
+  picture.transform.position = [IMAGE_AT.x, -IMAGE_AT.y, 0];
+  scene.add(picture);
+  draw2d.image(texture, DRAWN_AT.x, DRAWN_AT.y, DRAWN_AT.w, DRAWN_AT.h, { region: [0, 0, 0.5, 1] });
+  draw2d.text('after', DRAWN_AT.x, DRAWN_AT.y + 24, { size: 14 });
+}
+
 renderer.device.pushErrorScope('validation');
 const stats = renderer.render(scene, camera, { grid: true, overlay, time: 0.5, draw2d: engine.draw2d });
 const validation = await renderer.device.popErrorScope();
 check('render validation', !validation, validation?.message ?? '');
 check('render stats', stats.drawCalls > 10 && stats.lights >= 7 && stats.shadowCasters > 0, JSON.stringify(stats));
-check('2D elements drawn', stats.elements2D === 4, String(stats.elements2D));
+check('2D elements drawn', stats.elements2D === 5, String(stats.elements2D));
 
 // ---- read back
 const bytesPerRow = Math.ceil((W * 4) / 256) * 256;
@@ -747,6 +768,17 @@ check('frame has content', lit > W * H * 0.05, `${((lit / (W * H)) * 100).toFixe
   const s = 3 * bytesPerRow + (W >> 1) * 4;
   const [r, b] = bgra ? [src[s + 2], src[s]] : [src[s], src[s + 2]];
   check('gradient sky fills the background', b > 100 && b > r, `r=${r} b=${b}`);
+}
+{
+  // Image texels are display colors, drawn as is: pure red and green, no tone mapping.
+  const rgb = (x: number, y: number) => {
+    const s = y * bytesPerRow + x * 4;
+    return bgra ? [src[s + 2], src[s + 1], src[s]] : [src[s], src[s + 1], src[s + 2]];
+  };
+  const left = rgb(IMAGE_AT.x - 16, IMAGE_AT.y), right = rgb(IMAGE_AT.x + 16, IMAGE_AT.y);
+  check('Image2D shows its image', left[0] > 240 && left[1] < 15 && right[1] > 240 && right[0] < 15, `left=${left} right=${right}`);
+  const drawn = rgb(DRAWN_AT.x + DRAWN_AT.w - 4, DRAWN_AT.y + DRAWN_AT.h / 2);
+  check('draw2d.image shows its region', drawn[0] > 240 && drawn[1] < 15, `${drawn}`);
 }
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {

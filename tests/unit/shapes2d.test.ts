@@ -2,7 +2,8 @@ import { check, eq, near } from './harness';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
 import { Batch2D, Draw2D, VERTEX2D_FLOATS, rectPoints, toColor, triangulate, type Point2 } from '@root/src/engine/draw2d.ts';
 import { FontAtlas, SDF_EDGE, SDF_EM, coverageToSDF, fontAtlas, layoutText, outlineThreshold, type GlyphRasterizer } from '@root/src/engine/font.ts';
-import { Shape2D, Text2D, anchorPoint } from '@root/src/engine/shapes2d.ts';
+import { Image2D, Shape2D, Text2D, anchorPoint } from '@root/src/engine/shapes2d.ts';
+import { Texture } from '@root/src/engine/material.ts';
 import { pickScreen2D, raycastScene, worldBounds } from '@root/src/engine/raycast.ts';
 import { applySceneData, serializeScene } from '@root/src/engine/serialize.ts';
 
@@ -201,4 +202,68 @@ fontAtlas.setRasterizer(boxes);
   for (let i = 0; i < d.batch.length; i += VERTEX2D_FLOATS) ys.push(d.batch.data[i + 1]);
   check('text drawn below its top', Math.min(...ys) >= 50 - 3 && Math.max(...ys) <= 50 + 12, `${Math.min(...ys)}..${Math.max(...ys)}`);
   near('measureText', [d.measureText('ab', { size: 10 }).width], [12]);
+}
+
+// ---- images
+{
+  const tex = (w: number, h: number, name = 'img') => new Texture({ width: w, height: h } as ImageBitmap, name);
+  const wide = tex(200, 100);
+  const im = new Image2D({ texture: wide, width: 4, height: 4 });
+  eq('image stretches to its size', im.localBounds(), [-2, -2, 2, 2]);
+  im.preserveAspect = true;
+  eq('keep aspect fits a wide image', im.localBounds(), [-2, -1, 2, 1]);
+  im.region = [0, 0, 0.25, 1]; // a 50 × 100 frame
+  eq('keep aspect uses the region', im.localBounds(), [-1, -2, 1, 2]);
+  im.texture = null;
+  eq('no texture: the box', im.localBounds(), [-2, -2, 2, 2]);
+
+  const b = new Batch2D();
+  const plain = new Image2D({ width: 2, height: 2 });
+  plain.build(b);
+  check('no texture: a solid rectangle, no texture runs', b.vertexCount === 6 && b.runs.length === 0);
+  near('solid rectangle area', area(b), 4);
+  b.reset();
+  const other = tex(8, 8, 'other');
+  const sprite = new Image2D({ texture: wide, region: [0.5, 0.25, 0.5, 0.5] });
+  sprite.build(b);
+  b.fillConvex(rectPoints(0, 0, 1, 1), [1, 1, 1, 1]); // solid: no run of its own
+  sprite.build(b);
+  new Image2D({ texture: other }).build(b);
+  fontAtlas.setRasterizer(boxes);
+  b.text(layoutText('a', { size: 1, family: 'sans-serif', bold: false, align: 'left', verticalAlign: 'top', lineHeight: 1, maxWidth: 0 }), 1, [1, 1, 1, 1]);
+  eq('runs change only with the texture', b.runs.map((r) => [r.first, r.texture?.name ?? 'atlas']), [[0, 'img'], [18, 'other'], [24, 'atlas']]);
+  // Top-left corner of the quad (local -x, +y) shows the region's top-left texel.
+  const uvAt = (x: number, y: number) => {
+    for (let i = 0; i < 6 * VERTEX2D_FLOATS; i += VERTEX2D_FLOATS) if (b.data[i] === x && b.data[i + 1] === y) return [b.data[i + 3], b.data[i + 4]];
+    return null;
+  };
+  eq('region maps to the corners', [uvAt(-0.5, 0.5), uvAt(0.5, -0.5)], [[0.5, 0.25], [1, 0.75]]);
+  check('image vertices are marked as images', b.data[VERTEX2D_FLOATS - 1] === -2);
+  b.reset();
+  check('reset drops the runs', b.runs.length === 0);
+
+  const d = new Draw2D();
+  d.image(other, 10, 20, 30, 40, { color: '#ff000080' });
+  const v = d.batch.data;
+  check('draw2d.image: top-left at its point, y down', v[0] === 10 && v[1] === 20 && v[3] === 0 && v[4] === 0 && d.batch.vertexCount === 6);
+  near('draw2d.image tint', [v[5], v[6], v[8]], [1, 0, 128 / 255]);
+
+  // Saved with a ref to its image asset; a missing image is a warning.
+  wide.ref = { asset: 'pics', index: 0 };
+  const scene = new Scene();
+  const o = new GameObject('Sprite');
+  o.attachComponent(new Image2D({ texture: wide, space: 'screen', anchor: 'bottom', width: 64, height: 32, color: [1, 0.5, 0.5, 1], region: [0, 0, 0.5, 1], preserveAspect: true }));
+  scene.add(o);
+  const data = serializeScene(scene);
+  eq('image texture saved as a ref', (data.objects[0] as any).image2d.texture, { asset: 'pics', index: 0 });
+  const loaded = new Scene();
+  const warnings: string[] = [];
+  applySceneData(loaded, JSON.parse(JSON.stringify(data)), { mesh: () => null, texture: (r) => ('asset' in r && r.asset === 'pics' ? wide : null) }, warnings);
+  const li = loaded.findByName('Sprite')!.getComponent(Image2D)!;
+  check('image round trip', JSON.stringify(serializeScene(loaded)) === JSON.stringify(data) && warnings.length === 0 && li.texture === wide);
+  const missing: string[] = [];
+  applySceneData(new Scene(), JSON.parse(JSON.stringify(data)), { mesh: () => null, texture: () => null }, missing);
+  check('missing image warns', missing.some((w) => w.includes('image not found')), missing.join('; '));
+  const copy = li.clone() as Image2D;
+  check('clone shares the image, copies the arrays', copy.texture === wide && copy.region !== li.region && copy.region[2] === 0.5);
 }
