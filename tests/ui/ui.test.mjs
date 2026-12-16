@@ -869,6 +869,50 @@ const busOption = await state(() => {
 });
 check('an Audio Source offers the project\'s buses', busOption.join() === 'Master,music', busOption.join());
 
+// ☰ → 2D Layers…: a layer added and moved back under UI; the 2D inspector offers it, and picking it is an undo step.
+await page.click('.file-menu summary');
+await page.click('[data-action="layers-settings"]');
+await sleep(100);
+await page.type('#layers-dialog .input-new input', 'Effects');
+await page.click('#layers-dialog .input-new button');
+await sleep(50);
+await page.click('[data-layer="Effects"] .layer-back');
+await sleep(50);
+const layersShown = await state(() => ({
+  layers: window.editor.project.project.layers2D,
+  rows: [...document.querySelectorAll('#layers-dialog .layers-row')].map((r) => r.dataset.layer),
+  defaultLocked: document.querySelector('[data-layer="Default"] .input-delete').disabled,
+}));
+check('the 2D Layers dialog adds and reorders a layer, kept in the project',
+  JSON.stringify(layersShown.layers) === JSON.stringify(['Background', 'Default', 'Foreground', 'Effects', 'UI']) &&
+  layersShown.rows.join() === layersShown.layers.join() && layersShown.defaultLocked, JSON.stringify(layersShown));
+await page.screenshot({ path: `${OUT}/ui-layers.png` });
+await page.keyboard.press('Escape');
+await sleep(50);
+const layerPick = await state(() => {
+  const title = window.engine.scene.findByName('Title');
+  window.editor.select(title);
+  const select = [...document.querySelectorAll('#inspector .row')].find((r) => r.querySelector('.row-label')?.textContent === 'Layer' && r.closest('.section')?.textContent.startsWith('Text 2D'))?.querySelector('select');
+  const options = select ? [...select.options].map((o) => o.value) : [];
+  if (select) {
+    select.value = 'Effects';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const text = title.components.find((c) => 'fontSize' in c);
+  const set = text.layer;
+  window.editor.undo();
+  return { options, set, undone: text.layer };
+});
+check('the 2D inspector offers the project\'s layers, as an undo step',
+  layerPick.options.join() === 'Background,Default,Foreground,Effects,UI' && layerPick.set === 'Effects' && layerPick.undone === 'Default', JSON.stringify(layerPick));
+await page.click('.file-menu summary');
+await page.click('[data-action="layers-settings"]');
+await sleep(100);
+await page.click('[data-layer="Effects"] .input-delete');
+await sleep(50);
+await page.keyboard.press('Escape');
+check('deleting it puts the default layers back', (await state(() => window.editor.project.project.layers2D.join())) === 'Background,Default,Foreground,UI');
+
 // ☰ → Clear Save Data: forgets what this project's game saved while played here, and only that.
 const savedKeys = await state(() => {
   window.save.set('best', 99);

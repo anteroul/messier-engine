@@ -38,6 +38,8 @@ import {
   readPrefab,
   readInputSettings,
   readAudioSettings,
+  readLayers2D,
+  setLayers2D,
   upgradeSceneData,
   quat,
   readScene,
@@ -893,6 +895,7 @@ export class ProjectManager {
     this.sceneId = '';
     input.setActions(project.input.actions);
     audio.setBuses(project.audio.buses);
+    setLayers2D(project.layers2D);
     // What Play saves stays in this browser, per project (☰ → Clear Save Data).
     let storage: Storage | null = null;
     try {
@@ -1185,7 +1188,7 @@ export class ProjectManager {
         const raw = decode(await io.read('project.json'));
         const json: unknown = JSON.parse(raw);
         if (raw !== this.written.get('project.json') && typeof json === 'object' && json) {
-          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown }; input?: unknown; audio?: unknown };
+          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown }; input?: unknown; audio?: unknown; layers2D?: unknown };
           if (typeof m.name === 'string') this.project.name = m.name;
           if (m.build && typeof m.build.title === 'string') this.project.build.title = m.build.title;
           if (m.build && Array.isArray(m.build.scenes)) {
@@ -1197,6 +1200,8 @@ export class ProjectManager {
           input.setActions(this.project.input.actions);
           this.project.audio = readAudioSettings(m.audio, warnings);
           audio.setBuses(this.project.audio.buses);
+          this.project.layers2D = readLayers2D(m.layers2D, warnings);
+          setLayers2D(this.project.layers2D);
           this.written.set('project.json', manifestText(this.project));
         }
       } catch (err) {

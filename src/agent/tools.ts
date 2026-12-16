@@ -21,6 +21,7 @@ import { describeBehaviour, describeObject, describeScene, findObject, findObjec
 import { COMPONENTS, fieldsSchema, POST_SPEC, SCENE_FIELDS, SKY_SPEC, type ComponentSpec, type FieldSpec } from './fields';
 import { INPUT_TOOLS } from './inputTools';
 import { AUDIO_TOOLS } from './audioTools';
+import { LAYER_TOOLS } from './layerTools';
 import { NAVIGATION_TOOLS } from './navigationTools';
 import { array, boolean, integer, number, object, string, tuple, validate, type ObjectSchema } from './schema';
 
@@ -89,6 +90,10 @@ export interface AgentHost {
   audioBuses(): BusSettings[];
   /** Replaces the project's mixer buses, kept with the project and heard at once. Recorded in `changes`. */
   setAudioBuses(buses: BusSettings[], changes: ChangeSet): void;
+  /** The project's 2D layers, bottom to top (a copy). */
+  layers2D(): string[];
+  /** Replaces the project's 2D layers, kept with the project and drawn by at once. Recorded in `changes`. */
+  setLayers2D(layers: string[], changes: ChangeSet): void;
   /** A loaded animation clip: an .anim asset's (index 0) or a model's n-th. */
   animation(assetId: string, index: number): AnimationClip | null;
   /** Adds an .anim asset holding `clip`, its file named after the clip (made unique); the clip gets the asset's ref. */
@@ -843,6 +848,7 @@ export const SCENE_TOOLS: readonly AgentTool[] = [
   setSceneSettings,
   ...INPUT_TOOLS,
   ...AUDIO_TOOLS,
+  ...LAYER_TOOLS,
   ...NAVIGATION_TOOLS,
   ...ANIMATION_TOOLS,
 ];

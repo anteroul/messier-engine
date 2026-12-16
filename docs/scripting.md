@@ -428,8 +428,17 @@ image.region = [(Math.floor(Time.time * 12) % FRAMES) / FRAMES, 0, 1 / FRAMES, 1
 | `lineHeight`, `maxWidth` | line spacing (× size); wrap width (0 = none) |
 | `outlineWidth`, `outlineColor` | outline around the glyphs |
 
-All three have `space`, `anchor` (screen space: `'top-left'`, `'top'`, … `'center'` … `'bottom-right'`) and `order` (higher
-draws on top).
+All three have `space`, `anchor` (screen space: `'top-left'`, `'top'`, … `'center'` … `'bottom-right'`), `layer` and
+`order`. 2D draws by **layer** first: the project's 2D layers, bottom to top, are `Background`, `Default`, `Foreground`
+and `UI` unless you change them in **☰ → 2D Layers…** (`layers2D()` lists them). Within a layer, higher `order` draws on
+top, then the hierarchy decides: children over their parents, later siblings over earlier ones. World and screen space
+are sorted apart (screen space is always over the world), and world-space 2D at the same layer and order draws back to
+front. A `layer` that isn't one of the project's draws as `Default`. Widgets take clicks in the same order.
+
+```ts
+const backdrop = this.object.getComponent(Image2D)!;
+backdrop.layer = 'Background'; // behind every sprite in Default, whatever their order
+```
 
 For throwaway drawing, `draw2d` draws over the frame in pixels from the top-left corner (y down). It only lasts one
 frame, so call it from `update` every frame:
@@ -443,6 +452,14 @@ draw2d.polygon([[0, 0], [20, 10], [0, 20]], { fill: '#fff' });
 draw2d.image(icon, 10, 40, 32, 32, { region: [0, 0, 0.5, 1], color: '#fff8' }); // icon: a Texture, e.g. an Image2D's
 draw2d.text('Paused', draw2d.width / 2, 40, { size: 32, align: 'center', bold: true, outlineWidth: 2 });
 draw2d.measureText('Paused', { size: 32 }); // { width, height }
+```
+
+`draw2d` draws over every 2D component. `draw2d.layer(name, order)` gives a drawer with the same methods that draws in a
+2D layer instead: over that layer's screen-space components of `order` and lower, under the rest.
+
+```ts
+const under = draw2d.layer('UI', -1); // under the UI layer's components (order 0), over Foreground
+under.rect(0, 0, draw2d.width, 64, { fill: '#000a' });
 ```
 
 ## UI

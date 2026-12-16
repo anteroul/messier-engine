@@ -1,7 +1,9 @@
 // Runtime of a built game (File → Build). The editor bundles this file into the exported page, next to the
 // project data: a .messier file in base64, inside <script id="messier-project" type="application/octet-stream">.
 // It plays the project's scenes in order, starting with the first, through each scene's camera.
-import { Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, input, save, sceneManager, type SaveStorage } from './engine';
+import {
+  Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, input, save, sceneManager, setLayers2D, type SaveStorage,
+} from './engine';
 import { bindGamepads, bindPointer } from './inputBinding';
 
 // Keys the browser would otherwise act on (scrolling, Space activating focused elements).
@@ -40,6 +42,7 @@ async function main(): Promise<void> {
 
   input.setActions(project.input.actions);
   audio.setBuses(project.audio.buses);
+  setLayers2D(project.layers2D);
   // Save data stays in this browser, kept apart by the game's title: hosts like itch.io serve every upload from a new
   // path (and many games from one origin), so the title is what stays the same when a game is updated.
   let storage: SaveStorage | null = null;

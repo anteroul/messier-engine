@@ -205,11 +205,17 @@ Engine.step(dt)                         src/engine/engine.ts
   gradient's sun follows the shadow-casting (or first) directional light; the capture leaves its disc out
   (`skyRadiance(d, level, 0)`), since lit surfaces already get the light's specular highlight. Saved in `settings.sky`, with `texture` as an image
   asset ref; `sceneAssetIds()` (not `collectAssetIds()`) counts it.
-- **2D** (`shapes2d.ts`, `draw2d.ts`, `font.ts`): `Shape2D`, `Image2D` and `Text2D` extend the abstract `Renderer2D`
-  component. Each frame the renderer queries them, tessellates them on the CPU into a `Batch2D` through
+- **2D** (`shapes2d.ts`, `draw2d.ts`, `font.ts`, `layers2D.ts`): `Shape2D`, `Image2D` and `Text2D` extend the abstract
+  `Renderer2D` component. Each frame the renderer queries them, tessellates them on the CPU into a `Batch2D` through
   `targetMatrix()` (world matrix, or for `space: 'screen'` a map to CSS pixels from the anchor with Y flipped),
-  and draws world-space ones after the grid (depth-tested, no depth write, sorted by `order` then back to front)
-  and screen-space ones plus the `draw2d` immediate layer between the depth-tested and on-top overlay. Shapes are
+  and draws world-space ones after the grid (depth-tested, no depth write) and screen-space ones plus the `draw2d`
+  immediate layer between the depth-tested and on-top overlay. Each space is sorted by 2D layer (the project's named
+  list, `layers2D()`, set by the hosts on load from project.json's `"layers2D"`, written only when not the default; an
+  unknown name counts as `Default`), then `order`, then (world space) back to front, then `hierarchyRank()` (a
+  depth-first numbering, redone when `Transform._hierarchyVersion` changes): `compare2D()` is that order without the
+  distance, which HUD picking and `ui.widgetAt()` use too. `draw2d.layer(name, order)` drawers are appended into the
+  screen batch (`Batch2D.append()`) after their layer's components of that order and lower; plain `draw2d` goes last.
+  `layer` is saved only when it isn't `Default`. Shapes are
   plain triangles (MSAA smooths them); text is glyph quads sampling the shared `fontAtlas`, a single-channel
   signed distance field built from glyphs that an `OffscreenCanvas` rasterizes (none under Node:
   `fontAtlas.setRasterizer()` lets tests supply glyphs). Outlines are the same quads drawn first with a lower

@@ -3,6 +3,7 @@ import { check, eq } from './harness';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
 import { Project, ProjectResources } from '@root/src/engine/project.ts';
 import { serializeScene } from '@root/src/engine/serialize.ts';
+import { DEFAULT_LAYERS_2D, readLayers2D } from '@root/src/engine/layers2D.ts';
 import { loadModelAsset, loadImageAsset } from '@root/src/engine/loaders/index.ts';
 import { Texture } from '@root/src/engine/material.ts';
 import {
@@ -101,6 +102,19 @@ async function sampleProject(): Promise<Project> {
     p.audio.buses, p.audio.buses, p.audio.buses,
   ]);
   p.audio.buses = [];
+  // And the 2D layers, which project.json leaves out while they're the default ones.
+  check('default 2D layers stay out of project.json', !('layers2D' in json));
+  p.layers2D = ['Sky', 'Default', 'Effects', 'HUD'];
+  const io4 = new MemoryFolder();
+  await writeProjectFolder(io4, p);
+  eq('and so do the 2D layers', [(await loadProjectFolder(io4)).project.layers2D, Project.decode(p.encode()).layers2D, p.subset(p.buildScenes()).layers2D], [
+    p.layers2D, p.layers2D, p.layers2D,
+  ]);
+  const hand: string[] = [];
+  eq('a hand-edited list keeps Default and drops repeats and blanks', readLayers2D(['Sky', ' Sky ', '', 7, 'HUD'], hand), ['Default', 'Sky', 'HUD']);
+  eq('with warnings', hand.length, 3);
+  eq('a list that isn\'t one is the default', readLayers2D('Sky', hand), [...DEFAULT_LAYERS_2D]);
+  p.layers2D = [...DEFAULT_LAYERS_2D];
   const built = p.subset(p.buildScenes());
   eq('so does the build subset', built.input.actions, p.input.actions);
   built.input.actions[0] = { name: 'x', type: 'button', controls: [] };

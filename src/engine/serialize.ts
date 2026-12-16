@@ -29,6 +29,7 @@ import type { Mesh, ResourceRef } from './mesh';
 import { MeshRenderer } from './meshRenderer';
 import { quat, type Quat, type Vec3 } from './math';
 import { assignKnown, isObject, pickData, type Json } from './data';
+import { DEFAULT_LAYER_2D } from './layers2D';
 import { SCENE_FORMAT, SCENE_VERSION, upgradeDocument } from './sceneFormat';
 import {
   diffInstance, expandInstance, expandPrefab, isInstanceData, missingPrefab, newNodeId, prefabDependencies, prefabDocument, unscopedId,
@@ -433,26 +434,26 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   }
   const shape = o.getComponent(Shape2D);
   if (shape) {
-    d.shape2d = pickData(shape, SHAPE2D_FIELDS);
+    d.shape2d = pick2D(shape, SHAPE2D_FIELDS);
     if (shape.points.length > 1) d.shape2d.points = shape.points.slice(0, shape.points.length & ~1);
   }
   const image = o.getComponent(Image2D);
   if (image) {
-    d.image2d = pickData(image, IMAGE2D_FIELDS);
+    d.image2d = pick2D(image, IMAGE2D_FIELDS);
     const tex = image.texture;
     if (tex?.ref) d.image2d.texture = copyRef(tex.ref);
     else if (tex) warnings.push(`${o.name}: image "${tex.name}" was created at runtime and can't be saved`);
   }
   const text = o.getComponent(Text2D);
-  if (text) d.text2d = pickData(text, TEXT2D_FIELDS);
+  if (text) d.text2d = pick2D(text, TEXT2D_FIELDS);
   const button = o.getComponent(Button);
-  if (button) d.button = pickData(button, BUTTON_FIELDS);
+  if (button) d.button = pick2D(button, BUTTON_FIELDS);
   const toggle = o.getComponent(Toggle);
-  if (toggle) d.toggle = pickData(toggle, TOGGLE_FIELDS);
+  if (toggle) d.toggle = pick2D(toggle, TOGGLE_FIELDS);
   const slider = o.getComponent(Slider);
-  if (slider) d.slider = pickData(slider, SLIDER_FIELDS);
+  if (slider) d.slider = pick2D(slider, SLIDER_FIELDS);
   const stick = o.getComponent(VirtualStick);
-  if (stick) d.virtualStick = pickData(stick, STICK_FIELDS);
+  if (stick) d.virtualStick = pick2D(stick, STICK_FIELDS);
   const layout = o.getComponent(Layout2D);
   if (layout) d.layout2d = pickData(layout, LAYOUT2D_FIELDS);
   const streamer = o.getComponent(SceneStreamer);
@@ -706,9 +707,17 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   return o;
 }
 
+/** A 2D renderer's fields; `layer` only when it isn't the default one, so files from before layers stay as they were. */
+function pick2D<T extends Renderer2D>(r: T, keys: readonly (keyof T & string)[]): Json {
+  const d = pickData(r, keys);
+  if (d.layer === DEFAULT_LAYER_2D) delete d.layer;
+  return d;
+}
+
 function fix2D<T extends Renderer2D>(r: T, space: Renderer2D['space'] = 'world'): T {
   if (!SPACES_2D.includes(r.space)) r.space = space;
   if (!ANCHORS_2D.includes(r.anchor)) r.anchor = 'center';
+  r.layer = r.layer.trim() || DEFAULT_LAYER_2D;
   return r;
 }
 

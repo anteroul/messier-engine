@@ -2,6 +2,7 @@ import { Component } from './component';
 import type { Mat4, Vec4 } from './math';
 import { ellipsePoints, rectPoints, regularPolygonPoints, type Batch2D, type Point2 } from './draw2d';
 import { fontAtlas, layoutText, TEXT_ALIGNS, TEXT_BASELINES, type TextAlign, type TextBaseline, type TextLayout } from './font';
+import { DEFAULT_LAYER_2D, hierarchyRank, layer2DIndex } from './layers2D';
 import type { Texture } from './material';
 
 /**
@@ -32,7 +33,9 @@ export abstract class Renderer2D extends Component {
   space: Space2D = 'world';
   /** Screen space: the viewport point the object's position is measured from. */
   anchor: Anchor2D = 'center';
-  /** Draw order: higher draws on top (within the same space). */
+  /** The 2D layer it draws in (the project's list, `layers2D()`): higher layers draw on top, within the same space. */
+  layer = DEFAULT_LAYER_2D;
+  /** Draw order within its layer: higher draws on top. */
   order = 0;
 
   /** Appends this renderer's triangles to `batch`, whose matrix is already set to the local → target transform. */
@@ -63,12 +66,20 @@ export abstract class Renderer2D extends Component {
   }
 }
 
+/**
+ * Compares two 2D renderers of one space and scene by drawing order (negative: `a` draws first, under `b`): by layer,
+ * then `order`, then the hierarchy (parents under their children, earlier siblings under later ones).
+ */
+export function compare2D(a: Renderer2D, b: Renderer2D): number {
+  return layer2DIndex(a.layer) - layer2DIndex(b.layer) || a.order - b.order || hierarchyRank(a.transform) - hierarchyRank(b.transform);
+}
+
 export type ShapeKind2D = 'rectangle' | 'ellipse' | 'polygon' | 'path';
 export const SHAPE_KINDS_2D: readonly ShapeKind2D[] = ['rectangle', 'ellipse', 'polygon', 'path'];
 
 /** Fields saved with a scene (`points` is saved separately because its length varies). Keep in sync with clone(). */
 export const SHAPE2D_FIELDS = [
-  'space', 'anchor', 'order', 'shape', 'width', 'height', 'cornerRadius', 'sides', 'closed', 'filled', 'fillColor', 'strokeWidth', 'strokeColor',
+  'space', 'anchor', 'layer', 'order', 'shape', 'width', 'height', 'cornerRadius', 'sides', 'closed', 'filled', 'fillColor', 'strokeWidth', 'strokeColor',
 ] as const;
 
 type Shape2DInit = Partial<Pick<Shape2D, (typeof SHAPE2D_FIELDS)[number] | 'points'>>;
@@ -144,7 +155,7 @@ export class Shape2D extends Renderer2D {
 }
 
 /** Fields saved with a scene (`texture` is saved separately, as a ref). Keep in sync with clone(). */
-export const IMAGE2D_FIELDS = ['space', 'anchor', 'order', 'width', 'height', 'color', 'region', 'preserveAspect'] as const;
+export const IMAGE2D_FIELDS = ['space', 'anchor', 'layer', 'order', 'width', 'height', 'color', 'region', 'preserveAspect'] as const;
 
 type Image2DInit = Partial<Pick<Image2D, (typeof IMAGE2D_FIELDS)[number] | 'texture'>>;
 
@@ -201,7 +212,7 @@ export class Image2D extends Renderer2D {
 
 /** Fields saved with a scene. Keep in sync with clone(). */
 export const TEXT2D_FIELDS = [
-  'space', 'anchor', 'order', 'text', 'fontSize', 'fontFamily', 'bold', 'color', 'align', 'verticalAlign', 'lineHeight', 'maxWidth',
+  'space', 'anchor', 'layer', 'order', 'text', 'fontSize', 'fontFamily', 'bold', 'color', 'align', 'verticalAlign', 'lineHeight', 'maxWidth',
   'outlineWidth', 'outlineColor',
 ] as const;
 

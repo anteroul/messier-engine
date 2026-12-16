@@ -4,7 +4,7 @@ import { fontAtlas, layoutText, type TextAlign, type TextLayout } from './font';
 import { input } from './input';
 import type { Mat4, Vec4 } from './math';
 import type { GameObject, Scene } from './scene';
-import { Renderer2D } from './shapes2d';
+import { compare2D, Renderer2D } from './shapes2d';
 import { Signal } from './signal';
 
 // Game UI: widgets that draw themselves like Shape2D and Text2D (screen space by default, scaled by the scene's
@@ -117,7 +117,7 @@ export abstract class Widget2D extends Renderer2D {
 
 /** Fields saved with a scene. Keep in sync with clone(). */
 export const BUTTON_FIELDS = [
-  'space', 'anchor', 'order', 'interactable', 'text', 'fontSize', 'bold', 'width', 'height', 'cornerRadius', 'color', 'textColor', 'action',
+  'space', 'anchor', 'layer', 'order', 'interactable', 'text', 'fontSize', 'bold', 'width', 'height', 'cornerRadius', 'color', 'textColor', 'action',
 ] as const;
 
 type ButtonInit = Partial<Pick<Button, (typeof BUTTON_FIELDS)[number]>>;
@@ -185,9 +185,9 @@ export class Button extends Widget2D {
 
   clone(): Button {
     const b = new Button({
-      space: this.space, anchor: this.anchor, order: this.order, interactable: this.interactable, text: this.text, fontSize: this.fontSize,
-      bold: this.bold, width: this.width, height: this.height, cornerRadius: this.cornerRadius, color: [...this.color],
-      textColor: [...this.textColor], action: this.action,
+      space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, text: this.text,
+      fontSize: this.fontSize, bold: this.bold, width: this.width, height: this.height, cornerRadius: this.cornerRadius,
+      color: [...this.color], textColor: [...this.textColor], action: this.action,
     });
     b.enabled = this.enabled;
     return b;
@@ -196,7 +196,7 @@ export class Button extends Widget2D {
 
 /** Fields saved with a scene. Keep in sync with clone(). */
 export const TOGGLE_FIELDS = [
-  'space', 'anchor', 'order', 'interactable', 'text', 'fontSize', 'checked', 'width', 'height', 'color', 'textColor', 'checkColor',
+  'space', 'anchor', 'layer', 'order', 'interactable', 'text', 'fontSize', 'checked', 'width', 'height', 'color', 'textColor', 'checkColor',
 ] as const;
 
 type ToggleInit = Partial<Pick<Toggle, (typeof TOGGLE_FIELDS)[number]>>;
@@ -262,9 +262,9 @@ export class Toggle extends Widget2D {
 
   clone(): Toggle {
     const t = new Toggle({
-      space: this.space, anchor: this.anchor, order: this.order, interactable: this.interactable, text: this.text, fontSize: this.fontSize,
-      checked: this.checked, width: this.width, height: this.height, color: [...this.color], textColor: [...this.textColor],
-      checkColor: [...this.checkColor],
+      space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, text: this.text,
+      fontSize: this.fontSize, checked: this.checked, width: this.width, height: this.height, color: [...this.color],
+      textColor: [...this.textColor], checkColor: [...this.checkColor],
     });
     t.enabled = this.enabled;
     return t;
@@ -273,7 +273,7 @@ export class Toggle extends Widget2D {
 
 /** Fields saved with a scene. Keep in sync with clone(). */
 export const SLIDER_FIELDS = [
-  'space', 'anchor', 'order', 'interactable', 'value', 'min', 'max', 'step', 'width', 'height', 'color', 'fillColor', 'handleColor',
+  'space', 'anchor', 'layer', 'order', 'interactable', 'value', 'min', 'max', 'step', 'width', 'height', 'color', 'fillColor', 'handleColor',
 ] as const;
 
 type SliderInit = Partial<Pick<Slider, (typeof SLIDER_FIELDS)[number]>>;
@@ -363,9 +363,9 @@ export class Slider extends Widget2D {
 
   clone(): Slider {
     const s = new Slider({
-      space: this.space, anchor: this.anchor, order: this.order, interactable: this.interactable, value: this.value, min: this.min,
-      max: this.max, step: this.step, width: this.width, height: this.height, color: [...this.color], fillColor: [...this.fillColor],
-      handleColor: [...this.handleColor],
+      space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, value: this.value,
+      min: this.min, max: this.max, step: this.step, width: this.width, height: this.height, color: [...this.color],
+      fillColor: [...this.fillColor], handleColor: [...this.handleColor],
     });
     s.enabled = this.enabled;
     return s;
@@ -373,7 +373,7 @@ export class Slider extends Widget2D {
 }
 
 /** Fields saved with a scene. Keep in sync with clone(). */
-export const STICK_FIELDS = ['space', 'anchor', 'order', 'interactable', 'radius', 'action', 'color', 'knobColor'] as const;
+export const STICK_FIELDS = ['space', 'anchor', 'layer', 'order', 'interactable', 'radius', 'action', 'color', 'knobColor'] as const;
 
 type StickInit = Partial<Pick<VirtualStick, (typeof STICK_FIELDS)[number]>>;
 
@@ -440,8 +440,8 @@ export class VirtualStick extends Widget2D {
 
   clone(): VirtualStick {
     const s = new VirtualStick({
-      space: this.space, anchor: this.anchor, order: this.order, interactable: this.interactable, radius: this.radius, action: this.action,
-      color: [...this.color], knobColor: [...this.knobColor],
+      space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, radius: this.radius,
+      action: this.action, color: [...this.color], knobColor: [...this.knobColor],
     });
     s.enabled = this.enabled;
     return s;
@@ -555,9 +555,9 @@ export class UISystem {
     const [w, h] = input.viewSize;
     let best: Widget2D | null = null;
     for (const wd of scene.query(Widget2D)) {
-      if (!wd.interactable || wd.space !== 'screen' || (best && wd.order < best.order)) continue;
+      if (!wd.interactable || wd.space !== 'screen' || (best && compare2D(wd, best) < 0)) continue;
       const local = this.toLocal(wd, x, y, w, h);
-      if (local && inside(wd, local)) best = wd; // later ones draw on top at equal order
+      if (local && inside(wd, local)) best = wd; // ties: later ones draw on top
     }
     return best;
   }

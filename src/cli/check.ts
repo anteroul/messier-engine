@@ -8,6 +8,7 @@ import { ScriptAsset, ScriptLibrary } from '../engine/scripting';
 import { actionProblem } from '../engine/inputActions';
 import { NavMeshAgent, NavMeshSurface } from '../engine/navigation';
 import type { Scene } from '../engine/scene';
+import { Renderer2D } from '../engine/shapes2d';
 
 export type Severity = 'error' | 'warning' | 'info';
 
@@ -92,7 +93,9 @@ export async function checkProject(folder: FolderIO, options: CheckOptions = {})
     const sceneWarnings: string[] = [];
     try {
       const scene = await resources.instantiate(entry, scripts, sceneWarnings);
-      for (const w of navigationProblems(scene)) diagnostics.push({ severity: 'warning', source: 'scene', file: entry.id, message: w });
+      for (const w of [...navigationProblems(scene), ...layerProblems(scene, project.layers2D)]) {
+        diagnostics.push({ severity: 'warning', source: 'scene', file: entry.id, message: w });
+      }
     } catch (err) {
       diagnostics.push({ severity: 'error', source: 'scene', file: entry.id, message: (err as Error).message });
     }
@@ -149,6 +152,17 @@ export function readOnly(io: FolderIO): FolderIO & { created: string[] } {
       return w ? { size: w.byteLength, modified: Date.now() } : io.stat(path);
     },
   };
+}
+
+/** 2D renderers (inactive ones too) naming a layer the project doesn't have: they draw as Default. */
+function layerProblems(scene: Scene, layers: readonly string[]): string[] {
+  const out: string[] = [];
+  scene.traverse((o) => {
+    for (const r of o.getComponents(Renderer2D)) {
+      if (!layers.includes(r.layer)) out.push(`${o.name}: its 2D layer "${r.layer}" isn't one of the project's (${layers.join(', ')}), so it draws as Default`);
+    }
+  });
+  return out;
 }
 
 /** Agents with nothing to walk on: no NavMesh Surface of their agent type in the scene. */

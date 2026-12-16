@@ -2,7 +2,7 @@ import { mat4, vec3, type Vec3 } from './math';
 import type { Ray } from './camera';
 import type { GameObject, Scene } from './scene';
 import { VERTEX_STRIDE_FLOATS } from './mesh';
-import { Renderer2D } from './shapes2d';
+import { compare2D, Renderer2D } from './shapes2d';
 
 export interface RaycastHit {
   object: GameObject;
@@ -106,7 +106,7 @@ export function pickScreen2D(scene: Scene, x: number, y: number, width: number, 
   let best: Renderer2D | null = null;
   const m = new Float32Array(16);
   for (const r of scene.query(Renderer2D)) {
-    if (r.space !== 'screen' || (best && r.order < best.order)) continue;
+    if (r.space !== 'screen' || (best && compare2D(r, best) < 0)) continue;
     // Invert the 2D part of the local → pixel map.
     r.targetMatrix(width, height, m);
     const det = m[0] * m[5] - m[1] * m[4];
@@ -114,7 +114,7 @@ export function pickScreen2D(scene: Scene, x: number, y: number, width: number, 
     const dx = x - m[12], dy = y - m[13];
     const u = (m[5] * dx - m[4] * dy) / det, v = (m[0] * dy - m[1] * dx) / det;
     const [x0, y0, x1, y1] = r.localBounds();
-    // Later ones draw on top at equal order.
+    // Ties: later ones draw on top.
     if (u >= x0 && u <= x1 && v >= y0 && v <= y1) best = r;
   }
   return best;
