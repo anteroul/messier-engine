@@ -68,6 +68,27 @@ const screenOf = (expr) =>
     return [r.left + s[0], r.top + s[1]];
   }, expr);
 const state = (fn) => page.evaluate(fn);
+/** Waits, checking every frame, until `fn` (run in the page with `arg`) is truthy: true, or false after `timeout` ms. */
+const waitFor = (fn, timeout = 5000, arg) => page.waitForFunction(fn, { timeout, polling: 'raf' }, arg).then(() => true, () => false);
+/**
+ * Waits until `fn` (run in the page; no closure) reads the same for `frames` frames in a row, the engine stepping once a
+ * frame: `{ value, settled }`, `settled` false if it was still changing after `timeout` ms.
+ */
+const steady = (fn, frames = 5, timeout = 5000) =>
+  page.evaluate((src, frames, timeout) => new Promise((resolve) => {
+    const read = new Function(`return (${src})()`);
+    const start = performance.now();
+    let value = read(), same = 0;
+    const tick = () => {
+      const v = read();
+      same = v === value ? same + 1 : 0;
+      value = v;
+      if (same >= frames) resolve({ value, settled: true });
+      else if (performance.now() - start > timeout) resolve({ value, settled: false });
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), fn.toString(), frames, timeout);
 
 // --- Click-select
 const [sx, sy] = await screenOf(`engine.scene.findByName('Plastic Sphere').worldPosition()`);
@@ -685,24 +706,24 @@ export default class Walker extends Script {
   ed.setMode('translate');
 });
 await page.click('[data-action="play"]');
-await sleep(50);
+// Conditions, not fixed waits: frames come slowly on a busy machine.
+await waitFor(() => window.engine.playing && document.activeElement?.id === 'gpu-canvas', 3000);
 const focused = await state(() => document.activeElement?.id);
-const x0 = await state(() => window.engine.scene.findByName('Empty').transform.position[0]);
+const emptyX = () => state(() => window.engine.scene.findByName('Empty').transform.position[0]);
+const x0 = await emptyX();
 await page.keyboard.down('KeyD');
 await page.keyboard.press('KeyE'); // would switch the gizmo to rotate outside Play
-await sleep(400);
+// Held until the walker (2 m/s) has clearly moved, then let go: it stops.
+const moved = await waitFor((x0) => window.engine.scene.findByName('Empty').transform.position[0] - x0 > 0.3, 5000, x0);
 await page.keyboard.up('KeyD');
-await sleep(50);
-const emptyX = () => state(() => window.engine.scene.findByName('Empty').transform.position[0]);
-const walk = { x: await emptyX(), mode: await state(() => window.editor.gizmo.mode) };
-await sleep(150);
-walk.stopped = (await emptyX()) === walk.x; // the key was released
+const stop = await steady(() => window.engine.scene.findByName('Empty').transform.position[0]);
+const walk = { moved, x: stop.value, stopped: stop.settled, mode: await state(() => window.editor.gizmo.mode) };
 check('play gives the viewport focus', focused === 'gpu-canvas', String(focused));
-check('keys drive scripts during play', walk.x - x0 > 0.3 && walk.stopped, JSON.stringify({ x0, ...walk }));
+check('keys drive scripts during play', walk.moved && walk.stopped, JSON.stringify({ x0, ...walk }));
 check('editor shortcuts off during play', walk.mode === 'translate', walk.mode);
 await page.keyboard.press('Escape');
-await sleep(50);
-check('Esc stops play', (await state(() => !window.engine.playing)) && (await emptyX()) === x0);
+const stopped = await waitFor(() => !window.engine.playing, 3000);
+check('Esc stops play', stopped && (await emptyX()) === x0);
 await page.keyboard.press('KeyE');
 check('shortcuts back after stop', (await state(() => window.editor.gizmo.mode)) === 'rotate');
 await page.keyboard.press('KeyW');
@@ -1646,9 +1667,13 @@ await page.select('.scene-select', gemRush);
 await sleep(300);
 await page.evaluate(() => document.getElementById('gpu-canvas').focus());
 await page.keyboard.press('KeyP');
+// W only reaches the game once Play runs (before, it's the editor's Move shortcut). Held until the ball has rolled
+// forward; then the spawner, which adds a gem every second of game time, has had time for one.
+await waitFor(() => window.engine.playing && window.engine.scene.findByName('Player'), 5000);
 await page.keyboard.down('KeyW');
-await sleep(1500);
+await waitFor(() => window.engine.scene.findByName('Player').transform.position[2] < 4.5, 5000);
 await page.keyboard.up('KeyW');
+await waitFor(() => window.engine.scene.getGroup('gems').length > 0, 5000);
 const gameNames = DEMO_SCRIPTS.split(',').slice(3);
 const game = await page.evaluate((names) => ({
   playing: window.engine.playing,
