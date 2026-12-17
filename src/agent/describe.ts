@@ -190,6 +190,8 @@ export function describeObject(o: GameObject, assetName: AssetNamer): Record<str
       } else if (f.kind === 'numbers') {
         const v = c[f.key] as number[];
         if (v.length) fields[f.key] = roundAll(v);
+      } else if (f.kind === 'strings') {
+        fields[f.key] = [...(c[f.key] as string[])];
       } else if (f.kind === 'string') {
         if (c[f.key]) fields[f.key] = c[f.key];
       } else if (f.kind === 'sound' && c instanceof AudioSource && c.clip) {

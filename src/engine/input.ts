@@ -50,6 +50,13 @@ interface TouchRecord {
   ui: boolean;
 }
 
+/** The keys that edit typed text (`input.textInput`). */
+export type TextEditKey = 'Backspace' | 'Delete' | 'ArrowLeft' | 'ArrowRight' | 'Home' | 'End';
+export const TEXT_EDIT_KEYS: readonly TextEditKey[] = ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'];
+
+/** One step of typing: text to insert, or an editing key. */
+export type TextEdit = { text: string } | { key: TextEditKey };
+
 /**
  * Keyboard, mouse, gamepad and touch state for scripts. Keys go by `KeyboardEvent.code` ('KeyW', 'ArrowUp', 'Space',
  * 'ShiftLeft'…), so bindings don't move with the keyboard layout. Mouse buttons (`'MouseLeft'`, `'MouseRight'`…) and
@@ -91,6 +98,8 @@ export class InputState {
   /** Codes whose press a UI widget took: invisible to scripts until they're let go. */
   private readonly consumed = new Set<string>();
   private device: InputDevice | null = null;
+  private readonly typed: TextEdit[] = [];
+  private textWanted = false;
 
   /**
    * Set by `lockPointer()`. Browsers only lock the pointer from inside a user gesture, so the host locks it on the
@@ -99,6 +108,11 @@ export class InputState {
   wantsPointerLock = false;
   /** Set by the host: lets go of a pointer lock (`lockPointer(false)`, `reset()`). */
   releasePointerLock: (() => void) | null = null;
+  /**
+   * Set by the host: called when `wantsTextInput` changes, so it can start or stop forwarding typed text (and show a
+   * touch screen's keyboard).
+   */
+  textInputChanged: ((on: boolean) => void) | null = null;
   /** Set by the host: the gamepads connected now (a browser's `navigator.getGamepads()`), polled once a frame. */
   gamepadSource: (() => readonly (GamepadLike | null)[]) | null = null;
   /** Sticks read 0 inside this radius (0…0.9), so a stick at rest doesn't drift. */
@@ -217,6 +231,41 @@ export class InputState {
     this.pressedNow.delete(code);
     if (held) this.consumed.add(code);
     else this.releasedNow.delete(code); // a tap between two updates: its release goes too
+  }
+
+  /**
+   * Whether the game wants typed text now. A focused TextField sets it; a script reading `textInput` itself sets it
+   * too. While it's set the host forwards typing (and shows the keyboard on a touch screen, after the next tap).
+   */
+  get wantsTextInput(): boolean {
+    return this.textWanted;
+  }
+  set wantsTextInput(on: boolean) {
+    if (this.textWanted === !!on) return;
+    this.textWanted = !!on;
+    this.textInputChanged?.(this.textWanted);
+  }
+
+  /**
+   * This update's typing, in order and with key repeats: text (characters, a paste, a word from an input method) and
+   * the editing keys. Only while `wantsTextInput` is set.
+   */
+  get textInput(): readonly TextEdit[] {
+    return this.typed;
+  }
+
+  /** The text typed this update (`textInput`'s characters together). */
+  get typedText(): string {
+    let s = '';
+    for (const e of this.typed) if ('text' in e) s += e.text;
+    return s;
+  }
+
+  /** Hides every keyboard key's press but the modifiers' from scripts until it's let go (a text field has the keyboard). */
+  _consumeKeys(): void {
+    for (const c of [...this.down, ...this.pressedNow]) {
+      if (!/^(Mouse|Gamepad|Shift|Control|Alt|Meta)/.test(c)) this.consume(c);
+    }
   }
 
   /** Whether a press that `consume()` took is still held. */
@@ -352,6 +401,18 @@ export class InputState {
     this.pressedNow.add(code);
   }
 
+  /** Text typed while `wantsTextInput` is set (control characters are dropped). */
+  typeText(text: string): void {
+    if (!this.textWanted) return;
+    const clean = String(text).replace(/[\u0000-\u001f\u007f]/g, '');
+    if (clean) this.typed.push({ text: clean });
+  }
+
+  /** An editing key pressed (or repeated) while `wantsTextInput` is set. */
+  typeKey(key: TextEditKey): void {
+    if (this.textWanted && TEXT_EDIT_KEYS.includes(key)) this.typed.push({ key });
+  }
+
   keyUp(code: string): void {
     if (this.consumed.delete(code)) return;
     if (!this.down.delete(code)) return;
@@ -450,6 +511,8 @@ export class InputState {
     this.pressedActions.clear();
     this.letGo.clear();
     this.consumed.clear();
+    this.typed.length = 0;
+    this.wantsTextInput = false;
     this.wantsPointerLock = false;
     if (this.locked) this.releasePointerLock?.();
   }
@@ -497,6 +560,7 @@ export class InputState {
     this.letGo.clear();
     this.pressedNow.clear();
     this.releasedNow.clear();
+    this.typed.length = 0;
     this.delta.fill(0);
     this.wheel.fill(0);
     for (const [id, t] of this.touchMap) {

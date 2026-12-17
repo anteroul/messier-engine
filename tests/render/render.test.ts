@@ -755,12 +755,23 @@ const LAYERS_AT = { x: 124, y: 150 }, CHILD_AT = { x: 124, y: 196 };
   parent.attachComponent(new Shape2D({ space: 'screen', anchor: 'top-left', width: 28, height: 28, fillColor: [1, 0, 1, 1] }));
 }
 
+// ---- masks: a 20-pixel Mask2D cuts its child, a 40-pixel cyan square, to its own size.
+const MASK_AT = { x: 170, y: 150 };
+{
+  const { Shape2D, Mask2D } = engine;
+  const area = new GameObject('Mask');
+  area.attachComponent(new Mask2D({ space: 'screen', anchor: 'top-left', width: 20, height: 20 }));
+  area.transform.position = [MASK_AT.x, -MASK_AT.y, 0];
+  area.add(new GameObject('Masked')).attachComponent(new Shape2D({ space: 'screen', anchor: 'top-left', width: 40, height: 40, fillColor: [0, 1, 1, 1] }));
+  scene.add(area);
+}
+
 renderer.device.pushErrorScope('validation');
 const stats = renderer.render(scene, camera, { grid: true, overlay, time: 0.5, draw2d: engine.draw2d });
 const validation = await renderer.device.popErrorScope();
 check('render validation', !validation, validation?.message ?? '');
 check('render stats', stats.drawCalls > 10 && stats.lights >= 7 && stats.shadowCasters > 0, JSON.stringify(stats));
-check('2D elements drawn', stats.elements2D === 9, String(stats.elements2D));
+check('2D elements drawn (masks draw nothing)', stats.elements2D === 10, String(stats.elements2D));
 
 // ---- read back
 const bytesPerRow = Math.ceil((W * 4) / 256) * 256;
@@ -812,6 +823,8 @@ check('frame has content', lit > W * H * 0.05, `${((lit / (W * H)) * 100).toFixe
   check('2D layers: UI over a draw2d layer over Background', is(mid, [1, 0, 0]) && is(between, [0, 0, 1]) && is(out, [0, 1, 0]), `${mid} | ${between} | ${out}`);
   const child = rgb(CHILD_AT.x, CHILD_AT.y), parentEdge = rgb(CHILD_AT.x + 11, CHILD_AT.y);
   check('2D: a child draws over its parent', is(child, [1, 1, 0]) && is(parentEdge, [1, 0, 1]), `${child} | ${parentEdge}`);
+  const masked = rgb(MASK_AT.x + 7, MASK_AT.y), cut = rgb(MASK_AT.x + 15, MASK_AT.y);
+  check('2D: a mask cuts its child to its rectangle', is(masked, [0, 1, 1]) && !is(cut, [0, 1, 1]), `${masked} | ${cut}`);
 }
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -1928,7 +1941,7 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
 
 // ---- game UI: every widget builds its geometry and draws in the HUD (glyphs are the stand-in boxes). Saved as ui.png.
 {
-  const { Button, Toggle, Slider, VirtualStick, Layout2D } = engine;
+  const { Button, Toggle, Slider, VirtualStick, Layout2D, ProgressBar, TextField, Dropdown } = engine;
   const device = renderer.device;
   const s = new Scene();
   s.background = [0.1, 0.12, 0.15];
@@ -1939,13 +1952,17 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   menu.add(new GameObject('Sound')).attachComponent(new Toggle({ text: 'Sound', checked: true }));
   menu.add(new GameObject('Volume')).attachComponent(new Slider({ value: 0.7 }));
   menu.add(new GameObject('Loading')).attachComponent(new Slider({ value: 0.3, interactable: false, height: 10 }));
+  menu.add(new GameObject('Health')).attachComponent(new ProgressBar({ value: 0.6, fillColor: [0.9, 0.2, 0.3, 1] }));
+  menu.add(new GameObject('Name')).attachComponent(new TextField({ text: 'Player One' }));
+  // Open: its list draws over everything (here, over the stick's corner of the menu).
+  menu.add(new GameObject('Mode')).attachComponent(new Dropdown({ options: ['Easy', 'Normal', 'Hard'] })).open();
   s.add(new GameObject('Stick')).attachComponent(new VirtualStick()).transform.position = [100, 100, 0];
   engine.layoutUI(s);
   const cam = new Camera();
   device.pushErrorScope('validation');
   const st = renderer.render(s, cam, { time: 0 });
   const uiErr = await device.popErrorScope();
-  check('every widget draws', !uiErr && st.elements2D === 5, uiErr?.message ?? JSON.stringify(st));
+  check('every widget draws', !uiErr && st.elements2D === 8, uiErr?.message ?? JSON.stringify(st));
   const bpr = Math.ceil((W * 4) / 256) * 256;
   const out = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   const e = device.createCommandEncoder();

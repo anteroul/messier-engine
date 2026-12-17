@@ -4,7 +4,7 @@
 import {
   Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, input, save, sceneManager, setLayers2D, type SaveStorage,
 } from './engine';
-import { bindGamepads, bindPointer } from './inputBinding';
+import { bindGamepads, bindPointer, bindTextInput, isGameTextInput } from './inputBinding';
 
 // Keys the browser would otherwise act on (scrolling, Space activating focused elements).
 const CAPTURED_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Tab']);
@@ -92,13 +92,15 @@ function bindInput(canvas: HTMLCanvasElement): void {
     audio.resume();
     if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts alone
     input.keyDown(e.code);
-    if (CAPTURED_KEYS.has(e.code)) e.preventDefault();
+    // The page doesn't scroll, but the text box for text fields gets its keys.
+    if (CAPTURED_KEYS.has(e.code) && !isGameTextInput(e.target)) e.preventDefault();
   });
   window.addEventListener('keyup', (e) => input.keyUp(e.code));
   window.addEventListener('blur', () => input.reset());
   canvas.addEventListener('pointerdown', () => canvas.focus());
   bindPointer(canvas);
   bindGamepads();
+  bindTextInput(canvas);
 }
 
 /**

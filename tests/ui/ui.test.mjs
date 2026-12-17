@@ -801,6 +801,61 @@ await state(() => {
   delete globalThis.__mouse;
 });
 
+// --- ＋ Add → Scroll Area, Progress Bar, Dropdown and Text Field; in Play, typing into the text field goes through the
+// page's hidden text box (bindTextInput), and Esc lets go of the field before a second one stops Play.
+for (const action of ['add-scroll', 'add-progress', 'add-dropdown', 'add-text-field']) {
+  await page.click('.add-menu summary');
+  await page.click(`[data-action="${action}"]`);
+  await sleep(80);
+}
+const widgets = await state(() => {
+  const find = (n) => window.engine.scene.findByName(n);
+  // Apart, so each can be seen (and the text field is in the middle).
+  find('Scroll Area').transform.position = [-300, 0, 0];
+  find('Progress Bar').transform.position = [0, 140, 0];
+  find('Dropdown').transform.position = [0, 80, 0];
+  const area = find('Scroll Area');
+  return {
+    selected: window.editor.selected?.name,
+    sections: [...document.querySelectorAll('#inspector .section-header > span')].map((h) => h.textContent.trim()),
+    // The mask: a width and height, no color.
+    mask: area.components.some((c) => 'width' in c && !('color' in c)),
+    lines: area.children[0]?.children.length,
+  };
+});
+check('＋ Add → Scroll Area, Progress Bar, Dropdown, Text Field', widgets.selected === 'Text Field' && widgets.mask && widgets.lines === 10 &&
+  widgets.sections.some((t) => t.includes('Text Field')), JSON.stringify(widgets));
+await sleep(100);
+await page.screenshot({ path: `${OUT}/ui-widgets.png` });
+await page.click('[data-action="play"]');
+await sleep(300);
+const fieldBox = await (await page.$('#gpu-canvas')).boundingBox();
+await page.mouse.click(fieldBox.x + fieldBox.width / 2, fieldBox.y + fieldBox.height / 2);
+await sleep(150);
+await page.keyboard.type('Adx');
+await page.keyboard.press('Backspace');
+await page.keyboard.type('a L');
+await sleep(150);
+const typed = await state(() => {
+  const field = window.engine.scene.findByName('Text Field').components.find((c) => 'placeholder' in c);
+  return { text: field.text, box: document.activeElement?.hasAttribute('data-game-text-input') ?? false, playing: window.engine.playing };
+});
+check('in Play a click on a text field takes typing, through the page\'s text box', typed.text === 'Ada L' && typed.box && typed.playing, JSON.stringify(typed));
+await page.screenshot({ path: `${OUT}/ui-text-field.png` });
+await page.keyboard.press('Escape');
+await sleep(100);
+const letGo = await state(() => ({ playing: window.engine.playing, box: document.activeElement?.hasAttribute('data-game-text-input') ?? false }));
+check('Esc lets go of the field first', letGo.playing && !letGo.box, JSON.stringify(letGo));
+await page.keyboard.press('Escape');
+await sleep(100);
+check('a second Esc stops Play', await state(() => !window.engine.playing));
+await state(() => {
+  for (const n of ['Text Field', 'Dropdown', 'Progress Bar', 'Scroll Area']) {
+    window.editor.select(window.engine.scene.findByName(n));
+    window.editor.deleteSelected();
+  }
+});
+
 // --- Input actions: ☰ → Input… adds an action, binding a key and a gamepad button by pressing them. During Play a
 // gamepad (a stand-in for the Gamepad API: headless Chromium has none) presses it and moves the stick, and fingers on
 // the canvas reach input.touches, the first one also as the mouse.

@@ -114,3 +114,75 @@ export function bindGamepads(options: { active?: () => boolean } = {}): void {
     }
   };
 }
+
+/** Marks the hidden box `bindTextInput()` types into, so the editor's shortcuts know it's the game's. */
+export const GAME_TEXT_INPUT = 'data-game-text-input';
+
+/** Whether a key event comes from that box (its keys must type, so the page mustn't cancel them). */
+export function isGameTextInput(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.hasAttribute(GAME_TEXT_INPUT);
+}
+
+/**
+ * Typing for text fields: while `input.wantsTextInput` is set, a hidden text box next to `canvas` has the focus, and
+ * what's typed into it (keys, a paste, an input method's words, a phone's keyboard) goes to `input.typeText()` /
+ * `typeKey()`. It always holds one space with the caret after it, so a Backspace on a phone's keyboard, which sends no
+ * key code, still shows up as the space going. Touch screens only show their keyboard for a focus inside a tap, so it
+ * takes the focus again on the next tap on the canvas.
+ */
+export function bindTextInput(canvas: HTMLCanvasElement, options: { active?: () => boolean } = {}): void {
+  const active = options.active ?? (() => true);
+  const box = document.createElement('textarea');
+  box.setAttribute(GAME_TEXT_INPUT, '');
+  box.setAttribute('aria-label', 'Game text input');
+  box.autocomplete = 'off';
+  box.spellcheck = false;
+  box.setAttribute('autocapitalize', 'off');
+  // On the page, so it can take the focus, but out of sight.
+  Object.assign(box.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', border: '0', padding: '0', resize: 'none', pointerEvents: 'none' });
+  document.body.append(box);
+  const SENTINEL = ' ';
+  const rearm = () => {
+    box.value = SENTINEL;
+    box.setSelectionRange(1, 1);
+  };
+  let composing = false;
+  const take = () => {
+    if (composing) return;
+    const v = box.value;
+    if (v.startsWith(SENTINEL)) {
+      if (v.length > 1) input.typeText(v.slice(1));
+    } else {
+      input.typeKey('Backspace');
+      if (v) input.typeText(v);
+    }
+    rearm();
+  };
+  box.addEventListener('input', take);
+  box.addEventListener('compositionstart', () => (composing = true));
+  box.addEventListener('compositionend', () => {
+    composing = false;
+    take();
+  });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Delete' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault(); // the caret stays after the space
+      if (active()) input.typeKey(e.key);
+    } else if (['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key) || ((e.ctrlKey || e.metaKey) && e.code === 'KeyA')) {
+      // No line breaks, and the caret stays after the space: the game moves the focus with these.
+      e.preventDefault();
+    }
+  });
+  const focus = () => {
+    if (document.activeElement === box) return;
+    rearm();
+    box.focus({ preventScroll: true });
+  };
+  input.textInputChanged = (on) => {
+    if (on && active()) focus();
+    else if (document.activeElement === box) canvas.focus({ preventScroll: true });
+  };
+  canvas.addEventListener('pointerup', () => {
+    if (input.wantsTextInput && active()) focus();
+  });
+}

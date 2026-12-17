@@ -126,6 +126,56 @@ export function triangulate(pts: readonly Point2[]): number[] {
   return out;
 }
 
+// ---- clipping --------------------------------------------------------------------------------------------------
+
+/** A half-space of a batch's target space: what has nx·x + ny·y + nz·z + d ≥ 0 is kept. */
+export type ClipPlane = readonly [nx: number, ny: number, nz: number, d: number];
+
+/** Keeps nothing (a mask flattened to nothing hides what it clips). */
+const NOTHING: ClipPlane = [0, 0, 0, -1];
+
+/**
+ * The planes that keep what's over the local rectangle (x0, y0)–(x1, y1) once mapped by `m` (local → target, null:
+ * identity): one through each edge, standing on the rectangle's plane, so world-space content in front of or behind
+ * it is cut along the same lines.
+ */
+export function rectClipPlanes(m: Mat4 | null, x0: number, y0: number, x1: number, y1: number): ClipPlane[] {
+  const at = (x: number, y: number): Vec3 =>
+    m ? [m[0] * x + m[4] * y + m[12], m[1] * x + m[5] * y + m[13], m[2] * x + m[6] * y + m[14]] : [x, y, 0];
+  const lx = Math.min(x0, x1), hx = Math.max(x0, x1), ly = Math.min(y0, y1), hy = Math.max(y0, y1);
+  const corners = [at(lx, ly), at(hx, ly), at(hx, hy), at(lx, hy)];
+  const ex = m ? [m[0], m[1], m[2]] : [1, 0, 0], ey = m ? [m[4], m[5], m[6]] : [0, 1, 0];
+  // The rectangle's normal.
+  const n = [ex[1] * ey[2] - ex[2] * ey[1], ex[2] * ey[0] - ex[0] * ey[2], ex[0] * ey[1] - ex[1] * ey[0]];
+  if (Math.hypot(n[0], n[1], n[2]) < 1e-12 || hx - lx <= 0 || hy - ly <= 0) return [NOTHING];
+  const c = at((lx + hx) / 2, (ly + hy) / 2);
+  const out: ClipPlane[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i], b = corners[(i + 1) % 4];
+    const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let px = n[1] * e[2] - n[2] * e[1], py = n[2] * e[0] - n[0] * e[2], pz = n[0] * e[1] - n[1] * e[0];
+    const len = Math.hypot(px, py, pz);
+    if (len < 1e-12) return [NOTHING];
+    px /= len;
+    py /= len;
+    pz /= len;
+    // Pointing in, toward the center.
+    if (px * (c[0] - a[0]) + py * (c[1] - a[1]) + pz * (c[2] - a[2]) < 0) {
+      px = -px;
+      py = -py;
+      pz = -pz;
+    }
+    out.push([px, py, pz, -(px * a[0] + py * a[1] + pz * a[2])]);
+  }
+  return out;
+}
+
+/** Whether a target-space point is kept by every plane. */
+export function insideClip(planes: readonly ClipPlane[], x: number, y: number, z = 0): boolean {
+  for (const p of planes) if (p[0] * x + p[1] * y + p[2] * z + p[3] < -1e-6) return false;
+  return true;
+}
+
 // ---- batch -----------------------------------------------------------------------------------------------------
 
 /**
@@ -168,6 +218,78 @@ export class Batch2D {
     this.reserve(other.length);
     this.data.set(other.data.subarray(0, other.length), this.length);
     this.length += other.length;
+  }
+
+  /**
+   * Cuts the vertices from `start` on to the part every plane keeps (Sutherland–Hodgman per triangle, interpolating
+   * texture coordinates and colors), moving the texture changes along with them.
+   */
+  clipFrom(start: number, planes: readonly ClipPlane[]): void {
+    const F = VERTEX2D_FLOATS;
+    const end = this.vertexCount;
+    if (!planes.length || end <= start) return;
+    const src = this.data.slice(start * F, end * F);
+    this.length = start * F;
+    const runs = this.runs;
+    let ri = 0;
+    while (ri < runs.length && runs[ri].first < start) ri++;
+    let a = new Float32Array((3 + planes.length) * F), b = new Float32Array((3 + planes.length) * F);
+    const side = (v: Float32Array, i: number, p: ClipPlane) => p[0] * v[i] + p[1] * v[i + 1] + p[2] * v[i + 2] + p[3];
+    for (let t = 0; t < src.length; t += 3 * F) {
+      const old = start + t / F;
+      while (ri < runs.length && runs[ri].first <= old) runs[ri++].first = this.vertexCount;
+      let all = true;
+      for (const p of planes) {
+        if (side(src, t, p) < 0 || side(src, t + F, p) < 0 || side(src, t + 2 * F, p) < 0) {
+          all = false;
+          break;
+        }
+      }
+      if (all) {
+        this.reserve(3 * F);
+        this.data.set(src.subarray(t, t + 3 * F), this.length);
+        this.length += 3 * F;
+        continue;
+      }
+      a.set(src.subarray(t, t + 3 * F));
+      let n = 3;
+      for (const p of planes) {
+        let m = 0;
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const di = side(a, i * F, p), dj = side(a, j * F, p);
+          if (di >= 0) b.set(a.subarray(i * F, i * F + F), m++ * F);
+          if ((di >= 0) !== (dj >= 0)) {
+            const k = di / (di - dj), o = m++ * F;
+            for (let f = 0; f < F; f++) b[o + f] = a[i * F + f] + (a[j * F + f] - a[i * F + f]) * k;
+          }
+        }
+        [a, b] = [b, a];
+        n = m;
+        if (n < 3) break;
+      }
+      if (n < 3) continue;
+      this.reserve((n - 2) * 3 * F);
+      for (let i = 1; i < n - 1; i++) {
+        this.data.set(a.subarray(0, F), this.length);
+        this.data.set(a.subarray(i * F, i * F + 2 * F), this.length + F);
+        this.length += 3 * F;
+      }
+    }
+    while (ri < runs.length) runs[ri++].first = this.vertexCount;
+    // Runs that lost all their vertices, and neighbours that now bind the same texture.
+    let w = 0;
+    for (let i = 0; i < runs.length; i++) {
+      if (i + 1 < runs.length && runs[i + 1].first === runs[i].first) continue;
+      if (w > 0 && runs[w - 1].texture === runs[i].texture) continue;
+      runs[w++] = runs[i];
+    }
+    runs.length = w;
+  }
+
+  /** Cuts the vertices from `start` on to the local rectangle (x0, y0)–(x1, y1) under the current matrix. */
+  clipLocal(start: number, x0: number, y0: number, x1: number, y1: number): void {
+    this.clipFrom(start, rectClipPlanes(this.matrix, x0, y0, x1, y1));
   }
 
   private reserve(floats: number): void {
@@ -222,6 +344,51 @@ export class Batch2D {
     this.vertex(x0, y0, u0, v0, color, IMAGE);
     this.vertex(x1, y1, u1, v1, color, IMAGE);
     this.vertex(x0, y1, u0, v1, color, IMAGE);
+  }
+
+  /**
+   * An image (`region`: x, y, width, height as fractions of it from its top-left corner) over (x0, y0)–(x1, y1), local
+   * units with y up. With a `border` (left, bottom, right, top, in image pixels) it's nine-sliced: the corners keep
+   * their size, `scale` local units per image pixel (shrunk together when they don't fit), the edges stretch one way
+   * and the middle both. `flipX` / `flipY` mirror it.
+   */
+  slicedImage(
+    texture: Texture, x0: number, y0: number, x1: number, y1: number, region: Readonly<Vec4>, color: Readonly<Vec4>,
+    border: Readonly<Vec4> = [0, 0, 0, 0], scale = 1, flipX = false, flipY = false,
+  ): void {
+    if (color[3] <= 0) return;
+    const [u, v, du, dv] = region;
+    const tw = texture.source.width, th = texture.source.height;
+    const px = (n: number) => (Number.isFinite(n) ? Math.max(0, n) : 0);
+    let [bl, bb, br, bt] = [px(border[0]), px(border[1]), px(border[2]), px(border[3])];
+    if (!(tw > 0 && th > 0) || bl + bb + br + bt <= 0) {
+      const [ua, ub] = flipX ? [u + du, u] : [u, u + du];
+      const [va, vb] = flipY ? [v, v + dv] : [v + dv, v];
+      this.image(texture, x0, y0, x1, y1, ua, va, ub, vb, color);
+      return;
+    }
+    // Borders wider than the region shrink to fit it.
+    const rw = Math.abs(du) * tw, rh = Math.abs(dv) * th;
+    if (bl + br > rw) [bl, br] = [(bl * rw) / (bl + br), (br * rw) / (bl + br)];
+    if (bb + bt > rh) [bb, bt] = [(bb * rh) / (bb + bt), (bt * rh) / (bb + bt)];
+    const k = Number.isFinite(scale) ? Math.max(0, scale) : 1;
+    // Mirrored, the left column shows the image's right border.
+    let dl = (flipX ? br : bl) * k, dr = (flipX ? bl : br) * k, db = (flipY ? bt : bb) * k, dt = (flipY ? bb : bt) * k;
+    const w = Math.abs(x1 - x0), h = Math.abs(y1 - y0);
+    if (dl + dr > w) [dl, dr] = [(dl * w) / (dl + dr), (dr * w) / (dl + dr)];
+    if (db + dt > h) [db, dt] = [(db * h) / (db + dt), (dt * h) / (db + dt)];
+    const lx = Math.min(x0, x1), hx = Math.max(x0, x1), ly = Math.min(y0, y1), hy = Math.max(y0, y1);
+    const xs = [lx, lx + dl, hx - dr, hx], ys = [ly, ly + db, hy - dt, hy];
+    const us = flipX ? [u + du, u + du - br / tw, u + bl / tw, u] : [u, u + bl / tw, u + du - br / tw, u + du];
+    // v runs down the image; y up.
+    const vs = flipY ? [v, v + bt / th, v + dv - bb / th, v + dv] : [v + dv, v + dv - bb / th, v + bt / th, v];
+    for (let j = 0; j < 3; j++) {
+      if (ys[j + 1] - ys[j] <= 1e-9) continue;
+      for (let i = 0; i < 3; i++) {
+        if (xs[i + 1] - xs[i] <= 1e-9) continue;
+        this.image(texture, xs[i], ys[j], xs[i + 1], ys[j + 1], us[i], vs[j], us[i + 1], vs[j + 1], color);
+      }
+    }
   }
 
   /** Fills a convex polygon as a fan. */

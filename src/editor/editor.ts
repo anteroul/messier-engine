@@ -34,6 +34,10 @@ import {
   Slider,
   VirtualStick,
   Layout2D,
+  Mask2D,
+  ProgressBar,
+  TextField,
+  Dropdown,
   SceneStreamer,
   UNLOAD_MARGIN,
   RigidBody,
@@ -98,7 +102,7 @@ import { PreferencesDialog } from './preferencesDialog';
 import { ProfilerPanel } from './profilerPanel';
 import { TimelinePanel } from './timeline';
 import { bindPanelResizing } from './resize';
-import { bindGamepads, bindPointer } from '../inputBinding';
+import { bindGamepads, bindPointer, bindTextInput, isGameTextInput } from '../inputBinding';
 import { InputDialog } from './inputDialog';
 import { MixerDialog } from './mixerDialog';
 import { LayersDialog } from './layersDialog';
@@ -149,6 +153,8 @@ export interface EditorElements {
 }
 
 /** Real-time scene editor: selection, gizmos, panels, undo/redo, play mode, import. */
+type WidgetKind = 'button' | 'toggle' | 'slider' | 'progress' | 'textField' | 'dropdown' | 'stick' | 'menu' | 'scroll';
+
 export class Editor {
   readonly camera;
   readonly controls: OrbitControls;
@@ -659,14 +665,26 @@ export class Editor {
   /** Sets the image `obj`'s Image2D shows (null: a plain rectangle). Undoable. */
   setImage2DTexture(obj: GameObject, texture: Texture | null): void {
     const im = obj.getComponent(Image2D);
-    if (!im || im.texture === texture) return;
-    const before = im.texture;
-    const apply = (t: Texture | null) => {
-      im.texture = t;
+    if (im) this.setImageField(obj, im, 'texture', texture);
+  }
+
+  /**
+   * Sets an image field of one of `obj`'s components (an Image2D's texture, a widget's image…). Undoable. With `tint`,
+   * the color field that multiplies it turns white when it gets its first image, so the image shows as it is.
+   */
+  setImageField(obj: GameObject, holder: object, key: string, texture: Texture | null, tint?: string): void {
+    const h = holder as Record<string, unknown>;
+    const before = (h[key] as Texture | null) ?? null;
+    if (before === texture) return;
+    const color = tint && Array.isArray(h[tint]) ? [...(h[tint] as number[])] : null;
+    const white = color && !before && texture ? [1, 1, 1, color[3] ?? 1] : null;
+    const apply = (t: Texture | null, c: number[] | null) => {
+      h[key] = t;
+      if (c && tint) h[tint] = [...c];
       if (this.selected === obj) this.inspector.refresh();
     };
-    apply(texture);
-    this.history.push({ label: `Image ${obj.name}`, undo: () => apply(before), redo: () => apply(texture) });
+    apply(texture, white);
+    this.history.push({ label: `Image ${obj.name}`, undo: () => apply(before, white && color), redo: () => apply(texture, white) });
   }
 
   createAudioSource(parent?: GameObject): GameObject {
@@ -1201,12 +1219,27 @@ export class Editor {
   }
 
   /**
-   * A UI widget on the screen: a button, toggle or slider in the middle, a virtual stick in the bottom-left corner, or
-   * a menu (a column of buttons under a Layout2D).
+   * A UI widget on the screen: a button, toggle, slider, progress bar, text field or dropdown in the middle, a virtual
+   * stick in the bottom-left corner, a menu (a column of buttons under a Layout2D), or a scroll area (a masked panel
+   * whose content, a column of lines, is cut to it).
    */
-  createWidget(kind: 'button' | 'toggle' | 'slider' | 'stick' | 'menu', parent?: GameObject): GameObject {
+  createWidget(kind: WidgetKind, parent?: GameObject): GameObject {
     let obj: GameObject;
-    if (kind === 'menu') {
+    if (kind === 'scroll') {
+      obj = new GameObject('Scroll Area');
+      obj.attachComponent(new Image2D({ space: 'screen', width: 320, height: 200, color: [0.1, 0.11, 0.13, 0.85] }));
+      obj.attachComponent(new Mask2D({ space: 'screen', width: 320, height: 200 }));
+      const content = obj.add(new GameObject('Content'));
+      content.attachComponent(new Layout2D({ spacing: 6, align: 'start' }));
+      // Taller than the area: move Content up and down (from a script, or by dragging it) to scroll.
+      content.transform.position = [0, -60, 0];
+      for (let i = 1; i <= 10; i++) {
+        content.add(new GameObject(`Line ${i}`)).attachComponent(new Text2D({ space: 'screen', text: `Line ${i}`, fontSize: 20, align: 'left' }));
+      }
+    } else if (kind === 'progress' || kind === 'textField' || kind === 'dropdown') {
+      obj = new GameObject(kind === 'progress' ? 'Progress Bar' : kind === 'textField' ? 'Text Field' : 'Dropdown');
+      obj.attachComponent(kind === 'progress' ? new ProgressBar() : kind === 'textField' ? new TextField() : new Dropdown());
+    } else if (kind === 'menu') {
       obj = new GameObject('Menu');
       obj.attachComponent(new Layout2D({ spacing: 12 }));
       for (const label of ['Play', 'Options', 'Quit']) obj.add(new GameObject(label)).attachComponent(new Button({ text: label, width: 220 }));
@@ -2206,6 +2239,7 @@ export class Editor {
     // its pointerdown may request a pointer lock, and a pending lock makes setPointerCapture() throw.
     bindPointer(canvas, { active: () => this.engine.playing, canLock: () => !!this.engine.viewObject });
     bindGamepads({ active: () => this.engine.playing });
+    bindTextInput(canvas, { active: () => this.engine.playing });
   }
 
   toggleProfiler(): void {
@@ -2265,7 +2299,8 @@ export class Editor {
         return;
       }
       const target = e.target as HTMLElement;
-      if (target.closest('input, select, textarea')) return;
+      // The game's own text box (a text field in Play) still goes to the game.
+      if (target.closest('input, select, textarea') && !isGameTextInput(target)) return;
       // Scene shortcuts (W/E/R, Delete…) would act on an invisible scene; undo and Play still work.
       if (this.view !== 'scene') {
         if (e.code === 'KeyP' && !mod) this.togglePlay();
@@ -2282,14 +2317,16 @@ export class Editor {
       // While playing, plain keys belong to the game's scripts (`input`), not to the editor's single-key
       // shortcuts, so a WASD player doesn't also switch gizmo modes. Esc stops Play; Ctrl shortcuts still work.
       if (this.engine.playing) {
-        if (e.code === 'Escape' && !mod) {
+        // In a text field Esc lets go of it first (the next one stops), and Ctrl shortcuts edit its text.
+        const typing = isGameTextInput(target);
+        if (e.code === 'Escape' && !mod && !typing) {
           e.preventDefault();
           this.stopPlay();
           return;
         }
         input.keyDown(e.code);
-        if (SCROLL_KEYS.has(e.code)) e.preventDefault();
-        if (!mod) return;
+        if (SCROLL_KEYS.has(e.code) && !typing) e.preventDefault();
+        if (!mod || typing) return;
       }
       if (mod && e.code === 'KeyZ') {
         e.preventDefault();
@@ -2436,6 +2473,10 @@ export class Editor {
       'add-slider': () => this.createWidget('slider'),
       'add-stick': () => this.createWidget('stick'),
       'add-menu': () => this.createWidget('menu'),
+      'add-progress': () => this.createWidget('progress'),
+      'add-text-field': () => this.createWidget('textField'),
+      'add-dropdown': () => this.createWidget('dropdown'),
+      'add-scroll': () => this.createWidget('scroll'),
       mute: () => this.setMuted(!audio.muted),
     };
     const root = document.body;

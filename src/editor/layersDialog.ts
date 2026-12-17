@@ -34,7 +34,8 @@ export class LayersDialog {
     const hint = el('p', { class: 'build-hint' });
     hint.innerHTML =
       'Shapes, images, text and widgets draw in the layer their <code>Layer</code> names: each layer over the ones above ' +
-      'it in this list, and within a layer by <code>Order</code>, then the hierarchy (children over their parents). World and ' +
+      'it in this list, and within a layer by <code>Order</code>, then the hierarchy (children over their parents). Renaming a ' +
+      'layer renames it in the scenes too. World and ' +
       "screen space stay apart: the HUD is always over the world. Scripts draw between them with <code>draw2d.layer('UI')</code>.";
     this.list = el('ol', { class: 'layers-list', 'aria-label': 'Layers, bottom to top' });
     this.newName = el('input', { class: 'text', type: 'text', spellcheck: 'false', placeholder: 'Effects', 'aria-label': 'New layer name' });
@@ -115,8 +116,12 @@ export class LayersDialog {
         name.value = layer;
         return;
       }
+      // The objects drawn in it move along (not undoable, like the list itself).
+      const { uses, scenes } = this.editor.project.renameLayer2D(layer, next);
       this.save(this.project.layers2D.map((n) => (n === layer ? next : n)));
-      this.status.textContent = `Renamed to ${next}: objects that name ${layer} draw as Default until they're changed`;
+      this.status.textContent = uses
+        ? `Renamed to ${next}, and in ${uses} object${uses === 1 ? '' : 's'} in ${scenes} scene${scenes === 1 ? '' : 's'}. Prefabs keep the old name.`
+        : `Renamed to ${next}`;
     });
     const move = (by: number) => {
       const list = [...this.project.layers2D];

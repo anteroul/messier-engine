@@ -99,3 +99,26 @@ export function hierarchyRank(t: Transform): number {
   }
   return rank;
 }
+
+/**
+ * Renames the 2D layer `from` to `to` in saved scene or prefab data, in place: renderers' `layer` fields and prefab
+ * overrides of them (`<component>.layer`). Returns how many it changed. Physics layers are numbers, so they're safe.
+ */
+export function renameLayer2DInData(data: unknown, from: string, to: string): number {
+  let n = 0;
+  const visit = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) visit(x);
+    } else if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      for (const [k, x] of Object.entries(o)) {
+        if ((k === 'layer' || k.endsWith('.layer')) && x === from) {
+          o[k] = to;
+          n++;
+        } else if (x && typeof x === 'object') visit(x);
+      }
+    }
+  };
+  visit(data);
+  return n;
+}

@@ -44,6 +44,7 @@ export * from './font';
 export * from './draw2d';
 export * from './shapes2d';
 export * from './layers2D';
+export * from './mask2d';
 export * from './gameUI';
 export * from './raycast';
 export * from './renderer';
