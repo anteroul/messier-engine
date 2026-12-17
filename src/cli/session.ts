@@ -16,6 +16,7 @@ import {
 } from '../engine/projectFolder';
 import { DEFAULT_ACTIONS, copyAction, type InputAction } from '../engine/inputActions';
 import type { BusSettings } from '../engine/audioBus';
+import { setLayers2D } from '../engine/layers2D';
 import type { ChangeSet } from '../agent/changes';
 import { prefabText } from '../engine/prefab';
 import { GameObject, Scene } from '../engine/scene';
@@ -75,6 +76,8 @@ export class ProjectSession {
     this.project = loaded.project;
     this.resources = loaded.resources;
     this.loadWarnings = loaded.warnings;
+    // Screenshots draw 2D in the project's layers.
+    setLayers2D(this.project.layers2D);
     for (const s of [...this.scripts.scripts]) this.scripts.remove(s);
     for (const { name, source } of this.project.scripts) this.scripts.add(new ScriptAsset(name, source));
     this.scripts.compileAll();
@@ -210,6 +213,8 @@ export class ProjectSession {
       setInputActions: (actions, changes) => session.setInputActions(actions, changes),
       audioBuses: () => session.project.audio.buses.map((b) => ({ ...b })),
       setAudioBuses: (buses, changes) => session.setAudioBuses(buses, changes),
+      layers2D: () => [...session.project.layers2D],
+      setLayers2D: (layers, changes) => session.setLayers2D(layers, changes),
       animation: (id, index) => res.animation({ asset: id, index }),
       createAnimation: (clip, changes) => Promise.resolve(session.createAnimation(clip, changes)),
       writeAnimation: (id, clip, changes) => session.writeAnimation(id, clip, changes),
@@ -275,6 +280,17 @@ export class ProjectSession {
     };
     changes.custom(() => apply(buses), () => apply(before));
     apply(buses);
+  }
+
+  private setLayers2D(layers: string[], changes: ChangeSet): void {
+    const before = this.project.layers2D;
+    const apply = (list: string[]) => {
+      this.project.layers2D = [...list];
+      setLayers2D(list);
+      this.manifestChanged = true;
+    };
+    changes.custom(() => apply(layers), () => apply(before));
+    apply(layers);
   }
 
   private setInputActions(actions: InputAction[], changes: ChangeSet): void {
@@ -424,6 +440,7 @@ export class ProjectSession {
       // Names only; get_input_actions has their controls.
       inputActions: [...DEFAULT_ACTIONS.filter((d) => !p.input.actions.some((a) => a.name === d.name)), ...p.input.actions].map((a) => `${a.name} (${a.type})`),
       ...(p.audio.buses.length ? { audioBuses: p.audio.buses.map((b) => b.name) } : {}),
+      layers2D: p.layers2D,
       ...(this.loadWarnings.length ? { loadWarnings: this.loadWarnings } : {}),
     };
   }

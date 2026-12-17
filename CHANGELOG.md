@@ -19,11 +19,18 @@ Add a line under **Unreleased** with every user-visible change.
   sprite, or on the screen as part of the HUD. It is tinted by `color`, can show one `region` of the image (a sprite
   sheet frame, which a clip can animate) and can keep the image's aspect ratio. Scripts can also draw images for one
   frame with `draw2d.image()`, and agents set it with the `set_image2d` tool.
+- 2D layers: named draw layers for 2D, bottom to top (`Background`, `Default`, `Foreground` and `UI` to start; edit them
+  in **☰ → 2D Layers…**, saved in project.json). Shapes, images, text and widgets pick one with `layer` and draw over
+  every lower layer, then by `order` within it; widgets take clicks in the same order. `draw2d.layer(name, order)` draws
+  between them from scripts. Agents list and set them with `get_2d_layers` / `set_2d_layers`, and `messier check` warns
+  about 2D renderers naming a layer the project doesn't have.
 
 ### Changed
 
 - Every edit in the inspector is an undo step, not only materials and lights: cameras, rigid bodies and joints, 2D and
   UI, audio, particles, navigation, animators, behaviour parameters and the scene's settings too.
+- 2D at the same layer and order draws by the hierarchy: children over their parents, later siblings over earlier ones.
+  It used to follow the order the components became active in, which could put a panel over the text inside it.
 
 ## [0.14.1] - 2026-12-10
 

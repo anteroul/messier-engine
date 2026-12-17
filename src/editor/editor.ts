@@ -101,6 +101,7 @@ import { bindPanelResizing } from './resize';
 import { bindGamepads, bindPointer } from '../inputBinding';
 import { InputDialog } from './inputDialog';
 import { MixerDialog } from './mixerDialog';
+import { LayersDialog } from './layersDialog';
 import { AssistantPanel } from './assistant/panel';
 import { EditorBridge } from './bridge';
 
@@ -166,6 +167,7 @@ export class Editor {
   readonly build: BuildDialog;
   readonly inputDialog: InputDialog;
   readonly mixerDialog: MixerDialog;
+  readonly layersDialog: LayersDialog;
   readonly preferencesDialog = new PreferencesDialog();
   /** The viewport's profiler overlay (F2). */
   readonly profiler = new ProfilerPanel();
@@ -253,11 +255,13 @@ export class Editor {
       if (this.build?.isOpen) this.build.refresh();
       this.inputDialog?.refresh();
       this.mixerDialog?.refresh();
+      this.layersDialog?.refresh();
     };
     this.build = new BuildDialog(this);
     this.inputDialog = new InputDialog(this);
     this.mixerDialog = new MixerDialog(this);
-    document.body.append(this.build.root, this.inputDialog.root, this.mixerDialog.root, this.preferencesDialog.root);
+    this.layersDialog = new LayersDialog(this);
+    document.body.append(this.build.root, this.inputDialog.root, this.mixerDialog.root, this.layersDialog.root, this.preferencesDialog.root);
     this.engine.showGrid = preferences.get().showGrid;
     audio.muted = preferences.get().muted; // before the toolbar exists
     this.applyPreferences(preferences.get());
@@ -2249,13 +2253,9 @@ export class Editor {
         return;
       }
       // The dialogs are modal: no scene shortcuts behind them.
-      if (this.build.isOpen || this.inputDialog.isOpen || this.mixerDialog.isOpen || this.preferencesDialog.isOpen) {
-        if (e.code === 'Escape') {
-          this.build.close();
-          this.inputDialog.close();
-          this.mixerDialog.close();
-          this.preferencesDialog.close();
-        }
+      const dialogs = [this.build, this.inputDialog, this.mixerDialog, this.layersDialog, this.preferencesDialog];
+      if (dialogs.some((d) => d.isOpen)) {
+        if (e.code === 'Escape') for (const d of dialogs) d.close();
         return;
       }
       // Works while typing too (in the assistant's own box, it closes it again).
@@ -2400,6 +2400,7 @@ export class Editor {
       'build-settings': () => this.build.open(),
       'input-settings': () => this.inputDialog.open(),
       'mixer-settings': () => this.mixerDialog.open(),
+      'layers-settings': () => this.layersDialog.open(),
       'clear-save': () => {
         const n = save.keys().length;
         save.clear();

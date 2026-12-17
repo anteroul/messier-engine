@@ -79,6 +79,8 @@ export interface ComponentSpec {
 
 const f = (key: string, kind: FieldKind, description: string, extra: Partial<FieldSpec> = {}): FieldSpec => ({ key, kind, description, ...extra });
 const unit = { min: 0, max: 1 };
+const LAYER_HELP =
+  "The project's 2D layer it draws in (get_2d_layers; 'Default' to start): higher layers draw on top, in the same space. A name that isn't one draws as Default";
 const positive = { min: 0 };
 
 const TEXTURE_HELP: Record<(typeof TEXTURE_SLOTS)[number], string> = {
@@ -339,7 +341,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     fields: [
       f('space', 'enum', 'world or screen', { values: SPACES_2D }),
       f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
-      f('order', 'number', 'Draw order: higher draws on top'),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer: higher draws on top'),
       f('shape', 'enum', 'rectangle, ellipse, polygon (regular, sides) or path (through points)', { values: SHAPE_KINDS_2D }),
       f('width', 'number', 'Width in local units', positive),
       f('height', 'number', 'Height in local units', positive),
@@ -367,7 +370,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     fields: [
       f('space', 'enum', 'world or screen', { values: SPACES_2D }),
       f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
-      f('order', 'number', 'Draw order: higher draws on top'),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer: higher draws on top'),
       f('width', 'number', 'Width in local units', positive),
       f('height', 'number', 'Height in local units', positive),
       f('color', 'color4', 'Multiplies the image, RGBA display space (alpha fades it)', unit),
@@ -389,7 +393,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     fields: [
       f('space', 'enum', 'world or screen', { values: SPACES_2D }),
       f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
-      f('order', 'number', 'Draw order: higher draws on top'),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer: higher draws on top'),
       f('text', 'string', 'The text (\\n breaks lines)'),
       f('fontSize', 'number', 'Em size in local units (meters in world space, pixels in screen space)', { min: 0.0001 }),
       f('fontFamily', 'string', "CSS font family, e.g. 'sans-serif', 'serif', 'monospace'"),
@@ -420,7 +425,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     fields: [
       f('space', 'enum', 'screen (UI) or world (on the object\'s XY plane)', { values: SPACES_2D }),
       f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
-      f('order', 'number', 'Draw order: higher draws on top (and gets the click)'),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer: higher draws on top (and gets the click)'),
       f('interactable', 'boolean', 'Takes clicks and the focus; off: dimmed and ignored'),
       f('text', 'string', 'The label'),
       f('fontSize', 'number', 'Label size', { min: 1 }),
@@ -444,7 +450,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     fields: [
       f('space', 'enum', 'screen or world', { values: SPACES_2D }),
       f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
-      f('order', 'number', 'Draw order'),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer'),
       f('interactable', 'boolean', 'Takes clicks and the focus'),
       f('text', 'string', 'The label'),
       f('fontSize', 'number', 'Label size', { min: 1 }),
@@ -469,7 +476,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     fields: [
       f('space', 'enum', 'screen or world', { values: SPACES_2D }),
       f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
-      f('order', 'number', 'Draw order'),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer'),
       f('interactable', 'boolean', 'Dragged by the player; off: a bar without a handle'),
       f('value', 'number', 'The value'),
       f('min', 'number', 'Least value'),
@@ -495,7 +503,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     fields: [
       f('space', 'enum', 'screen or world', { values: SPACES_2D }),
       f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
-      f('order', 'number', 'Draw order'),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer'),
       f('interactable', 'boolean', 'Takes touches'),
       f('radius', 'number', 'Radius of its base', positive),
       f('action', 'string', 'The input action it drives (default move)'),

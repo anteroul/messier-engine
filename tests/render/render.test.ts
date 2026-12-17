@@ -733,12 +733,34 @@ const IMAGE_AT = { x: 60, y: 150, size: 64 }, DRAWN_AT = { x: 10, y: 190, w: 40,
   draw2d.text('after', DRAWN_AT.x, DRAWN_AT.y + 24, { size: 14 });
 }
 
+// ---- 2D layers: concentric squares, green in Background (with a high order), blue from draw2d.layer('Foreground')
+// and red in UI, so red is in the middle, then blue, then green; and a parent whose shape was added after its
+// child's, which still draws under it (the hierarchy, not the order they were added).
+const LAYERS_AT = { x: 124, y: 150 }, CHILD_AT = { x: 124, y: 196 };
+{
+  const { Shape2D, draw2d } = engine;
+  const square = (name: string, at: { x: number; y: number }, size: number, color: number[], layer: string, order = 0) => {
+    const o = new GameObject(name);
+    o.attachComponent(new Shape2D({ space: 'screen', anchor: 'top-left', width: size, height: size, fillColor: color as [number, number, number, number], layer, order }));
+    o.transform.position = [at.x, -at.y, 0];
+    return o;
+  };
+  scene.add(square('Front', LAYERS_AT, 12, [1, 0, 0, 1], 'UI'));
+  scene.add(square('Back', LAYERS_AT, 36, [0, 1, 0, 1], 'Background', 9));
+  draw2d.layer('Foreground').rect(LAYERS_AT.x - 12, LAYERS_AT.y - 12, 24, 24, { fill: '#0000ff' });
+  const parent = new GameObject('Parent');
+  parent.transform.position = [CHILD_AT.x, -CHILD_AT.y, 0];
+  parent.add(square('Child', { x: 0, y: 0 }, 12, [1, 1, 0, 1], 'Default'));
+  scene.add(parent);
+  parent.attachComponent(new Shape2D({ space: 'screen', anchor: 'top-left', width: 28, height: 28, fillColor: [1, 0, 1, 1] }));
+}
+
 renderer.device.pushErrorScope('validation');
 const stats = renderer.render(scene, camera, { grid: true, overlay, time: 0.5, draw2d: engine.draw2d });
 const validation = await renderer.device.popErrorScope();
 check('render validation', !validation, validation?.message ?? '');
 check('render stats', stats.drawCalls > 10 && stats.lights >= 7 && stats.shadowCasters > 0, JSON.stringify(stats));
-check('2D elements drawn', stats.elements2D === 5, String(stats.elements2D));
+check('2D elements drawn', stats.elements2D === 9, String(stats.elements2D));
 
 // ---- read back
 const bytesPerRow = Math.ceil((W * 4) / 256) * 256;
@@ -779,6 +801,17 @@ check('frame has content', lit > W * H * 0.05, `${((lit / (W * H)) * 100).toFixe
   check('Image2D shows its image', left[0] > 240 && left[1] < 15 && right[1] > 240 && right[0] < 15, `left=${left} right=${right}`);
   const drawn = rgb(DRAWN_AT.x + DRAWN_AT.w - 4, DRAWN_AT.y + DRAWN_AT.h / 2);
   check('draw2d.image shows its region', drawn[0] > 240 && drawn[1] < 15, `${drawn}`);
+}
+{
+  const rgb = (x: number, y: number) => {
+    const s = y * bytesPerRow + x * 4;
+    return bgra ? [src[s + 2], src[s + 1], src[s]] : [src[s], src[s + 1], src[s + 2]];
+  };
+  const is = (c: number[], want: number[]) => c.every((v, i) => Math.abs(v - want[i] * 255) < 16);
+  const mid = rgb(LAYERS_AT.x, LAYERS_AT.y), between = rgb(LAYERS_AT.x + 9, LAYERS_AT.y), out = rgb(LAYERS_AT.x + 15, LAYERS_AT.y);
+  check('2D layers: UI over a draw2d layer over Background', is(mid, [1, 0, 0]) && is(between, [0, 0, 1]) && is(out, [0, 1, 0]), `${mid} | ${between} | ${out}`);
+  const child = rgb(CHILD_AT.x, CHILD_AT.y), parentEdge = rgb(CHILD_AT.x + 11, CHILD_AT.y);
+  check('2D: a child draws over its parent', is(child, [1, 1, 0]) && is(parentEdge, [1, 0, 1]), `${child} | ${parentEdge}`);
 }
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {

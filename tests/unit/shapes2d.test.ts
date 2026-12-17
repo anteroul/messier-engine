@@ -2,7 +2,10 @@ import { check, eq, near } from './harness';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
 import { Batch2D, Draw2D, VERTEX2D_FLOATS, rectPoints, toColor, triangulate, type Point2 } from '@root/src/engine/draw2d.ts';
 import { FontAtlas, SDF_EDGE, SDF_EM, coverageToSDF, fontAtlas, layoutText, outlineThreshold, type GlyphRasterizer } from '@root/src/engine/font.ts';
-import { Image2D, Shape2D, Text2D, anchorPoint } from '@root/src/engine/shapes2d.ts';
+import { Image2D, Shape2D, Text2D, anchorPoint, compare2D } from '@root/src/engine/shapes2d.ts';
+import { DEFAULT_LAYERS_2D, hierarchyRank, layer2DIndex, layerNameProblem, layers2D, setLayers2D } from '@root/src/engine/layers2D.ts';
+import { Button, ui } from '@root/src/engine/gameUI.ts';
+import { input } from '@root/src/engine/input.ts';
 import { Texture } from '@root/src/engine/material.ts';
 import { pickScreen2D, raycastScene, worldBounds } from '@root/src/engine/raycast.ts';
 import { applySceneData, serializeScene } from '@root/src/engine/serialize.ts';
@@ -266,4 +269,104 @@ fontAtlas.setRasterizer(boxes);
   check('missing image warns', missing.some((w) => w.includes('image not found')), missing.join('; '));
   const copy = li.clone() as Image2D;
   check('clone shares the image, copies the arrays', copy.texture === wide && copy.region !== li.region && copy.region[2] === 0.5);
+}
+
+// ---- layers: by layer, then order, then the hierarchy (parents under their children, earlier siblings under later)
+{
+  eq('the default layers', [...layers2D()], ['Background', 'Default', 'Foreground', 'UI']);
+  const scene = new Scene();
+  const box = (name: string, init: Partial<Shape2D> = {}, parent?: GameObject) => {
+    const o = new GameObject(name);
+    o.attachComponent(new Shape2D({ space: 'screen', anchor: 'top-left', width: 100, height: 100, ...init }));
+    o.transform.position = [50, -50, 0];
+    if (parent) {
+      parent.add(o);
+      o.transform.position = [0, 0, 0];
+    } else scene.add(o);
+    return o.getComponent(Shape2D)!;
+  };
+  const hud = box('HUD', { layer: 'UI' });
+  const back = box('Back', { layer: 'Background', order: 50 });
+  const plain = box('Plain');
+  const front = box('Front', { order: 1 });
+  const child = box('Child', {}, plain.gameObject);
+  // Added to the scene before its parent's shape: the hierarchy decides, not the order of registration.
+  const late = new GameObject('Late');
+  scene.add(late);
+  const lateChild = box('LateChild', {}, late);
+  const lateShape = late.addComponent(Shape2D, { space: 'screen', anchor: 'top-left', width: 100, height: 100 });
+  late.transform.position = [50, -50, 0];
+  scene.updateMatrices();
+  const sorted = [...scene.query(Shape2D)].sort(compare2D).map((r) => r.gameObject.name);
+  eq('drawing order', sorted, ['Back', 'Plain', 'Child', 'Late', 'LateChild', 'Front', 'HUD']);
+  check('the topmost one is picked', pickScreen2D(scene, 50, 50, 800, 600) === hud);
+  hud.layer = 'Background';
+  check('a lower layer is picked under a higher one', pickScreen2D(scene, 50, 50, 800, 600) === front);
+  hud.layer = 'Nowhere';
+  eq('a layer that isn\'t one draws as Default', layer2DIndex('Nowhere'), layer2DIndex('Default'));
+  check('so its order and the hierarchy decide', compare2D(hud, front) < 0 && compare2D(hud, child) < 0 && compare2D(back, hud) < 0);
+  scene.add(lateChild.gameObject);
+  check('moving in the hierarchy changes the order', compare2D(lateChild, front) < 0 && compare2D(lateShape, lateChild) < 0 && hierarchyRank(lateChild.transform) > hierarchyRank(front.transform));
+
+  // The project's own list.
+  setLayers2D(['Sky', 'Default', 'HUD']);
+  back.layer = 'HUD';
+  check('a project list reorders', compare2D(front, back) < 0 && layer2DIndex('Sky') === 0);
+  setLayers2D(['Sky']);
+  eq('Default is always there', [...layers2D()], ['Default', 'Sky']);
+  setLayers2D([]);
+  eq('an empty list is the default one', [...layers2D()], [...DEFAULT_LAYERS_2D]);
+  eq('layer names', [layerNameProblem('', ['Default']), layerNameProblem(' x', []), layerNameProblem('Default', ['Default']), layerNameProblem('Sky', ['Default'])], [
+    'A layer needs a name', '" x" starts or ends with a space', 'There\'s already a layer called "Default"', null,
+  ]);
+
+  // Widgets take clicks by the same order.
+  const ok = new GameObject('Ok');
+  const button = ok.addComponent(Button, { anchor: 'top-left', width: 100, height: 100, layer: 'Background' });
+  ok.transform.position = [50, -50, 0];
+  const cover = new GameObject('Cover');
+  const coverButton = cover.addComponent(Button, { anchor: 'top-left', width: 100, height: 100 });
+  cover.transform.position = [50, -50, 0];
+  scene.add(cover);
+  scene.add(ok);
+  scene.updateMatrices();
+  input.setView(null, 800, 600);
+  check('a widget in a higher layer gets the click', ui.widgetAt(scene, 50, 50) === coverButton);
+  button.layer = 'UI';
+  check('even when added before it', ui.widgetAt(scene, 50, 50) === button && button.clone().layer === 'UI');
+
+  // Saved only when it isn't Default.
+  const data = serializeScene(scene) as any;
+  const byName = (n: string) => data.objects.find((o: any) => o.name === n);
+  check('layer saved when set', byName('Back').shape2d.layer === 'HUD' && byName('Ok').button.layer === 'UI' && !('layer' in byName('Front').shape2d));
+  const loaded = new Scene();
+  applySceneData(loaded, JSON.parse(JSON.stringify(data)), { mesh: () => null, texture: () => null });
+  check('layers round trip', JSON.stringify(serializeScene(loaded)) === JSON.stringify(data) && loaded.findByName('HUD')!.getComponent(Shape2D)!.layer === 'Nowhere');
+  const blank = JSON.parse(JSON.stringify(data));
+  blank.objects[0].shape2d.layer = ' ';
+  const fixed = new Scene();
+  applySceneData(fixed, blank, { mesh: () => null, texture: () => null });
+  eq('a blank layer loads as Default', fixed.root.children[0].getComponent(Shape2D)!.layer, 'Default');
+}
+
+// ---- draw2d layers, and appending batches
+{
+  const tex = new Texture({ width: 2, height: 2 } as ImageBitmap, 'tex');
+  const a = new Batch2D(), b = new Batch2D();
+  a.image(tex, 0, 0, 1, 1, 0, 0, 1, 1, [1, 1, 1, 1]);
+  b.fillConvex(rectPoints(0, 0, 1, 1), [1, 0, 0, 1]);
+  b.image(tex, 0, 0, 1, 1, 0, 0, 1, 1, [1, 1, 1, 1]);
+  a.append(b);
+  eq('append copies the vertices', [a.vertexCount, a.data[6 * VERTEX2D_FLOATS + 5]], [18, 1]);
+  eq('and the texture changes, back to the atlas where it starts', a.runs.map((r) => [r.first, r.texture?.name ?? null]), [[0, 'tex'], [6, null], [12, 'tex']]);
+
+  const d = new Draw2D();
+  const ui1 = d.layer('UI'), ui2 = d.layer('UI').layer('UI', 2);
+  check('layer drawers are kept per layer and order', d.layer('UI') === ui1 && ui2 !== ui1 && ui2._order === 2 && d._parts.length === 2);
+  d.width = 640;
+  check('they share the viewport size', ui2.width === 640);
+  ui1.rect(0, 0, 10, 10);
+  d.rect(0, 0, 10, 10);
+  d.clear();
+  check('clear empties them too', ui1.batch.length === 0 && d.batch.length === 0);
 }

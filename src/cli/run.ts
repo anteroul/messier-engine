@@ -5,6 +5,7 @@
 import type { Engine } from '../engine/engine';
 import { input } from '../engine/input';
 import { audio } from '../engine/audio';
+import { setLayers2D } from '../engine/layers2D';
 import { GAMEPAD_BUTTONS, GAMEPAD_STICK_DIRECTIONS, type GamepadLike } from '../engine/gamepad';
 import { isControlCode } from '../engine/inputActions';
 import { quat, type Vec3 } from '../engine/math';
@@ -206,6 +207,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     Time.timeScale = 1;
     input.setActions(source.resources.project.input.actions);
     audio.setBuses(source.resources.project.audio.buses);
+    setLayers2D(source.resources.project.layers2D);
     input.reset();
     ui.reset();
     clearTweens();
@@ -293,6 +295,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     ui.reset();
     clearTweens();
     input.setActions([]);
+    setLayers2D([]);
     Object.assign(console, { log: saved.log, info: saved.info, debug: saved.debug, warn: saved.warn, error: saved.error });
     Math.random = saved.random;
     source.scripts.onRuntimeError = prevRuntimeError;

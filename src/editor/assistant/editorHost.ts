@@ -3,8 +3,8 @@
 // (they'd go to the play copy and vanish at Stop). Adds a screenshot tool, rendered offscreen from the editor's view
 // or the game camera.
 import {
-  AudioSource, Camera, GameObject, audio, copyAction, input, instantiatePrefab, ScriptAsset, Script, type AudioClip, type BusSettings, type InputAction, type Mesh,
-  type Texture,
+  AudioSource, Camera, GameObject, audio, copyAction, input, instantiatePrefab, ScriptAsset, Script, setLayers2D, type AudioClip, type BusSettings,
+  type InputAction, type Mesh, type Texture,
 } from '../../engine';
 import type { ChangeSet } from '../../agent/changes';
 import { objectRef } from '../../agent/describe';
@@ -111,6 +111,8 @@ export class EditorAgent {
       setInputActions: (actions, changes) => this.setInputActions(actions, changes),
       audioBuses: () => pm.project.audio.buses.map((b) => ({ ...b })),
       setAudioBuses: (buses, changes) => this.setAudioBuses(buses, changes),
+      layers2D: () => [...pm.project.layers2D],
+      setLayers2D: (layers, changes) => this.setLayers2D(layers, changes),
       animation: (id, index) => pm.prefabs.animation({ asset: id, index }),
       createAnimation: async (clip) => {
         // Like the timeline's ＋ Clip, the new file isn't taken back by undo: what used it is, and an unused clip is harmless.
@@ -138,6 +140,20 @@ export class EditorAgent {
     };
     changes.custom(() => apply(buses), () => apply(before));
     apply(buses);
+  }
+
+  /** The project's 2D layers, drawn by at once (the 2D Layers dialog shows them through the project's change). */
+  private setLayers2D(layers: string[], changes: ChangeSet): void {
+    const pm = this.editor.project;
+    const before = pm.project.layers2D;
+    const apply = (list: string[]) => {
+      pm.project.layers2D = [...list];
+      setLayers2D(list);
+      this.editor.inspector.refresh();
+      pm.markChanged();
+    };
+    changes.custom(() => apply(layers), () => apply(before));
+    apply(layers);
   }
 
   /** The project's input actions, in use at once (the Input dialog shows them through the project's change). */

@@ -22,6 +22,7 @@ import { OVERLAY_STRIDE_FLOATS, type OverlayBuilder } from './overlay';
 import { Batch2D, VERTEX2D_FLOATS, type Draw2D } from './draw2d';
 import { ATLAS_SIZE, fontAtlas } from './font';
 import { Renderer2D } from './shapes2d';
+import { hierarchyRank, layer2DIndex } from './layers2D';
 import type { SkyMode } from './sky';
 import { FrameGraph, type RenderTarget, type TextureHandle } from './frameGraph';
 import { DrawList, OBJECT_FLOATS, type MeshBatch } from './batching';
@@ -257,7 +258,7 @@ export class Renderer {
   private atlasGeneration = -1;
   private readonly world2D = new Batch2D();
   private readonly screen2D = new Batch2D();
-  private readonly list2D: { r: Renderer2D; key: number }[] = [];
+  private readonly list2D: { r: Renderer2D; layer: number; key: number; rank: number }[] = [];
   private readonly matrix2D = new Float32Array(16);
 
   private readonly frameData = new ArrayBuffer(FRAME_UNIFORM_SIZE);
@@ -806,8 +807,9 @@ export class Renderer {
   }
 
   /**
-   * Builds the 2D vertex streams (world-space components, then screen-space components and the immediate layer) and
-   * uploads them with any new glyphs and images. Returns the draws of the two parts, one per texture change.
+   * Builds the 2D vertex streams (world-space components, then screen-space components with the immediate layer's
+   * drawers between them) and uploads them with any new glyphs and images. Returns the draws of the two parts, one per
+   * texture change.
    */
   private prepare2D(scene: Scene, camera: Camera, viewProj: Mat4, options: RenderOptions): [Draw2DRange[], Draw2DRange[]] {
     const cssW = (!options.target && this.canvas.clientWidth) || this.width;
@@ -820,29 +822,40 @@ export class Renderer {
     list.length = 0;
     const cam = camera.position;
     for (const r of scene.query(Renderer2D)) {
+      let key = 0;
       if (r.space === 'screen') {
-        if (showScreen) list.push({ r, key: 0 });
+        if (!showScreen) continue;
       } else {
         const w = r.transform.worldMatrix;
-        list.push({ r, key: (w[12] - cam[0]) ** 2 + (w[13] - cam[1]) ** 2 + (w[14] - cam[2]) ** 2 });
+        key = (w[12] - cam[0]) ** 2 + (w[13] - cam[1]) ** 2 + (w[14] - cam[2]) ** 2;
       }
+      list.push({ r, layer: layer2DIndex(r.layer), key, rank: hierarchyRank(r.transform) });
     }
-    // By order, then back to front (world space; ties keep hierarchy order, as sort is stable).
-    list.sort((a, b) => a.r.order - b.r.order || b.key - a.key);
-    for (const { r } of list) {
-      const batch = r.space === 'screen' ? screen : world;
-      batch.matrix = r.targetMatrix(cssW, cssH, this.matrix2D);
-      r.build(batch);
-      batch.matrix = null;
-    }
-    this.stats.elements2D = list.length;
-    list.length = 0;
+    // By layer, then order, then back to front (world space), then the hierarchy (parents under their children).
+    list.sort((a, b) => a.layer - b.layer || a.r.order - b.r.order || b.key - a.key || a.rank - b.rank);
     const immediate = options.draw2d;
     if (immediate) {
       immediate.width = cssW;
       immediate.height = cssH;
     }
-    const worldFloats = world.length, screenFloats = screen.length + (immediate?.batch.length ?? 0);
+    // Layer drawers go over their layer's screen-space components of their order and lower.
+    const parts = immediate?._parts.some((d) => d.batch.length) ? immediate._parts.filter((d) => d.batch.length) : [];
+    if (parts.length > 1) parts.sort((a, b) => layer2DIndex(a._layer!) - layer2DIndex(b._layer!) || a._order - b._order);
+    let next = 0;
+    const before = (d: Draw2D, layer: number, order: number) => (layer2DIndex(d._layer!) - layer || d._order - order) < 0;
+    for (const e of list) {
+      const r = e.r;
+      const batch = r.space === 'screen' ? screen : world;
+      while (batch === screen && next < parts.length && before(parts[next], e.layer, r.order)) screen.append(parts[next++].batch);
+      batch.matrix = r.targetMatrix(cssW, cssH, this.matrix2D);
+      r.build(batch);
+      batch.matrix = null;
+    }
+    while (next < parts.length) screen.append(parts[next++].batch);
+    if (immediate) screen.append(immediate.batch);
+    this.stats.elements2D = list.length;
+    list.length = 0;
+    const worldFloats = world.length, screenFloats = screen.length;
     const total = worldFloats + screenFloats;
     if (total === 0) return [[], []];
 
@@ -868,14 +881,12 @@ export class Renderer {
     }
     const buf = this.buffer2D!;
     if (worldFloats) device.queue.writeBuffer(buf, 0, world.data, 0, worldFloats);
-    if (screen.length) device.queue.writeBuffer(buf, worldFloats * 4, screen.data, 0, screen.length);
-    if (immediate?.batch.length) device.queue.writeBuffer(buf, (worldFloats + screen.length) * 4, immediate.batch.data, 0, immediate.batch.length);
+    if (screenFloats) device.queue.writeBuffer(buf, worldFloats * 4, screen.data, 0, screenFloats);
     device.queue.writeBuffer(this.view2DBuffers[0], 0, viewProj);
     // CSS pixels (y down) → NDC.
     device.queue.writeBuffer(this.view2DBuffers[1], 0, new Float32Array([2 / cssW, 0, 0, 0, 0, -2 / cssH, 0, 0, 0, 0, 0, 0, -1, 1, 0.5, 1]));
     const worldRanges = this.ranges2D(world, 0, 0, []);
     const screenRanges = this.ranges2D(screen, 1, world.vertexCount, []);
-    if (immediate) this.ranges2D(immediate.batch, 1, world.vertexCount + screen.vertexCount, screenRanges);
     return [worldRanges, screenRanges];
   }
 

@@ -150,13 +150,24 @@ export class Batch2D {
     this.runs.length = 0;
   }
 
-  /** Makes the vertices that follow sample `texture` (null: the font atlas). */
-  private bind(texture: Texture | null): void {
+  /** Makes the vertices from `first` on (default: those that follow) sample `texture` (null: the font atlas). */
+  private bind(texture: Texture | null, first = this.vertexCount): void {
     const runs = this.runs, last = runs[runs.length - 1];
     if ((last?.texture ?? null) === texture) return;
-    const first = this.vertexCount;
     if (last?.first === first) last.texture = texture;
     else runs.push({ first, texture });
+  }
+
+  /** Appends another batch's vertices (already in this batch's target space) and its texture changes. */
+  append(other: Batch2D): void {
+    if (!other.length) return;
+    const base = this.vertexCount;
+    // Its vertices before its first texture change sample the atlas.
+    this.bind(null);
+    for (const run of other.runs) this.bind(run.texture, base + run.first);
+    this.reserve(other.length);
+    this.data.set(other.data.subarray(0, other.length), this.length);
+    this.length += other.length;
   }
 
   private reserve(floats: number): void {
@@ -339,20 +350,62 @@ export interface TextStyle2D {
 /**
  * Immediate-mode 2D drawing on top of the frame, for HUDs and debug drawing from scripts. Coordinates are CSS pixels
  * from the viewport's top-left corner, y down. Everything drawn during a frame (in update, lateUpdate…) is shown in
- * that frame and then cleared, so draw again every frame.
+ * that frame and then cleared, so draw again every frame. `draw2d` draws over all screen-space 2D; `draw2d.layer()`
+ * draws in a 2D layer instead, between the screen-space components.
  */
 export class Draw2D {
   readonly batch = new Batch2D();
-  /** Viewport size in CSS pixels, as of the last rendered frame. */
-  width = 0;
-  height = 0;
   private readonly flip = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  /** The drawer this one belongs to (itself for `draw2d`): it holds the viewport size and the layer drawers. */
+  private readonly _root: Draw2D;
+  private _width = 0;
+  private _height = 0;
+  /** Layer drawers, in the order they were first asked for (only on the root). */
+  readonly _parts: Draw2D[] = [];
 
-  constructor(private readonly atlas: FontAtlas = fontAtlas) {}
+  /**
+   * @param _layer the 2D layer it draws in (null: over everything)
+   * @param _order its order within that layer: it draws over the layer's components of that order and lower
+   */
+  constructor(
+    private readonly atlas: FontAtlas = fontAtlas,
+    readonly _layer: string | null = null,
+    readonly _order = 0,
+    root?: Draw2D,
+  ) {
+    this._root = root ?? this;
+  }
 
-  /** Drops everything drawn so far this frame (the engine does this after each frame). */
+  /** Viewport size in CSS pixels, as of the last rendered frame. */
+  get width(): number {
+    return this._root._width;
+  }
+  set width(v: number) {
+    this._root._width = v;
+  }
+  get height(): number {
+    return this._root._height;
+  }
+  set height(v: number) {
+    this._root._height = v;
+  }
+
+  /**
+   * A drawer for the 2D layer `name` (the project's, see `layers2D()`): what it draws goes over that layer's
+   * screen-space components of order `order` and lower, and under the rest. Cleared with `draw2d` after each frame.
+   */
+  layer(name: string, order = 0): Draw2D {
+    const root = this._root;
+    const n = String(name), o = Number.isFinite(order) ? order : 0;
+    let d = root._parts.find((x) => x._layer === n && x._order === o);
+    if (!d) root._parts.push((d = new Draw2D(root.atlas, n, o, root)));
+    return d;
+  }
+
+  /** Drops everything drawn so far this frame, in its layers too (the engine does this after each frame). */
   clear(): void {
     this.batch.reset();
+    for (const d of this._parts) d.batch.reset();
   }
 
   private shape(pts: Point2[], style: ShapeStyle2D, convex: boolean): void {

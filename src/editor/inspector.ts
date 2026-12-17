@@ -896,22 +896,30 @@ export class InspectorPanel {
     return s.root;
   }
 
-  /** Space, anchor and order rows shared by the 2D renderers. */
+  /** Space, anchor, layer and order rows shared by the 2D renderers. */
   private placement2D(r: Renderer2D, body: HTMLElement): void {
-    const space = selectRow('Space', [...SPACES_2D], () => r.space, this.undoable(r, ['space', 'order', 'anchor'], '2D space', (v) => {
+    const fields: (keyof Renderer2D & string)[] = ['space', 'anchor', 'layer', 'order'];
+    const space = selectRow('Space', [...SPACES_2D], () => r.space, this.undoable(r, fields, '2D space', (v) => {
       r.space = v as Space2D;
       this.refresh();
     }));
-    const order = numberRow('Order', () => r.order, this.undoable(r, ['space', 'order', 'anchor'], '2D order', (v) => (r.order = Math.round(v))), { step: 1, min: -1000, max: 1000, precision: 0 });
+    // The project's layers (☰ → 2D Layers…); a name that isn't one stays listed, so it's visible.
+    const layerNames = [...new Set([...this.editor.project.project.layers2D, r.layer])];
+    const layer = selectRow('Layer', layerNames, () => r.layer, this.undoable(r, fields, '2D layer', (v) => (r.layer = v)), (n) =>
+      layerNames.indexOf(n) >= this.editor.project.project.layers2D.length ? `${n} (not a layer: drawn as Default)` : n,
+    );
+    layer.row.title = 'Higher layers draw on top (☰ → 2D Layers… sets them up)';
+    const order = numberRow('Order', () => r.order, this.undoable(r, fields, '2D order', (v) => (r.order = Math.round(v))), { step: 1, min: -1000, max: 1000, precision: 0 });
+    order.row.title = 'Within its layer, higher draws on top';
     body.append(space.row);
     this.add(space.binding);
     if (r.space === 'screen') {
-      const anchor = selectRow('Anchor', [...ANCHORS_2D], () => r.anchor, this.undoable(r, ['space', 'order', 'anchor'], '2D anchor', (v) => (r.anchor = v as Anchor2D)));
+      const anchor = selectRow('Anchor', [...ANCHORS_2D], () => r.anchor, this.undoable(r, fields, '2D anchor', (v) => (r.anchor = v as Anchor2D)));
       body.append(anchor.row);
       this.add(anchor.binding);
     }
-    body.append(order.row);
-    this.add(order.binding);
+    body.append(layer.row, order.row);
+    this.add(layer.binding, order.binding);
   }
 
   private hint2D(r: Renderer2D): HTMLElement {

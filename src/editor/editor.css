@@ -2187,6 +2187,39 @@ select.input-add.listening {
   margin-left: auto;
 }
 
+/* ---------------- 2D layers (layersDialog.ts) ---------------- */
+.layers-card {
+  width: min(520px, calc(100vw - 32px));
+}
+.layers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(50vh, 480px);
+  overflow: auto;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.layers-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--section-bg);
+}
+.layers-row input.text.input-name {
+  flex: 1;
+}
+.layers-row input.text.input-name[readonly] {
+  color: var(--muted);
+}
+
 /* Rigid body → Collides with: a checkbox per collision layer (inspector.ts layerMaskRow). */
 .layer-mask {
   display: grid;
