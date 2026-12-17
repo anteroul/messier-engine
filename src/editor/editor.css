@@ -1413,17 +1413,35 @@ body.timeline-recording:not(.playing) #viewport {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 18px 24px;
-  max-width: 560px;
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 .help-card h2 {
   margin-top: 0;
 }
+/* A fixed key column, so every description starts at the same x whatever the longest binding is. */
+.help-card table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
 .help-card td {
-  padding: 3px 12px 3px 0;
+  padding: 4px 0;
+  vertical-align: top;
+  border-top: 1px solid var(--border);
+}
+.help-card tr:first-child td {
+  border-top: none;
 }
 .help-card td:first-child {
+  width: 40%;
+  padding-right: 16px;
   color: var(--accent-2);
-  white-space: nowrap;
 }
 
 /* ---------------- Scripts view ---------------- */

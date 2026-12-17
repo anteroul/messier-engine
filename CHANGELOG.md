@@ -10,6 +10,11 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Controls (help) window scrolls when it's taller than the window, and its descriptions line up in one column
+  instead of shifting with the longest key binding.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added
