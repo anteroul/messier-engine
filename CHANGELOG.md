@@ -43,6 +43,10 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Changed
 
+- Past 128 lights, a frame draws the most relevant ones (near or strong, in view) instead of the first 128 the scene
+  added, so a lantern lit late no longer stays dark right next to the player. Lights out of view are skipped, which also
+  makes scenes with many lights cheaper to draw. The editor's stats and the profiler show how many lights were over the
+  cap (`RenderStats.lightsDropped`).
 - Every edit in the inspector is an undo step, not only materials and lights: cameras, rigid bodies and joints, 2D and
   UI, audio, particles, navigation, animators, behaviour parameters and the scene's settings too.
 - 2D at the same layer and order draws by the hierarchy: children over their parents, later siblings over earlier ones.

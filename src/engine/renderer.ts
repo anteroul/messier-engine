@@ -32,7 +32,7 @@ import { MorphBuffers } from './morph';
 import { GpuTimer } from './gpuTimer';
 import { profiler } from './profiler';
 import { MAX_LOCAL_SHADOW_LAYERS, MAX_SHADOW_CASCADES, assignLocalShadows, computeCascades, type LocalShadowLight } from './shadows';
-import { frustumPlanes } from './culling';
+import { frustumPlanes, selectLights } from './culling';
 import { EnvironmentMaps, type EnvironmentHandles } from './environment';
 import { describeAdapter, isSoftwareAdapter, type AdapterDescription } from './gpuAdapter';
 import { MeshPipelines, allMeshVariantKeys, meshVariantKey, type MeshPass, type MeshVariantKey } from './pipelines';
@@ -100,6 +100,8 @@ export interface RenderStats {
   /** Mesh renderers skipped because they're outside the view. */
   culled: number;
   lights: number;
+  /** Lights in view that didn't fit under MAX_LIGHTS this frame (the least relevant ones). */
+  lightsDropped: number;
   /** Mesh instances drawn into the shadow map, over all its cascades. */
   shadowCasters: number;
   /** 2D components drawn (shapes, images, text, widgets). */
@@ -148,7 +150,7 @@ export class Renderer {
   readonly sampleCount = 4;
   width = 0;
   height = 0;
-  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, pipelineBuilds: 0 };
+  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, lightsDropped: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, pipelineBuilds: 0 };
   /** Skip meshes outside the camera's view (and, in the shadow passes, outside their cascade). */
   frustumCulling = true;
 
@@ -214,6 +216,8 @@ export class Renderer {
   private readonly localShadowBuffer: GPUBuffer;
   private readonly localShadowData = new Float32Array(MAX_LOCAL_SHADOW_LAYERS * 16);
   private readonly viewPlanes = new Float32Array(24);
+  /** The lights the frame draws (selectLights). */
+  private readonly frameLights: Light[] = [];
   private frameBindGroup: GPUBindGroup;
   /** The sky texture `frameBindGroup` was made with (null: the white placeholder), and its view. */
   private frameSky: Texture | null = null;
@@ -1005,17 +1009,17 @@ export class Renderer {
     camera.aspect = this.width / this.height;
     const device = this.device;
     const stats = this.stats;
-    stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.lights = stats.shadowCasters = stats.elements2D = stats.particleSystems = 0;
+    stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.lights = stats.lightsDropped = stats.shadowCasters = stats.elements2D = stats.particleSystems = 0;
     const builds = this.meshPipelines.builds;
 
     // Gather live renderables and lights from the scene's component registry.
     const draws = this.draws;
     draws.length = 0;
     for (const r of scene.query(MeshRenderer)) if (r.mesh && r.material && r.mesh.indices.length > 0) draws.push(r);
-    const lights = scene.query(Light);
-    const lightObjects = lights.length > MAX_LIGHTS ? lights.slice(0, MAX_LIGHTS) : lights;
-
     const viewProj = camera.viewProjection();
+    // The lights that reach into the view, the most relevant first past MAX_LIGHTS (directional ones always).
+    const lightObjects = this.frameLights;
+    stats.lightsDropped = selectLights(scene.query(Light), camera.position, frustumPlanes(viewProj, this.viewPlanes), MAX_LIGHTS, lightObjects);
     // Temporal antialiasing: a subpixel offset per frame (meshes only: viewProj stays unjittered for the helpers drawn
     // after the resolve), and the history starts over on a new size, scene or camera.
     const post = scene.post;

@@ -9,7 +9,7 @@ What changed in each version: [CHANGELOG.md](CHANGELOG.md). What's next: [the ro
 ## Features
 
 - **Rendering:** forward PBR with the full glTF texture set, HDR, ACES tone mapping, bloom, MSAA or TAA, up to 128
-  dynamic lights with cascaded, point and spot shadows, gradient or panorama skies with image-based lighting,
+  dynamic lights in view (the most relevant ones when there are more) with cascaded, point and spot shadows, gradient or panorama skies with image-based lighting,
   transparency, GPU particles, and 2D shapes and SDF text in the world or as a HUD.
 - **Animation:** skinned meshes and morph targets on the GPU; an `Animator` with crossfades, layers, state machines,
   blend trees and root motion; a Timeline panel that keys and records clips with labels and events.

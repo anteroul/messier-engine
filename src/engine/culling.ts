@@ -2,6 +2,7 @@
 // Works for any projection here (perspective or orthographic, reversed-Z or not): they all map the visible volume
 // to -w ≤ x ≤ w, -w ≤ y ≤ w, 0 ≤ z ≤ w.
 
+import type { Light } from './light';
 import type { Mat4, Vec3 } from './math';
 
 /** Six planes, four floats each (a, b, c, d): a point is inside when a·x + b·y + c·z + d ≥ 0 for all of them. */
@@ -58,4 +59,38 @@ export function sphereOutsideFrustum(planes: FrustumPlanes, center: Readonly<Vec
     if (a * center[0] + b * center[1] + c * center[2] + planes[p + 3] < -radius * Math.hypot(a, b, c)) return true;
   }
   return false;
+}
+
+/**
+ * The lights a frame draws, at most `max`, into `out` in the order given: every directional light first (so the first
+ * shadow-casting one stays the same), then the point and spot lights whose range reaches into the view (`planes`). When
+ * those don't all fit, the most relevant win: intensity × range² / (distance from `eye`² + 1), the shader's falloff
+ * scaled by how far the light reaches, so a near or strong lantern beats a faint one far off, whatever order the
+ * scene added them in. Lights out of view or without intensity light nothing visible and are left out. Returns how
+ * many lights in view didn't fit.
+ */
+export function selectLights(lights: readonly Light[], eye: Readonly<Vec3>, planes: FrustumPlanes, max: number, out: Light[]): number {
+  out.length = 0;
+  const local: { light: Light; index: number; score: number }[] = [];
+  lights.forEach((light, index) => {
+    if (!(light.intensity > 0)) return;
+    if (light.type === 'directional') {
+      if (out.length < max) out.push(light);
+      return;
+    }
+    const w = light.transform.worldMatrix;
+    const center: Vec3 = [w[12], w[13], w[14]];
+    if (sphereOutsideFrustum(planes, center, light.range)) return;
+    const d2 = (center[0] - eye[0]) ** 2 + (center[1] - eye[1]) ** 2 + (center[2] - eye[2]) ** 2;
+    local.push({ light, index, score: (light.intensity * light.range * light.range) / (d2 + 1) });
+  });
+  const room = Math.max(0, max - out.length);
+  const inView = local.length;
+  if (inView > room) {
+    local.sort((a, b) => b.score - a.score || a.index - b.index);
+    local.length = room;
+    local.sort((a, b) => a.index - b.index);
+  }
+  for (const l of local) out.push(l.light);
+  return inView - local.length;
 }

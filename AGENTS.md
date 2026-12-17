@@ -382,6 +382,11 @@ Engine.step(dt)                         src/engine/engine.ts
   placed). `allMeshVariantKeys()` lists every valid key; `test:render` builds them all. Material features a uniform
   or a placeholder texture can express (unlit, the main pass's alpha cutoff, the material maps) stay runtime
   branches in `mesh.wgsl`, not variants. The grid, overlay, sky, tonemap, mipmap and 2D pipelines are hand-built.
+- **Lights** (`selectLights()` in `culling.ts`): each frame draws at most `MAX_LIGHTS` (128): every directional light
+  first, in scene order (so the first shadow-casting one stays the sun and the cascades' light), then the point and spot
+  lights whose range sphere reaches into the view, ranked by intensity × range² / (distance² + 1) once they don't fit.
+  Lights out of view or at intensity 0 are skipped, since they light nothing visible; `RenderStats.lightsDropped` counts
+  in-view ones over the cap. Every lit pixel still loops over all the frame's lights (clustered lighting is Phase 5).
 - **Culling and instancing** (`culling.ts`, `batching.ts`): each frame `Renderer.render()` hands the live
   `MeshRenderer`s to its `DrawList`, which tests every mesh's bounds (as a box under the world matrix) against the
   camera's frustum and, for casters, each shadow cascade's (`frustumPlanes()` works on any view-projection here), then
