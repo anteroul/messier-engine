@@ -1,18 +1,23 @@
 import { Component } from './component';
 import { ellipsePoints, rectPoints, type Batch2D } from './draw2d';
 import { fontAtlas, layoutText, type TextAlign, type TextLayout } from './font';
-import { input } from './input';
+import { input, type TextEdit } from './input';
+import { Clip2D } from './mask2d';
+import type { Texture } from './material';
 import type { Mat4, Vec4 } from './math';
 import type { GameObject, Scene } from './scene';
-import { compare2D, Renderer2D } from './shapes2d';
+import { compare2D, fillRect, Renderer2D, type FillOrigin } from './shapes2d';
 import { Signal } from './signal';
+import { Time } from './time';
 
 // Game UI: widgets that draw themselves like Shape2D and Text2D (screen space by default, scaled by the scene's
 // `uiHeight`), and the `ui` system that hands them the pointer, touches, the keyboard and gamepads while the scene
 // runs. Each finger is a pointer of its own, so a virtual stick and a button work at once. A press that lands on a
 // widget is taken from the game: `input.consume('MouseLeft')` for the mouse, `TouchPoint.ui` for a finger. The keyboard
 // and gamepads move the focus between widgets (arrows, the D-pad or the left stick), press the focused one (Enter,
-// Space, A / ✕) and cancel (Esc, B / ○, `ui.cancelled`). `Layout2D` stacks its children in a row or a column.
+// Space, A / ✕) and cancel (Esc, B / ○, `ui.cancelled`). A focused TextField takes the keyboard's typing instead
+// (`input.textInput`). An open Dropdown's list draws over everything and takes the next press. Widgets can wear images
+// (nine-sliced by `imageBorder`) instead of their drawn shapes. `Layout2D` stacks its children in a row or a column.
 
 /** The UI's accent: focus rings, checks, slider fills. */
 const ACCENT: Vec4 = [0.13, 0.83, 0.93, 1];
@@ -41,6 +46,17 @@ function shifted(m: Mat4 | null, dx: number, dy: number, out: Mat4): Mat4 {
   out[13] = m[1] * dx + m[5] * dy + m[13];
   out[14] = m[2] * dx + m[6] * dy + m[14];
   return out;
+}
+
+const FULL_IMAGE: Vec4 = [0, 0, 1, 1];
+
+/**
+ * A widget's background over (x0, y0)–(x1, y1): its `image` nine-sliced by `border` (image pixels, a local unit each)
+ * times `color`, or without one a rectangle of `color` with rounded corners.
+ */
+function skin(batch: Batch2D, image: Texture | null, x0: number, y0: number, x1: number, y1: number, color: Readonly<Vec4>, border: Readonly<Vec4>, radius: number): void {
+  if (image) batch.slicedImage(image, x0, y0, x1, y1, FULL_IMAGE, color, border);
+  else batch.fillConvex(rectPoints(x0, y0, x1, y1, Math.max(0, Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2))), color);
 }
 
 /** A text layout cached until what shapes it changes (or the font atlas starts over). */
@@ -102,6 +118,34 @@ export abstract class Widget2D extends Renderer2D {
   /** Enter, Space or A / ✕ while it has the focus. */
   _submit(): void {}
 
+  /** Esc or B / ○ while it has the focus: true when it used it (an open dropdown closes), else `ui.cancelled` fires. */
+  _cancel(): boolean {
+    return false;
+  }
+
+  /** The mouse is over it, at a local point (every frame it's hovered). */
+  _pointerHover(_x: number, _y: number): void {}
+
+  /** Whether a local point is on it: its bounds (and an open dropdown's list). */
+  _hit(u: number, v: number): boolean {
+    const [x0, y0, x1, y1] = this.localBounds();
+    return u >= x0 && u <= x1 && v >= y0 && v <= y1;
+  }
+
+  /** Whether it takes typed text while it has the focus (Space types, left and right move a caret, scripts get no keys). */
+  get _takesText(): boolean {
+    return false;
+  }
+
+  /** This update's typing (`input.textInput`), while it has the focus and takes text. */
+  _type(_edits: readonly TextEdit[]): void {}
+
+  /** It got the focus. */
+  _focus(): void {}
+
+  /** It lost the focus. */
+  _blur(): void {}
+
   /** An arrow (dx, dy: -1, 0 or 1; y up) while it has the focus. True when it used it (a slider's left and right). */
   _adjust(_dx: number, _dy: number): boolean {
     return false;
@@ -118,9 +162,12 @@ export abstract class Widget2D extends Renderer2D {
 /** Fields saved with a scene. Keep in sync with clone(). */
 export const BUTTON_FIELDS = [
   'space', 'anchor', 'layer', 'order', 'interactable', 'text', 'fontSize', 'bold', 'width', 'height', 'cornerRadius', 'color', 'textColor', 'action',
+  'imageBorder',
 ] as const;
+/** Image fields, saved separately as refs. */
+export const BUTTON_IMAGES = ['image'] as const;
 
-type ButtonInit = Partial<Pick<Button, (typeof BUTTON_FIELDS)[number]>>;
+type ButtonInit = Partial<Pick<Button, (typeof BUTTON_FIELDS)[number] | (typeof BUTTON_IMAGES)[number]>>;
 
 /**
  * A button with a label. `clicked` fires when it's clicked or tapped (let go over it), or pressed with the keyboard or
@@ -139,6 +186,10 @@ export class Button extends Widget2D {
   textColor: Vec4 = [1, 1, 1, 1];
   /** An input action held while the button is (empty: none). */
   action = '';
+  /** An image drawn instead of the rounded rectangle, times `color` (set the color white to show it as it is). */
+  image: Texture | null = null;
+  /** Nine-slice borders of its images, in image pixels (left, bottom, right, top; all 0: stretched whole). */
+  imageBorder: Vec4 = [0, 0, 0, 0];
   readonly clicked = new Signal<[]>();
 
   private readonly _label = new CachedText();
@@ -159,7 +210,7 @@ export class Button extends Widget2D {
     else if (on && (this._hovered || this.focused)) bg = mix(bg, WHITE, 0.14);
     const k = on ? 1 : 0.45;
     const [x0, y0, x1, y1] = this.localBounds();
-    batch.fillConvex(rectPoints(x0, y0, x1, y1, Math.min(this.cornerRadius, this.width / 2, this.height / 2)), faded(bg, k));
+    skin(batch, this.image, x0, y0, x1, y1, faded(bg, k), this.imageBorder, this.cornerRadius);
     if (this.text) batch.text(this._label.get(String(this.text), this.fontSize, this.bold, 'center'), this.fontSize, faded(this.textColor, k));
     this.drawFocus(batch, this.cornerRadius);
   }
@@ -187,7 +238,7 @@ export class Button extends Widget2D {
     const b = new Button({
       space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, text: this.text,
       fontSize: this.fontSize, bold: this.bold, width: this.width, height: this.height, cornerRadius: this.cornerRadius,
-      color: [...this.color], textColor: [...this.textColor], action: this.action,
+      color: [...this.color], textColor: [...this.textColor], action: this.action, image: this.image, imageBorder: [...this.imageBorder],
     });
     b.enabled = this.enabled;
     return b;
@@ -197,9 +248,12 @@ export class Button extends Widget2D {
 /** Fields saved with a scene. Keep in sync with clone(). */
 export const TOGGLE_FIELDS = [
   'space', 'anchor', 'layer', 'order', 'interactable', 'text', 'fontSize', 'checked', 'width', 'height', 'color', 'textColor', 'checkColor',
+  'imageBorder',
 ] as const;
+/** Image fields, saved separately as refs. */
+export const TOGGLE_IMAGES = ['image', 'checkImage'] as const;
 
-type ToggleInit = Partial<Pick<Toggle, (typeof TOGGLE_FIELDS)[number]>>;
+type ToggleInit = Partial<Pick<Toggle, (typeof TOGGLE_FIELDS)[number] | (typeof TOGGLE_IMAGES)[number]>>;
 
 /** A checkbox with a label: clicking it (or submitting it with the focus) flips `checked` and fires `changed`. */
 export class Toggle extends Widget2D {
@@ -212,6 +266,12 @@ export class Toggle extends Widget2D {
   color: Vec4 = [0.16, 0.18, 0.21, 0.92];
   textColor: Vec4 = [1, 1, 1, 1];
   checkColor: Vec4 = [...ACCENT];
+  /** The box's image instead of the rounded square, times `color`. */
+  image: Texture | null = null;
+  /** The check mark's image instead of the inner square, times `checkColor`. */
+  checkImage: Texture | null = null;
+  /** Nine-slice borders of its images, in image pixels (left, bottom, right, top; all 0: stretched whole). */
+  imageBorder: Vec4 = [0, 0, 0, 0];
   readonly changed = new Signal<[checked: boolean]>();
 
   private readonly _label = new CachedText();
@@ -232,10 +292,13 @@ export class Toggle extends Widget2D {
     const box = this.height;
     const x0 = -this.width / 2, y0 = -this.height / 2;
     const bg = on && (this._hovered || this.focused) ? mix(this.color, WHITE, 0.14) : this.color;
-    batch.fillConvex(rectPoints(x0, y0, x0 + box, y0 + box, box * 0.2), faded(bg, k));
+    skin(batch, this.image, x0, y0, x0 + box, y0 + box, faded(bg, k), this.imageBorder, box * 0.2);
     if (this.checked) {
-      const m = box * 0.24;
-      batch.fillConvex(rectPoints(x0 + m, y0 + m, x0 + box - m, y0 + box - m, box * 0.1), faded(this.checkColor, k));
+      if (this.checkImage) batch.slicedImage(this.checkImage, x0, y0, x0 + box, y0 + box, FULL_IMAGE, faded(this.checkColor, k));
+      else {
+        const m = box * 0.24;
+        batch.fillConvex(rectPoints(x0 + m, y0 + m, x0 + box - m, y0 + box - m, box * 0.1), faded(this.checkColor, k));
+      }
     }
     if (this.text) {
       const matrix = batch.matrix;
@@ -264,7 +327,8 @@ export class Toggle extends Widget2D {
     const t = new Toggle({
       space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, text: this.text,
       fontSize: this.fontSize, checked: this.checked, width: this.width, height: this.height, color: [...this.color],
-      textColor: [...this.textColor], checkColor: [...this.checkColor],
+      textColor: [...this.textColor], checkColor: [...this.checkColor], image: this.image, checkImage: this.checkImage,
+      imageBorder: [...this.imageBorder],
     });
     t.enabled = this.enabled;
     return t;
@@ -274,9 +338,12 @@ export class Toggle extends Widget2D {
 /** Fields saved with a scene. Keep in sync with clone(). */
 export const SLIDER_FIELDS = [
   'space', 'anchor', 'layer', 'order', 'interactable', 'value', 'min', 'max', 'step', 'width', 'height', 'color', 'fillColor', 'handleColor',
+  'imageBorder',
 ] as const;
+/** Image fields, saved separately as refs. */
+export const SLIDER_IMAGES = ['image', 'fillImage', 'handleImage'] as const;
 
-type SliderInit = Partial<Pick<Slider, (typeof SLIDER_FIELDS)[number]>>;
+type SliderInit = Partial<Pick<Slider, (typeof SLIDER_FIELDS)[number] | (typeof SLIDER_IMAGES)[number]>>;
 
 /**
  * A value between `min` and `max` on a bar: dragged along it, or moved with left and right while it has the focus,
@@ -294,6 +361,14 @@ export class Slider extends Widget2D {
   color: Vec4 = [0.16, 0.18, 0.21, 0.92];
   fillColor: Vec4 = [...ACCENT];
   handleColor: Vec4 = [1, 1, 1, 1];
+  /** The track's image, times `color`. */
+  image: Texture | null = null;
+  /** The filled part's image (cut at the value, not squeezed), times `fillColor`. */
+  fillImage: Texture | null = null;
+  /** The handle's image instead of the disc, times `handleColor`. */
+  handleImage: Texture | null = null;
+  /** Nine-slice borders of its images, in image pixels (left, bottom, right, top; all 0: stretched whole). */
+  imageBorder: Vec4 = [0, 0, 0, 0];
   readonly changed = new Signal<[value: number]>();
 
   constructor(init: SliderInit = {}) {
@@ -320,11 +395,19 @@ export class Slider extends Widget2D {
     const t0 = x0 + r, t1 = x1 - r;
     const fx = t0 + (t1 - t0) * this.fraction;
     const round = bar / 2;
-    batch.fillConvex(rectPoints(x0, -bar / 2, x1, bar / 2, round), this.color);
-    if (fx > x0 + 0.5) batch.fillConvex(rectPoints(x0, -bar / 2, Math.max(fx, x0 + Math.min(this.width, 2 * round)), bar / 2, round), this.fillColor);
+    skin(batch, this.image, x0, -bar / 2, x1, bar / 2, this.color, this.imageBorder, round);
+    if (this.fillImage) {
+      const start = batch.vertexCount;
+      skin(batch, this.fillImage, x0, -bar / 2, x1, bar / 2, this.fillColor, this.imageBorder, round);
+      batch.clipLocal(start, x0, -bar / 2, fx, bar / 2);
+    } else if (fx > x0 + 0.5) {
+      batch.fillConvex(rectPoints(x0, -bar / 2, Math.max(fx, x0 + Math.min(this.width, 2 * round)), bar / 2, round), this.fillColor);
+    }
     if (on) {
       const hover = this._hovered || this.focused || this._pressed;
-      batch.fillConvex(ellipsePoints(fx, 0, r, r, 32), hover ? mix(this.handleColor, ACCENT, 0.25) : this.handleColor);
+      const color = hover ? mix(this.handleColor, ACCENT, 0.25) : this.handleColor;
+      if (this.handleImage) batch.slicedImage(this.handleImage, fx - r, -r, fx + r, r, FULL_IMAGE, color);
+      else batch.fillConvex(ellipsePoints(fx, 0, r, r, 32), color);
     }
     this.drawFocus(batch, this.height / 2);
   }
@@ -365,7 +448,8 @@ export class Slider extends Widget2D {
     const s = new Slider({
       space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, value: this.value,
       min: this.min, max: this.max, step: this.step, width: this.width, height: this.height, color: [...this.color],
-      fillColor: [...this.fillColor], handleColor: [...this.handleColor],
+      fillColor: [...this.fillColor], handleColor: [...this.handleColor], image: this.image, fillImage: this.fillImage, handleImage: this.handleImage,
+      imageBorder: [...this.imageBorder],
     });
     s.enabled = this.enabled;
     return s;
@@ -445,6 +529,439 @@ export class VirtualStick extends Widget2D {
     });
     s.enabled = this.enabled;
     return s;
+  }
+}
+
+/** Fields saved with a scene. Keep in sync with clone(). */
+export const PROGRESS_FIELDS = [
+  'space', 'anchor', 'layer', 'order', 'value', 'min', 'max', 'fillOrigin', 'width', 'height', 'cornerRadius', 'color', 'fillColor', 'imageBorder',
+] as const;
+/** Image fields, saved separately as refs. */
+export const PROGRESS_IMAGES = ['image', 'fillImage'] as const;
+
+type ProgressInit = Partial<Pick<ProgressBar, (typeof PROGRESS_FIELDS)[number] | (typeof PROGRESS_IMAGES)[number]>>;
+
+/**
+ * A bar filled from `fillOrigin` by where `value` sits between `min` and `max`: health, loading, a cooldown. It only
+ * shows a value (set it from a script) and takes no input. The fill is cut, not squeezed, so its image keeps its shape.
+ */
+export class ProgressBar extends Renderer2D {
+  value = 0.5;
+  min = 0;
+  max = 1;
+  /** The side it fills from. */
+  fillOrigin: FillOrigin = 'left';
+  width = 200;
+  height = 16;
+  cornerRadius = 8;
+  /** The empty bar, display-space RGBA. */
+  color: Vec4 = [0.16, 0.18, 0.21, 0.92];
+  fillColor: Vec4 = [...ACCENT];
+  /** The empty bar's image, times `color`. */
+  image: Texture | null = null;
+  /** The fill's image, times `fillColor`. */
+  fillImage: Texture | null = null;
+  /** Nine-slice borders of its images, in image pixels (left, bottom, right, top; all 0: stretched whole). */
+  imageBorder: Vec4 = [0, 0, 0, 0];
+
+  constructor(init: ProgressInit = {}) {
+    super();
+    this.space = 'screen';
+    Object.assign(this, init);
+  }
+
+  /** How full it is, 0…1. */
+  get fraction(): number {
+    const span = this.max - this.min;
+    return span !== 0 && Number.isFinite(span) ? Math.min(1, Math.max(0, (this.value - this.min) / span)) : 0;
+  }
+
+  localBounds(): [number, number, number, number] {
+    return [-this.width / 2, -this.height / 2, this.width / 2, this.height / 2];
+  }
+
+  build(batch: Batch2D): void {
+    const [x0, y0, x1, y1] = this.localBounds();
+    skin(batch, this.image, x0, y0, x1, y1, this.color, this.imageBorder, this.cornerRadius);
+    const f = this.fraction;
+    if (f <= 0) return;
+    const start = batch.vertexCount;
+    skin(batch, this.fillImage, x0, y0, x1, y1, this.fillColor, this.imageBorder, this.cornerRadius);
+    if (f < 1) batch.clipLocal(start, ...fillRect(x0, y0, x1, y1, f, this.fillOrigin));
+  }
+
+  clone(): ProgressBar {
+    const p = new ProgressBar({
+      space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, value: this.value, min: this.min, max: this.max,
+      fillOrigin: this.fillOrigin, width: this.width, height: this.height, cornerRadius: this.cornerRadius, color: [...this.color],
+      fillColor: [...this.fillColor], image: this.image, fillImage: this.fillImage, imageBorder: [...this.imageBorder],
+    });
+    p.enabled = this.enabled;
+    return p;
+  }
+}
+
+/** Fields saved with a scene. Keep in sync with clone(). */
+export const TEXT_FIELD_FIELDS = [
+  'space', 'anchor', 'layer', 'order', 'interactable', 'text', 'placeholder', 'maxLength', 'password', 'fontSize', 'width', 'height', 'cornerRadius',
+  'color', 'textColor', 'placeholderColor', 'imageBorder',
+] as const;
+/** Image fields, saved separately as refs. */
+export const TEXT_FIELD_IMAGES = ['image'] as const;
+
+type TextFieldInit = Partial<Pick<TextField, (typeof TEXT_FIELD_FIELDS)[number] | (typeof TEXT_FIELD_IMAGES)[number]>>;
+
+/** The font text fields and dropdowns use. */
+const UI_FONT = { family: 'sans-serif', bold: false };
+
+/**
+ * A one-line box to type text into (a name, a chat message, a code). Clicking it (or moving the focus to it) gives it
+ * the keyboard: typing goes in at the caret, left / right / Home / End move it, Backspace and Delete erase, and the
+ * game's scripts get no keys meanwhile. `changed` fires on every edit, `submitted` on Enter; Esc lets go of it. On a
+ * touch screen the built game shows the keyboard when it's tapped.
+ */
+export class TextField extends Widget2D {
+  text = '';
+  /** Shown, dimmed, while the text is empty. */
+  placeholder = 'Type here…';
+  /** The most characters it takes (0: any number). */
+  maxLength = 0;
+  /** Shows a dot for each character. */
+  password = false;
+  fontSize = 18;
+  width = 240;
+  height = 40;
+  cornerRadius = 6;
+  /** The box, display-space RGBA. */
+  color: Vec4 = [0.1, 0.11, 0.13, 0.92];
+  textColor: Vec4 = [1, 1, 1, 1];
+  placeholderColor: Vec4 = [1, 1, 1, 0.4];
+  /** The box's image instead of the rounded rectangle, times `color`. */
+  image: Texture | null = null;
+  /** Nine-slice borders of its image, in image pixels (left, bottom, right, top; all 0: stretched whole). */
+  imageBorder: Vec4 = [0, 0, 0, 0];
+  readonly changed = new Signal<[text: string]>();
+  readonly submitted = new Signal<[text: string]>();
+
+  /** Where typing goes, in characters from the start. */
+  private _caret = 0;
+  /** How far the text is moved left so the caret stays in the box. */
+  private _scroll = 0;
+  /** When the caret last moved (it blinks from then on). */
+  private _blink = 0;
+  private readonly _label = new CachedText();
+  private readonly _m = new Float32Array(16);
+
+  constructor(init: TextFieldInit = {}) {
+    super();
+    Object.assign(this, init);
+  }
+
+  /** Where typing goes, in characters from the start (clamped to the text). */
+  get caret(): number {
+    return Math.min(Math.max(0, this._caret), Array.from(this.text).length);
+  }
+  set caret(i: number) {
+    this._caret = Number.isFinite(i) ? Math.round(i) : 0;
+    this._blink = Time.unscaledTime;
+  }
+
+  get _takesText(): boolean {
+    return true;
+  }
+
+  localBounds(): [number, number, number, number] {
+    return [-this.width / 2, -this.height / 2, this.width / 2, this.height / 2];
+  }
+
+  private get pad(): number {
+    return Math.max(0, Math.min(this.fontSize * 0.5, this.width / 4));
+  }
+
+  /** The characters as drawn (dots for a password). */
+  private shown(): string[] {
+    const chars = Array.from(this.text);
+    return this.password ? chars.map(() => '•') : chars;
+  }
+
+  /** How far from the text's start each caret position is, in local units. */
+  private stops(): number[] {
+    const out = [0];
+    let x = 0;
+    for (const ch of this.shown()) out.push((x += fontAtlas.glyph(ch, UI_FONT).advance * this.fontSize));
+    return out;
+  }
+
+  build(batch: Batch2D): void {
+    const on = this.interactable;
+    const k = on ? 1 : 0.45;
+    const [x0, y0, x1, y1] = this.localBounds();
+    const bg = on && (this._hovered || this.focused) ? mix(this.color, WHITE, this.focused ? 0.08 : 0.04) : this.color;
+    skin(batch, this.image, x0, y0, x1, y1, faded(bg, k), this.imageBorder, this.cornerRadius);
+    const left = x0 + this.pad, right = x1 - this.pad;
+    const stops = this.stops();
+    const caret = this.caret;
+    // Keep the caret in view, and no blank past the end of a long text.
+    const room = Math.max(0, right - left);
+    const end = stops[stops.length - 1];
+    if (stops[caret] - this._scroll > room) this._scroll = stops[caret] - room;
+    if (stops[caret] < this._scroll) this._scroll = stops[caret];
+    this._scroll = Math.max(0, Math.min(this._scroll, end - room));
+    const start = batch.vertexCount;
+    const matrix = batch.matrix;
+    batch.matrix = shifted(matrix, left - this._scroll, 0, this._m);
+    if (this.text) batch.text(this._label.get(this.shown().join(''), this.fontSize, false, 'left'), this.fontSize, faded(this.textColor, k));
+    else if (this.placeholder && !this.focused) {
+      batch.text(this._label.get(String(this.placeholder), this.fontSize, false, 'left'), this.fontSize, faded(this.placeholderColor, k));
+    }
+    batch.matrix = matrix;
+    // The caret: on for half a second, off for half, from its last move.
+    if (this.focused && on && (Time.unscaledTime - this._blink) % 1 < 0.5) {
+      const x = left - this._scroll + stops[caret];
+      const h = this.fontSize * 0.6;
+      batch.fillConvex(rectPoints(x - 0.75, -h, x + 0.75, h), this.textColor);
+    }
+    batch.clipLocal(start, left - 1, y0, right + 1, y1);
+    this.drawFocus(batch, this.cornerRadius);
+  }
+
+  _pointerDown(x: number, y: number): void {
+    super._pointerDown(x, y);
+    // The caret goes to the nearest gap between characters.
+    const stops = this.stops();
+    const at = x - (-this.width / 2 + this.pad) + this._scroll;
+    let best = 0;
+    for (let i = 1; i < stops.length; i++) if (Math.abs(stops[i] - at) < Math.abs(stops[best] - at)) best = i;
+    this.caret = best;
+  }
+
+  _focus(): void {
+    // Tabbing in puts the caret at the end; a click put it where it landed.
+    if (!this._pressed) this.caret = Array.from(this.text).length;
+  }
+
+  _adjust(dx: number): boolean {
+    // Left and right move the caret (through the typing), so they don't move the focus.
+    return dx !== 0;
+  }
+
+  _type(edits: readonly TextEdit[]): void {
+    const chars = Array.from(this.text);
+    let caret = this.caret;
+    for (const e of edits) {
+      if ('text' in e) {
+        let add = Array.from(e.text.replace(/[\r\n\t]/g, ''));
+        if (this.maxLength > 0) add = add.slice(0, Math.max(0, this.maxLength - chars.length));
+        chars.splice(caret, 0, ...add);
+        caret += add.length;
+      } else if (e.key === 'Backspace') {
+        if (caret > 0) chars.splice(--caret, 1);
+      } else if (e.key === 'Delete') {
+        chars.splice(caret, 1);
+      } else if (e.key === 'ArrowLeft') caret = Math.max(0, caret - 1);
+      else if (e.key === 'ArrowRight') caret = Math.min(chars.length, caret + 1);
+      else if (e.key === 'Home') caret = 0;
+      else if (e.key === 'End') caret = chars.length;
+    }
+    this.caret = caret;
+    const next = chars.join('');
+    if (next === this.text) return;
+    this.text = next;
+    this.changed.emit(next);
+  }
+
+  _submit(): void {
+    this.submitted.emit(this.text);
+  }
+
+  clone(): TextField {
+    const t = new TextField({
+      space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, text: this.text,
+      placeholder: this.placeholder, maxLength: this.maxLength, password: this.password, fontSize: this.fontSize, width: this.width,
+      height: this.height, cornerRadius: this.cornerRadius, color: [...this.color], textColor: [...this.textColor],
+      placeholderColor: [...this.placeholderColor], image: this.image, imageBorder: [...this.imageBorder],
+    });
+    t.enabled = this.enabled;
+    return t;
+  }
+}
+
+/** Fields saved with a scene (`options` is saved separately because its length varies). Keep in sync with clone(). */
+export const DROPDOWN_FIELDS = [
+  'space', 'anchor', 'layer', 'order', 'interactable', 'value', 'fontSize', 'width', 'height', 'cornerRadius', 'color', 'textColor', 'imageBorder',
+] as const;
+/** Image fields, saved separately as refs. */
+export const DROPDOWN_IMAGES = ['image'] as const;
+
+type DropdownInit = Partial<Pick<Dropdown, (typeof DROPDOWN_FIELDS)[number] | (typeof DROPDOWN_IMAGES)[number] | 'options'>>;
+
+/**
+ * A box showing one of its `options`: clicking it (or submitting it with the focus) opens the list below it, over
+ * everything else; clicking an option (or moving to it with up / down and submitting) picks it and fires `changed`.
+ * A press anywhere else, or Esc, closes the list.
+ */
+export class Dropdown extends Widget2D {
+  options: string[] = ['Option 1', 'Option 2', 'Option 3'];
+  /** The index of the option shown. */
+  value = 0;
+  fontSize = 16;
+  width = 200;
+  height = 36;
+  cornerRadius = 6;
+  /** The box and the list, display-space RGBA. */
+  color: Vec4 = [0.16, 0.18, 0.21, 0.96];
+  textColor: Vec4 = [1, 1, 1, 1];
+  /** The box's image instead of the rounded rectangle, times `color`. */
+  image: Texture | null = null;
+  /** Nine-slice borders of its image, in image pixels (left, bottom, right, top; all 0: stretched whole). */
+  imageBorder: Vec4 = [0, 0, 0, 0];
+  readonly changed = new Signal<[index: number, option: string]>();
+
+  private _open = false;
+  /** The option under the mouse or the arrows, while open. */
+  private _highlight = -1;
+  private readonly _box = new CachedText();
+  private _labels: CachedText[] = [];
+  private readonly _m = new Float32Array(16);
+
+  constructor(init: DropdownInit = {}) {
+    super();
+    Object.assign(this, init);
+  }
+
+  /** The option shown ('' when `value` isn't one). */
+  get selected(): string {
+    return this.options[this.value] ?? '';
+  }
+
+  get isOpen(): boolean {
+    return this._open;
+  }
+
+  /** Opens the list (`ui` closes it on a press elsewhere). */
+  open(): void {
+    if (!this.options.length) return;
+    this._open = true;
+    this._highlight = Math.min(Math.max(0, this.value), this.options.length - 1);
+  }
+
+  close(): void {
+    this._open = false;
+    this._highlight = -1;
+  }
+
+  /** Shows option `index`, firing `changed` when that's a change. */
+  select(index: number): void {
+    const i = Math.round(index);
+    if (!(i >= 0 && i < this.options.length) || i === this.value) return;
+    this.value = i;
+    this.changed.emit(i, this.options[i]);
+  }
+
+  localBounds(): [number, number, number, number] {
+    return [-this.width / 2, -this.height / 2, this.width / 2, this.height / 2];
+  }
+
+  /** The option row at a local height, while open (-1: none). */
+  private rowAt(u: number, v: number): number {
+    if (!this._open || Math.abs(u) > this.width / 2) return -1;
+    const i = Math.floor((-this.height / 2 - v) / this.height);
+    return i >= 0 && i < this.options.length ? i : -1;
+  }
+
+  private label(i: number): CachedText {
+    return (this._labels[i] ??= new CachedText());
+  }
+
+  _hit(u: number, v: number): boolean {
+    return super._hit(u, v) || this.rowAt(u, v) >= 0;
+  }
+
+  _popupOpen(): boolean {
+    return this._open && this.options.length > 0;
+  }
+
+  build(batch: Batch2D): void {
+    const on = this.interactable;
+    const k = on ? 1 : 0.45;
+    const [x0, y0, x1, y1] = this.localBounds();
+    const bg = on && (this._hovered || this.focused || this._open) ? mix(this.color, WHITE, 0.1) : this.color;
+    skin(batch, this.image, x0, y0, x1, y1, faded(bg, k), this.imageBorder, this.cornerRadius);
+    const pad = Math.min(this.fontSize * 0.6, this.width / 4);
+    // ▾ at the right.
+    const a = this.fontSize * 0.3, cx = x1 - pad - a;
+    batch.fillConvex([[cx - a, a * 0.5], [cx + a, a * 0.5], [cx, -a * 0.6]], faded(this.textColor, k * 0.8));
+    const start = batch.vertexCount;
+    const matrix = batch.matrix;
+    batch.matrix = shifted(matrix, x0 + pad, 0, this._m);
+    batch.text(this._box.get(this.selected, this.fontSize, false, 'left'), this.fontSize, faded(this.textColor, k));
+    batch.matrix = matrix;
+    batch.clipLocal(start, x0 + pad, y0, cx - a - pad * 0.5, y1);
+    this.drawFocus(batch, this.cornerRadius);
+  }
+
+  _buildPopup(batch: Batch2D): void {
+    const w = this.width / 2, h = this.height, top = -h / 2, n = this.options.length;
+    const pad = Math.min(this.fontSize * 0.6, this.width / 4);
+    batch.fillConvex(rectPoints(-w, top - n * h, w, top, Math.min(this.cornerRadius, h / 2)), mix(this.color, BLACK, 0.15));
+    const matrix = batch.matrix;
+    for (let i = 0; i < n; i++) {
+      const y = top - (i + 0.5) * h;
+      if (i === this._highlight) batch.fillConvex(rectPoints(-w + 3, y - h / 2 + 2, w - 3, y + h / 2 - 2, 4), faded(ACCENT, 0.35));
+      else if (i === this.value) batch.fillConvex(rectPoints(-w + 3, y - h / 2 + 2, w - 3, y + h / 2 - 2, 4), [1, 1, 1, 0.08]);
+      const start = batch.vertexCount;
+      batch.matrix = shifted(matrix, -w + pad, y, this._m);
+      batch.text(this.label(i).get(String(this.options[i]), this.fontSize, false, 'left'), this.fontSize, this.textColor);
+      batch.matrix = matrix;
+      batch.clipLocal(start, -w + pad, y - h / 2, w - pad, y + h / 2);
+    }
+  }
+
+  _pointerHover(x: number, y: number): void {
+    if (this._open) this._highlight = this.rowAt(x, y);
+  }
+
+  _pointerUp(x: number, y: number, inside: boolean): void {
+    super._pointerUp(x, y, inside);
+    if (!inside) return;
+    const row = this.rowAt(x, y);
+    if (row >= 0) {
+      this.select(row);
+      this.close();
+    } else if (this._open) this.close();
+    else this.open();
+  }
+
+  _submit(): void {
+    if (!this._open) return this.open();
+    this.select(this._highlight);
+    this.close();
+  }
+
+  _adjust(_dx: number, dy: number): boolean {
+    if (!this._open) return false;
+    if (dy) this._highlight = Math.min(this.options.length - 1, Math.max(0, this._highlight - dy));
+    return true;
+  }
+
+  _cancel(): boolean {
+    if (!this._open) return false;
+    this.close();
+    return true;
+  }
+
+  _blur(): void {
+    this.close();
+  }
+
+  clone(): Dropdown {
+    const d = new Dropdown({
+      space: this.space, anchor: this.anchor, layer: this.layer, order: this.order, interactable: this.interactable, options: [...this.options],
+      value: this.value, fontSize: this.fontSize, width: this.width, height: this.height, cornerRadius: this.cornerRadius, color: [...this.color],
+      textColor: [...this.textColor], image: this.image, imageBorder: [...this.imageBorder],
+    });
+    d.enabled = this.enabled;
+    return d;
   }
 }
 
@@ -538,11 +1055,15 @@ export class UISystem {
   readonly cancelled = new Signal<[]>();
   private readonly held = new Map<PointerId, Widget2D>();
   private hovered: Widget2D | null = null;
+  /** The widget whose focus hooks ran last (scripts may set `focused` directly). */
+  private hadFocus: Widget2D | null = null;
   private readonly m = new Float32Array(16);
+  private readonly clip = new Clip2D();
 
   /** Gives a widget the focus (null: none). A widget that can't take it is ignored. */
   focus(widget: Widget2D | null): void {
     this.focused = widget && widget.focusable && widget.interactable ? widget : null;
+    this.syncFocus();
   }
 
   /** Whether the mouse is over a widget, or a pointer holds one: a game can skip its own clicks then. */
@@ -550,14 +1071,23 @@ export class UISystem {
     return !!this.hovered || this.held.size > 0;
   }
 
-  /** The topmost interactable widget at a point of the view (CSS pixels, y down), or null. */
+  /**
+   * The topmost interactable widget at a point of the view (CSS pixels, y down), or null. An open dropdown's list is
+   * over everything; a part of a widget a mask hides isn't there.
+   */
   widgetAt(scene: Scene, x: number, y: number): Widget2D | null {
     const [w, h] = input.viewSize;
+    this.clip.reset(scene, w, h);
+    for (const wd of scene.query(Widget2D)) {
+      if (!wd._popupOpen() || !wd.interactable || wd.space !== 'screen') continue;
+      const local = this.toLocal(wd, x, y, w, h);
+      if (local && wd._hit(local[0], local[1])) return wd;
+    }
     let best: Widget2D | null = null;
     for (const wd of scene.query(Widget2D)) {
       if (!wd.interactable || wd.space !== 'screen' || (best && compare2D(wd, best) < 0)) continue;
       const local = this.toLocal(wd, x, y, w, h);
-      if (local && inside(wd, local)) best = wd; // ties: later ones draw on top
+      if (local && wd._hit(local[0], local[1]) && this.clip.shows(wd, x, y)) best = wd; // ties: later ones draw on top
     }
     return best;
   }
@@ -569,12 +1099,25 @@ export class UISystem {
     if (this.hovered) this.hovered._hovered = false;
     this.hovered = null;
     this.focused = null;
+    this.syncFocus();
+  }
+
+  /** Runs the focus hooks when the focus moved, and asks the host for typed text while a text field has it. */
+  private syncFocus(): void {
+    const f = this.focused, was = this.hadFocus;
+    if (f === was) return;
+    this.hadFocus = f;
+    was?._blur();
+    f?._focus();
+    // Only text fields change it, so a script that wants text itself keeps it while buttons take the focus.
+    if (was?._takesText || f?._takesText) input.wantsTextInput = !!f?._takesText;
   }
 
   /** One frame: pointers, then the keyboard and gamepads. */
   update(scene: Scene): void {
     const live = new Set(scene.query(Widget2D));
     if (this.focused && (!live.has(this.focused) || !this.focused.interactable)) this.focused = null;
+    this.syncFocus();
     for (const [id, wd] of this.held) {
       if (live.has(wd) && wd.interactable) continue;
       wd._pointerUp(NaN, NaN, false);
@@ -610,22 +1153,40 @@ export class UISystem {
       if (over) over._hovered = true;
       this.hovered = over;
     }
+    if (over) {
+      const p = this.toLocal(over, ...input.mousePosition, w, h);
+      if (p) over._pointerHover(p[0], p[1]);
+    }
 
     this.keys(scene, live, w, h);
+    this.syncFocus();
   }
 
   private pointer(scene: Scene, id: PointerId, x: number, y: number, began: boolean, down: boolean, w: number, h: number): void {
     let wd = this.held.get(id) ?? null;
     if (began && !wd) {
-      wd = this.widgetAt(scene, x, y);
+      const hit = this.widgetAt(scene, x, y);
+      const take = () => (id === 'mouse' ? input.consume('MouseLeft') : input.claimTouch(id));
+      // An open list closes on a press anywhere else, which does nothing more.
+      const open = scene.query(Widget2D).find((o) => o._popupOpen());
+      if (open && hit !== open) {
+        open._cancel();
+        take();
+        return;
+      }
+      wd = hit;
       if (wd) {
         this.held.set(id, wd);
-        // The game doesn't get this press; the pointer leaves the keyboard focus.
-        if (id === 'mouse') input.consume('MouseLeft');
-        else input.claimTouch(id);
-        this.focused = null;
+        // The game doesn't get this press; the pointer leaves the keyboard focus, or gives it to a text field.
+        take();
+        this.focused = wd._takesText ? wd : null;
+        this.syncFocus();
         const p = this.toLocal(wd, x, y, w, h) ?? [0, 0];
         wd._pointerDown(p[0], p[1]);
+      } else if (this.focused?._takesText) {
+        // A press beside a text field lets go of it.
+        this.focused = null;
+        this.syncFocus();
       }
     }
     if (!wd) return;
@@ -633,13 +1194,15 @@ export class UISystem {
     if (p) wd._pointerMove(p[0], p[1]);
     if (!down) {
       this.held.delete(id);
-      wd._pointerUp(p?.[0] ?? NaN, p?.[1] ?? NaN, !!p && inside(wd, p));
+      wd._pointerUp(p?.[0] ?? NaN, p?.[1] ?? NaN, !!p && wd._hit(p[0], p[1]));
     }
   }
 
   private keys(scene: Scene, live: Set<Widget2D>, w: number, h: number): void {
     const f = this.focused;
     if (!f) return;
+    const text = f._takesText;
+    if (text && input.textInput.length) f._type(input.textInput);
     const taken: string[] = [];
     for (const [codes, dx, dy] of NAV) {
       if (!input.pressed(...codes)) continue;
@@ -650,16 +1213,23 @@ export class UISystem {
       taken.push('Tab');
       this.next(live, input.isDown('ShiftLeft', 'ShiftRight') ? -1 : 1);
     }
-    if (input.pressed(...SUBMIT)) {
-      taken.push(...SUBMIT);
+    // Space types in a text field.
+    const submit = text ? SUBMIT.filter((c) => c !== 'Space') : SUBMIT;
+    if (input.pressed(...submit)) {
+      taken.push(...submit);
       this.focused?._submit();
     }
     if (input.pressed(...CANCEL)) {
       taken.push(...CANCEL);
-      this.cancelled.emit();
+      // An open list closes, a text field lets go; otherwise the menu hears it.
+      if (!f._cancel()) {
+        if (text) this.focused = null;
+        else this.cancelled.emit();
+      }
     }
-    // The game doesn't also get the keys the UI used.
+    // The game doesn't also get the keys the UI used, nor any key while a text field has the keyboard.
     for (const c of taken) if (input.pressed(c)) input.consume(c);
+    if (text && this.focused === f) input._consumeKeys();
   }
 
   /** Moves the focus to the nearest widget that way (by their centers on the screen). */
@@ -701,7 +1271,7 @@ export class UISystem {
 
   private isInside(wd: Widget2D, x: number, y: number, w: number, h: number): boolean {
     const p = this.toLocal(wd, x, y, w, h);
-    return !!p && inside(wd, p);
+    return !!p && wd._hit(p[0], p[1]);
   }
 
   /** A view point (CSS pixels, y down) in a widget's local units, or null when its matrix can't be inverted. */
@@ -712,11 +1282,6 @@ export class UISystem {
     const dx = x - m[12], dy = y - m[13];
     return [(m[5] * dx - m[4] * dy) / det, (m[0] * dy - m[1] * dx) / det];
   }
-}
-
-function inside(wd: Widget2D, [u, v]: [number, number]): boolean {
-  const [x0, y0, x1, y1] = wd.localBounds();
-  return u >= x0 && u <= x1 && v >= y0 && v <= y1;
 }
 
 /** The UI's input, shared: `import { ui } from 'messier'`. */

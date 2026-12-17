@@ -411,6 +411,9 @@ export default class Score extends Script {
 | `color` | multiplies the image (alpha fades it) |
 | `region` | the part shown: `[x, y, width, height]` as fractions of the image from its top-left corner, e.g. a sprite sheet frame |
 | `preserveAspect` | fits the image inside `width` × `height` at its own aspect ratio instead of stretching it |
+| `border`, `borderScale` | nine-slice borders in image pixels (`[left, bottom, right, top]`): the corners keep their size, the edges and middle stretch; `borderScale` is local units per image pixel (1 on the screen, about 0.01 in the world) |
+| `flipX` / `flipY` | mirror the image |
+| `fill`, `fillOrigin` | how much of it shows (0–1) from `'left'`, `'right'`, `'bottom'` or `'top'`: a health or loading bar |
 
 Images are drawn as they are, in display colors, like the rest of 2D. To flip through a sprite sheet, step `region`:
 
@@ -440,6 +443,17 @@ const backdrop = this.object.getComponent(Image2D)!;
 backdrop.layer = 'Background'; // behind every sprite in Default, whatever their order
 ```
 
+A `Mask2D` cuts the 2D of its object and everything under it (in its own space) to its `width` × `height` rectangle,
+centered on the object; it draws nothing itself. Masks nest, and clicks skip what a mask hides. To scroll a list, move
+the content under the mask (**＋ Add → UI → Scroll Area** builds one):
+
+```ts
+// On the Scroll Area: the wheel scrolls its Content, 20 pixels a notch (wheel up: back toward the first line).
+const content = this.object.find('Content')!;
+const [x, y, z] = content.transform.position;
+content.transform.position = [x, Math.min(200, Math.max(-60, y - input.scroll[1] * 20)), z];
+```
+
 For throwaway drawing, `draw2d` draws over the frame in pixels from the top-left corner (y down). It only lasts one
 frame, so call it from `update` every frame:
 
@@ -466,7 +480,9 @@ under.rect(0, 0, draw2d.width, 64, { fill: '#000a' });
 
 Widgets are 2D components that draw themselves (screen space by default, so a HUD; **＋ Add → UI** in the editor):
 `Button` (a label; `clicked`), `Toggle` (a checkbox; `checked`, `changed`), `Slider` (a value between `min` and `max`
-on a bar; `changed`; with `interactable` off it's a progress or health bar) and `VirtualStick` (an on-screen joystick).
+on a bar; `changed`), `ProgressBar` (a value shown as a bar filled from `fillOrigin`; no input), `TextField` (a box the
+player types into; `changed`, `submitted`), `Dropdown` (one of its `options`, picked from a list that opens over
+everything; `value` is the index; `changed(index, option)`) and `VirtualStick` (an on-screen joystick).
 `Layout2D` on a parent stacks its 2D children in a `column` or a `row`. While the scene runs, the `ui` system hands
 them the pointer before the scripts' updates: a click or a tap that lands on a widget is the widget's, so the game
 doesn't see it (`input.pressed('MouseLeft')` stays false, and that finger's `TouchPoint.ui` is true).
@@ -491,9 +507,31 @@ export default class PauseMenu extends Script {
 ```
 
 With the focus on a widget, arrows, the D-pad and the left stick move it to the nearest widget that way (Tab to the
-next), Enter, Space or A / ✕ press it, left and right move a focused slider, and Esc or B / ○ fire `ui.cancelled`; the
-keys the UI used don't reach the game. A pointer press clears the focus. `ui.pointerOverUI` says whether the mouse is
+next), Enter, Space or A / ✕ press it, left and right move a focused slider, up and down move through an open dropdown's
+list, and Esc or B / ○ fire `ui.cancelled` (or close an open list); the keys the UI used don't reach the game. A pointer
+press clears the focus (or gives it to the text field it landed on). `ui.pointerOverUI` says whether the mouse is
 over a widget (or one is held), for games that act on clicks themselves.
+
+**Images:** a widget can wear an image instead of its drawn shape: `image` on every widget but the stick, plus
+`Toggle.checkImage`, `Slider.fillImage` / `handleImage` and `ProgressBar.fillImage`. They're nine-sliced by
+`imageBorder` (image pixels, a local unit each) and multiplied by the widget's colors, so set those white to show the
+images as they are.
+
+**Typing:** clicking a `TextField` (or moving the focus to it) gives it the keyboard: characters go in at the caret,
+left / right / Home / End move it, Backspace and Delete erase, Enter fires `submitted`, and Esc or a click elsewhere
+lets go. Meanwhile the game's scripts get no keys. Built games show the on-screen keyboard on touch screens. To read
+typing without a text field, set `input.wantsTextInput = true` and read `input.typedText` (this frame's characters) or
+`input.textInput` (characters and editing keys, with key repeats) each update.
+
+```ts
+const name = this.scene.findByName('Name')!.getComponent(TextField)!;
+name.maxLength = 12;
+name.submitted.connect((text) => save.set('name', text));
+const mode = this.scene.findByName('Mode')!.getComponent(Dropdown)!;
+mode.options = ['Easy', 'Normal', 'Hard'];
+mode.changed.connect((i) => (this.difficulty = i));
+this.scene.findByName('Health')!.getComponent(ProgressBar)!.value = this.health / this.maxHealth;
+```
 
 **Touch controls:** a `Button` with an `action` holds that input action while it's pressed, so `input.pressed('jump')`
 works for a tap on it as for Space; a `VirtualStick` presses its `action` (the built-in `move` by default) by how far

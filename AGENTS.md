@@ -215,7 +215,14 @@ Engine.step(dt)                         src/engine/engine.ts
   depth-first numbering, redone when `Transform._hierarchyVersion` changes): `compare2D()` is that order without the
   distance, which HUD picking and `ui.widgetAt()` use too. `draw2d.layer(name, order)` drawers are appended into the
   screen batch (`Batch2D.append()`) after their layer's components of that order and lower; plain `draw2d` goes last.
-  `layer` is saved only when it isn't `Default`. Shapes are
+  `layer` is saved only when it isn't `Default` (likewise the later 2D fields at their defaults: `QUIET_2D` in
+  `serialize.ts`, so older files don't change). Masks (`mask2d.ts`): a `Mask2D` draws nothing; `Clip2D` works out the
+  clip planes over each renderer (the masks on its object and its ancestors, in its space; per frame and per transform)
+  and the renderer cuts what the renderer built with `Batch2D.clipFrom()` (Sutherland–Hodgman per triangle, runs moved
+  along), so masks can rotate and work in world space; `ui.widgetAt()`, `pickScreen2D` and `raycast2D` skip what they
+  hide. Renderers cut their own parts the same way (`clipLocal()`: a fill, a text field's text). `slicedImage()` draws
+  nine-sliced, flipped images. A renderer with an open popup (`_popupOpen()`, a dropdown's list) builds it after
+  everything else in its space (`_buildPopup()`), and `ui.widgetAt()` checks open popups first. Shapes are
   plain triangles (MSAA smooths them); text is glyph quads sampling the shared `fontAtlas`, a single-channel
   signed distance field built from glyphs that an `OffscreenCanvas` rasterizes (none under Node:
   `fontAtlas.setRasterizer()` lets tests supply glyphs). Outlines are the same quads drawn first with a lower
@@ -265,7 +272,8 @@ Engine.step(dt)                         src/engine/engine.ts
   timeline panel (`src/editor/timeline.ts`, edits in `src/agent/clipEditing.ts`, ghosts in `onionSkin.ts`) is the only previewer; code that keeps or
   copies scene objects goes through `Editor.withRestPose(fn)`. The inspector marks animated rows by matching section
   titles and row labels against `ANIMATED_ROWS` in `inspector.ts`, so a new animatable inspector row goes there too.
-- **Game UI** (`gameUI.ts`): the widgets (`Button`, `Toggle`, `Slider`, `VirtualStick`) are `Widget2D`s, 2D renderers
+- **Game UI** (`gameUI.ts`): the widgets (`Button`, `Toggle`, `Slider`, `TextField`, `Dropdown`, `VirtualStick`) are
+  `Widget2D`s (`ProgressBar` is a plain 2D renderer: it takes no input), 2D renderers
   that build their own geometry into the 2D batch like `Shape2D` (screen space by default) and take events from the
   `ui` singleton (`UISystem`): `_pointerDown/Move/Up` in local units, `_submit`, `_adjust` (arrows). `Engine.step` runs
   `layoutUI()` every frame (so `Layout2D` places children in the editor too) and, while playing, `updateUI()` right after
@@ -274,7 +282,12 @@ Engine.step(dt)                         src/engine/engine.ts
   press is taken from the game (`input.consume('MouseLeft')`, which hides a press and its release from scripts;
   `input.claimTouch()`, `TouchPoint.ui`). Keyboard and gamepad focus (`ui.focus()`, arrows, D-pad and left stick,
   Tab, Enter/Space/A to submit, Esc/B for `ui.cancelled`) only acts while a widget has it, and consumes the keys it
-  uses. On-screen controls press input actions through `input.pressAction()` / `releaseAction()` (added to the
+  uses. A widget whose `_takesText` is true (a `TextField`) takes the focus on a press and, while focused, sets
+  `input.wantsTextInput` (only text widgets change it, in `syncFocus()`), gets `input.textInput` (`_type()`) and
+  consumes every keyboard key but the modifiers. The hosts type through a hidden textarea (`bindTextInput()` in
+  `src/inputBinding.ts`, focused while text is wanted and again on a tap, for phones' keyboards) holding one space, so
+  a deletion without a key code still reads as Backspace; the editor lets its keys through to the game
+  (`isGameTextInput()`), Esc included. On-screen controls press input actions through `input.pressAction()` / `releaseAction()` (added to the
   action's value; a release takes effect after the update, so a tap is always seen). Screen-space 2D scales by the
   scene's `uiHeight` in `Renderer2D.targetMatrix()`, which drawing, HUD picking, UI hit tests and the editor's drag
   (`uiScale()`) all go through. `ui.reset()` on Play, Stop and scene changes. `messier run` measures input positions

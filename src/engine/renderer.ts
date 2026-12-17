@@ -23,6 +23,7 @@ import { Batch2D, VERTEX2D_FLOATS, type Draw2D } from './draw2d';
 import { ATLAS_SIZE, fontAtlas } from './font';
 import { Renderer2D } from './shapes2d';
 import { hierarchyRank, layer2DIndex } from './layers2D';
+import { Clip2D, Mask2D } from './mask2d';
 import type { SkyMode } from './sky';
 import { FrameGraph, type RenderTarget, type TextureHandle } from './frameGraph';
 import { DrawList, OBJECT_FLOATS, type MeshBatch } from './batching';
@@ -260,6 +261,7 @@ export class Renderer {
   private readonly screen2D = new Batch2D();
   private readonly list2D: { r: Renderer2D; layer: number; key: number; rank: number }[] = [];
   private readonly matrix2D = new Float32Array(16);
+  private readonly clip2D = new Clip2D();
 
   private readonly frameData = new ArrayBuffer(FRAME_UNIFORM_SIZE);
   private readonly lightData = new Float32Array(MAX_LIGHTS * LIGHT_FLOATS);
@@ -822,6 +824,7 @@ export class Renderer {
     list.length = 0;
     const cam = camera.position;
     for (const r of scene.query(Renderer2D)) {
+      if (r instanceof Mask2D) continue; // draws nothing
       let key = 0;
       if (r.space === 'screen') {
         if (!showScreen) continue;
@@ -843,16 +846,30 @@ export class Renderer {
     if (parts.length > 1) parts.sort((a, b) => layer2DIndex(a._layer!) - layer2DIndex(b._layer!) || a._order - b._order);
     let next = 0;
     const before = (d: Draw2D, layer: number, order: number) => (layer2DIndex(d._layer!) - layer || d._order - order) < 0;
+    const clip = this.clip2D;
+    clip.reset(scene, cssW, cssH);
+    const popups: Renderer2D[] = [];
     for (const e of list) {
       const r = e.r;
       const batch = r.space === 'screen' ? screen : world;
       while (batch === screen && next < parts.length && before(parts[next], e.layer, r.order)) screen.append(parts[next++].batch);
+      const start = batch.vertexCount;
       batch.matrix = r.targetMatrix(cssW, cssH, this.matrix2D);
       r.build(batch);
       batch.matrix = null;
+      const planes = clip.planes(r);
+      if (planes) batch.clipFrom(start, planes);
+      if (r._popupOpen()) popups.push(r);
     }
     while (next < parts.length) screen.append(parts[next++].batch);
     if (immediate) screen.append(immediate.batch);
+    // Open popups (a dropdown's list) go over everything else in their space, masks or not.
+    for (const r of popups) {
+      const batch = r.space === 'screen' ? screen : world;
+      batch.matrix = r.targetMatrix(cssW, cssH, this.matrix2D);
+      r._buildPopup(batch);
+      batch.matrix = null;
+    }
     this.stats.elements2D = list.length;
     list.length = 0;
     const worldFloats = world.length, screenFloats = screen.length;

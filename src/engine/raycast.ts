@@ -3,6 +3,7 @@ import type { Ray } from './camera';
 import type { GameObject, Scene } from './scene';
 import { VERTEX_STRIDE_FLOATS } from './mesh';
 import { compare2D, Renderer2D } from './shapes2d';
+import { Clip2D, Mask2D } from './mask2d';
 
 export interface RaycastHit {
   object: GameObject;
@@ -83,8 +84,10 @@ export function raycastObject(obj: GameObject, ray: Ray): number | null {
  */
 export function raycast2D(obj: GameObject, ray: Ray): number | null {
   let best: number | null = null;
+  let clip: Clip2D | null = null;
   for (const r of obj.getComponents(Renderer2D)) {
-    if (!r.enabled || r.space !== 'world') continue;
+    // Masks draw nothing.
+    if (!r.enabled || r.space !== 'world' || r instanceof Mask2D) continue;
     const inv = mat4.invert(obj.worldMatrix);
     if (!inv) return null;
     const lo = vec3.transformPoint(inv, ray.origin);
@@ -94,7 +97,10 @@ export function raycast2D(obj: GameObject, ray: Ray): number | null {
     if (t < 0) continue;
     const x = lo[0] + ld[0] * t, y = lo[1] + ld[1] * t;
     const [x0, y0, x1, y1] = r.localBounds();
-    if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && (best === null || t < best)) best = t;
+    if (!(x >= x0 && x <= x1 && y >= y0 && y <= y1 && (best === null || t < best))) continue;
+    if (!clip) (clip = new Clip2D()).reset(obj.scene, 0, 0);
+    const p = vec3.addScaled(ray.origin, ray.dir, t);
+    if (clip.shows(r, p[0], p[1], p[2])) best = t;
   }
   return best;
 }
@@ -105,6 +111,8 @@ export function raycast2D(obj: GameObject, ray: Ray): number | null {
 export function pickScreen2D(scene: Scene, x: number, y: number, width: number, height: number): Renderer2D | null {
   let best: Renderer2D | null = null;
   const m = new Float32Array(16);
+  const clip = new Clip2D();
+  clip.reset(scene, width, height);
   for (const r of scene.query(Renderer2D)) {
     if (r.space !== 'screen' || (best && compare2D(r, best) < 0)) continue;
     // Invert the 2D part of the local → pixel map.
@@ -115,7 +123,7 @@ export function pickScreen2D(scene: Scene, x: number, y: number, width: number, 
     const u = (m[5] * dx - m[4] * dy) / det, v = (m[0] * dy - m[1] * dx) / det;
     const [x0, y0, x1, y1] = r.localBounds();
     // Ties: later ones draw on top.
-    if (u >= x0 && u <= x1 && v >= y0 && v <= y1) best = r;
+    if (u >= x0 && u <= x1 && v >= y0 && v <= y1 && clip.shows(r, x, y)) best = r;
   }
   return best;
 }

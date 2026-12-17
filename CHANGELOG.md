@@ -23,7 +23,23 @@ Add a line under **Unreleased** with every user-visible change.
   in **☰ → 2D Layers…**, saved in project.json). Shapes, images, text and widgets pick one with `layer` and draw over
   every lower layer, then by `order` within it; widgets take clicks in the same order. `draw2d.layer(name, order)` draws
   between them from scripts. Agents list and set them with `get_2d_layers` / `set_2d_layers`, and `messier check` warns
-  about 2D renderers naming a layer the project doesn't have.
+  about 2D renderers naming a layer the project doesn't have. Renaming a layer in the dialog renames it in the scenes'
+  objects too (prefab assets keep the old name).
+- `Mask2D`: cuts the 2D drawn by its object and everything under it to a rectangle, for scrolling lists, inventories and
+  panels (**＋ Add → UI → Scroll Area** makes a masked panel with a column of lines). Masks nest, can be rotated and work
+  in world space; clicks and the editor's picking skip what a mask hides.
+- Nine-sliced images: `Image2D.border` (image pixels, left, bottom, right, top) keeps an image's corners at their size and
+  stretches its edges and middle, so one frame image fits panels of any size (`borderScale` for world space). `flipX`
+  and `flipY` mirror an image, and `fill` / `fillOrigin` show part of it, for health and loading bars.
+- Widgets can wear images instead of their drawn shapes: `Button.image`, `Toggle.image` / `checkImage`, `Slider.image`
+  / `fillImage` / `handleImage` and the new widgets' images, nine-sliced by `imageBorder` and tinted by their colors.
+  Picking a widget's first image in the inspector turns its color white, and image rows offer the project's images.
+- New widgets: `ProgressBar` (a value shown as a bar filled from any side, cut rather than squeezed), `TextField` (a
+  one-line box the player types into, with a caret, Backspace, Delete, Home/End, a password mode and a length limit;
+  `changed` and `submitted` signals) and `Dropdown` (a list of options that opens over everything; `changed`). While a
+  text field has the keyboard the game's scripts get no keys; built games bring up the keyboard on touch screens.
+  Scripts can read typing themselves with `input.textInput` / `input.typedText` after setting `input.wantsTextInput`.
+  Agents set them with `set_progress_bar`, `set_text_field`, `set_dropdown` and `set_mask_2d`.
 
 ### Changed
 

@@ -44,6 +44,14 @@ export abstract class Renderer2D extends Component {
   /** Local-space bounds (x0, y0, x1, y1) of what build() draws. */
   abstract localBounds(): [number, number, number, number];
 
+  /** Whether it has a popup open (a dropdown's list), drawn over all other 2D of its space by `_buildPopup()`. */
+  _popupOpen(): boolean {
+    return false;
+  }
+
+  /** Appends the open popup's triangles, after everything else; the batch matrix is set as for build(). */
+  _buildPopup(_batch: Batch2D): void {}
+
   /**
    * The local → target matrix: the world matrix in world space; for screen space, the world matrix's XY mapped to
    * viewport pixels from the anchor (y flipped to point down), scaled by the scene's `uiHeight`. `out` is overwritten.
@@ -155,7 +163,29 @@ export class Shape2D extends Renderer2D {
 }
 
 /** Fields saved with a scene (`texture` is saved separately, as a ref). Keep in sync with clone(). */
-export const IMAGE2D_FIELDS = ['space', 'anchor', 'layer', 'order', 'width', 'height', 'color', 'region', 'preserveAspect'] as const;
+export const IMAGE2D_FIELDS = [
+  'space', 'anchor', 'layer', 'order', 'width', 'height', 'color', 'region', 'preserveAspect', 'border', 'borderScale', 'flipX', 'flipY', 'fill',
+  'fillOrigin',
+] as const;
+
+/** The side a partly filled image or bar fills from. */
+export type FillOrigin = 'left' | 'right' | 'bottom' | 'top';
+export const FILL_ORIGINS: readonly FillOrigin[] = ['left', 'right', 'bottom', 'top'];
+
+/** The part of the rectangle (x0, y0)–(x1, y1) a `fraction` (0…1) filled from `origin` covers. */
+export function fillRect(x0: number, y0: number, x1: number, y1: number, fraction: number, origin: FillOrigin): [number, number, number, number] {
+  const f = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 1;
+  switch (origin) {
+    case 'right':
+      return [x1 - (x1 - x0) * f, y0, x1, y1];
+    case 'bottom':
+      return [x0, y0, x1, y0 + (y1 - y0) * f];
+    case 'top':
+      return [x0, y1 - (y1 - y0) * f, x1, y1];
+    default:
+      return [x0, y0, x0 + (x1 - x0) * f, y1];
+  }
+}
 
 type Image2DInit = Partial<Pick<Image2D, (typeof IMAGE2D_FIELDS)[number] | 'texture'>>;
 
@@ -174,6 +204,20 @@ export class Image2D extends Renderer2D {
   region: Vec4 = [0, 0, 1, 1];
   /** Fits the image inside width × height at its own aspect ratio instead of stretching it. */
   preserveAspect = false;
+  /**
+   * Nine-slice borders in image pixels (left, bottom, right, top; all 0: none): the corners keep their size and the
+   * edges and middle stretch, for panels and frames of any size.
+   */
+  border: Vec4 = [0, 0, 0, 0];
+  /** Local units per image pixel of the border (1: a pixel per pixel in screen space). */
+  borderScale = 1;
+  /** Mirrors the image left to right. */
+  flipX = false;
+  /** Mirrors the image top to bottom. */
+  flipY = false;
+  /** How much of it is shown, 0…1, from `fillOrigin`: a health bar or a loading bar (1: all of it). */
+  fill = 1;
+  fillOrigin: FillOrigin = 'left';
 
   constructor(init: Image2DInit = {}) {
     super();
@@ -196,12 +240,11 @@ export class Image2D extends Renderer2D {
 
   build(batch: Batch2D): void {
     const [hw, hh] = this.halfSize();
-    if (!this.texture) {
-      batch.fillConvex(rectPoints(-hw, -hh, hw, hh), this.color);
-      return;
-    }
-    const [u, v, du, dv] = this.region;
-    batch.image(this.texture, -hw, -hh, hw, hh, u, v + dv, u + du, v, this.color);
+    if (this.fill <= 0) return;
+    const start = batch.vertexCount;
+    if (!this.texture) batch.fillConvex(rectPoints(-hw, -hh, hw, hh), this.color);
+    else batch.slicedImage(this.texture, -hw, -hh, hw, hh, this.region, this.color, this.border, this.borderScale, this.flipX, this.flipY);
+    if (this.fill < 1) batch.clipLocal(start, ...fillRect(-hw, -hh, hw, hh, this.fill, this.fillOrigin));
   }
 
   localBounds(): [number, number, number, number] {

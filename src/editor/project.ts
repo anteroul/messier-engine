@@ -39,6 +39,8 @@ import {
   readInputSettings,
   readAudioSettings,
   readLayers2D,
+  renameLayer2DInData,
+  Renderer2D,
   setLayers2D,
   upgradeSceneData,
   quat,
@@ -1024,6 +1026,44 @@ export class ProjectManager {
     const json = this.json();
     this.setDirty(json !== this.savedJSON);
     if (json !== this.autosavedJSON) void this.autosave(json);
+  }
+
+  /**
+   * Renames a 2D layer in what uses it: the 2D renderers of the open scene and of the scenes kept from earlier, and
+   * every scene's saved data (component fields and prefab overrides). Prefab assets keep the old name. Returns how
+   * many renderers and overrides changed, and in how many scenes.
+   */
+  renameLayer2D(from: string, to: string): { uses: number; scenes: number } {
+    let uses = 0, scenes = 0;
+    const live = new Set<Scene>([this.editor.scene, ...[...this.kept.values()].map((k) => k.scene)]);
+    for (const scene of live) {
+      let here = 0;
+      scene.traverse((o) => {
+        for (const r of o.getComponents(Renderer2D)) {
+          if (r.layer !== from) continue;
+          r.layer = to;
+          here++;
+        }
+      });
+      uses += here;
+      if (here) scenes++;
+    }
+    const open = this.currentScene;
+    for (const entry of this.project.scenes) {
+      const kept = this.kept.get(entry);
+      const data = structuredClone(entry.data);
+      const n = renameLayer2DInData(data, from, to);
+      if (!n) continue;
+      entry.data = data;
+      // The live copies were renamed above; their data stays theirs.
+      if (kept) kept.data = data;
+      else if (entry !== open) {
+        uses += n;
+        scenes++;
+      }
+    }
+    this.markChanged();
+    return { uses, scenes };
   }
 
   /** Call after changing the project directly (names, build settings): updates the dirty flag and the UI. */

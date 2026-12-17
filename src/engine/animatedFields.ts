@@ -20,7 +20,11 @@ import { MATERIAL_FIELDS } from './material';
 import { RIGID_BODY_FIELDS } from './physics';
 import type { GameObject } from './scene';
 import { IMAGE2D_FIELDS, Image2D, SHAPE2D_FIELDS, Shape2D, TEXT2D_FIELDS, Text2D } from './shapes2d';
-import { BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle, VirtualStick } from './gameUI';
+import {
+  BUTTON_FIELDS, Button, DROPDOWN_FIELDS, Dropdown, LAYOUT2D_FIELDS, Layout2D, PROGRESS_FIELDS, ProgressBar, SLIDER_FIELDS, STICK_FIELDS, Slider,
+  TEXT_FIELD_FIELDS, TextField, TOGGLE_FIELDS, Toggle, VirtualStick,
+} from './gameUI';
+import { MASK2D_FIELDS, Mask2D } from './mask2d';
 
 /** A resolved field: where it lives and how to read and write it as numbers (at most 4: arrays longer than that aren't fields). */
 export interface FieldBinding {
@@ -53,7 +57,11 @@ const COMPONENTS: Record<string, { holder: Holder; fields: readonly string[] }> 
   toggle: { holder: (o) => o.getComponent(Toggle), fields: TOGGLE_FIELDS },
   slider: { holder: (o) => o.getComponent(Slider), fields: SLIDER_FIELDS },
   virtualStick: { holder: (o) => o.getComponent(VirtualStick), fields: STICK_FIELDS },
+  progressBar: { holder: (o) => o.getComponent(ProgressBar), fields: PROGRESS_FIELDS },
+  textField: { holder: (o) => o.getComponent(TextField), fields: TEXT_FIELD_FIELDS },
+  dropdown: { holder: (o) => o.getComponent(Dropdown), fields: DROPDOWN_FIELDS },
   layout2d: { holder: (o) => o.getComponent(Layout2D), fields: LAYOUT2D_FIELDS },
+  mask2d: { holder: (o) => o.getComponent(Mask2D), fields: MASK2D_FIELDS },
   sceneStreamer: { holder: (o) => o.getComponent(SceneStreamer), fields: STREAMER_FIELDS },
   navMeshAgent: { holder: (o) => o.getComponent(NavMeshAgent), fields: NAV_AGENT_FIELDS },
   navMeshObstacle: { holder: (o) => o.getComponent(NavMeshObstacle), fields: NAV_OBSTACLE_FIELDS },

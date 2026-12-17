@@ -29,6 +29,18 @@ import {
   Toggle,
   Slider,
   VirtualStick,
+  ProgressBar,
+  TextField,
+  Dropdown,
+  Mask2D,
+  Widget2D,
+  FILL_ORIGINS,
+  type FillOrigin,
+  type Texture,
+  PROGRESS_FIELDS,
+  TEXT_FIELD_FIELDS,
+  DROPDOWN_FIELDS,
+  MASK2D_FIELDS,
   Layout2D,
   SceneStreamer,
   LAYOUT_ALIGNS,
@@ -122,6 +134,8 @@ import {
 } from './ui';
 import type { Editor } from './editor';
 import { canPickFolders } from './folderIO';
+import { ContextMenu, type MenuEntry } from './contextMenu';
+import { kindOf } from './project';
 
 // Which clip property each object row edits, by section title and row label: what the rows marked as animated are
 // matched against. A row missing here is simply never marked.
@@ -143,7 +157,10 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     Closed: 'shape2d.closed', Filled: 'shape2d.filled', 'Fill color': 'shape2d.fillColor', 'Outline width': 'shape2d.strokeWidth',
     'Outline color': 'shape2d.strokeColor',
   },
-  'Image 2D': { Order: 'image2d.order', Width: 'image2d.width', Height: 'image2d.height', Color: 'image2d.color', Region: 'image2d.region' },
+  'Image 2D': {
+    Order: 'image2d.order', Width: 'image2d.width', Height: 'image2d.height', Color: 'image2d.color', Region: 'image2d.region',
+    'Border scale': 'image2d.borderScale', 'Flip X': 'image2d.flipX', 'Flip Y': 'image2d.flipY', Fill: 'image2d.fill',
+  },
   'Text 2D': {
     Order: 'text2d.order', 'Font size': 'text2d.fontSize', Bold: 'text2d.bold', Color: 'text2d.color', 'Line height': 'text2d.lineHeight',
     'Wrap width': 'text2d.maxWidth', 'Outline width': 'text2d.outlineWidth', 'Outline color': 'text2d.outlineColor',
@@ -175,6 +192,13 @@ const ANIMATED_ROWS: Record<string, Record<string, string>> = {
     'Knob color': 'virtualStick.knobColor',
   },
   'Layout 2D': { Spacing: 'layout2d.spacing' },
+  'Progress Bar': {
+    Order: 'progressBar.order', Value: 'progressBar.value', Min: 'progressBar.min', Max: 'progressBar.max', Width: 'progressBar.width',
+    Height: 'progressBar.height', Color: 'progressBar.color', 'Fill color': 'progressBar.fillColor',
+  },
+  'Text Field': { Order: 'textField.order', Interactable: 'textField.interactable', Width: 'textField.width', Height: 'textField.height', Color: 'textField.color' },
+  Dropdown: { Order: 'dropdown.order', Interactable: 'dropdown.interactable', Value: 'dropdown.value', Width: 'dropdown.width', Color: 'dropdown.color' },
+  'Mask 2D': { Width: 'mask2d.width', Height: 'mask2d.height' },
   'Scene Streamer': { Radius: 'sceneStreamer.radius' },
   'NavMesh Agent': {
     Speed: 'navMeshAgent.speed', Acceleration: 'navMeshAgent.acceleration', 'Angular speed': 'navMeshAgent.angularSpeed',
@@ -230,6 +254,9 @@ function writeFields(holder: object, values: FieldValues): void {
 }
 
 const sameFields = (a: FieldValues, b: FieldValues) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether a texture is (the image of) asset `id`. */
+const usesAsset = (t: Texture | null, id: string) => !!t?.ref && 'asset' in t.ref && t.ref.asset === id;
 
 /** Property editor for the selected object (or scene settings when nothing is selected). */
 export class InspectorPanel {
@@ -690,15 +717,23 @@ export class InspectorPanel {
     const text = obj.getComponent(Text2D);
     if (text) out.push(this.buildText2D(text));
     const btn = obj.getComponent(Button);
-    if (btn) out.push(this.buildButton(btn));
+    if (btn) out.push(this.buildButton(obj, btn));
     const toggle = obj.getComponent(Toggle);
-    if (toggle) out.push(this.buildToggle(toggle));
+    if (toggle) out.push(this.buildToggle(obj, toggle));
     const slider = obj.getComponent(Slider);
-    if (slider) out.push(this.buildSlider(slider));
+    if (slider) out.push(this.buildSlider(obj, slider));
+    const progress = obj.getComponent(ProgressBar);
+    if (progress) out.push(this.buildProgress(obj, progress));
+    const field = obj.getComponent(TextField);
+    if (field) out.push(this.buildTextField(obj, field));
+    const dropdown = obj.getComponent(Dropdown);
+    if (dropdown) out.push(this.buildDropdown(obj, dropdown));
     const stick = obj.getComponent(VirtualStick);
     if (stick) out.push(this.buildStick(stick));
     const layout = obj.getComponent(Layout2D);
     if (layout) out.push(this.buildLayout(layout));
+    const mask = obj.getComponent(Mask2D);
+    if (mask) out.push(this.buildMask(mask));
     const streamer = obj.getComponent(SceneStreamer);
     if (streamer) out.push(this.buildStreamer(obj, streamer));
     const source = obj.getComponent(AudioSource);
@@ -896,7 +931,7 @@ export class InspectorPanel {
     return s.root;
   }
 
-  /** Space, anchor, layer and order rows shared by the 2D renderers. */
+  /** Space, anchor, layer and order rows shared by the 2D renderers (a mask, which draws nothing, has no layer or order). */
   private placement2D(r: Renderer2D, body: HTMLElement): void {
     const fields: (keyof Renderer2D & string)[] = ['space', 'anchor', 'layer', 'order'];
     const space = selectRow('Space', [...SPACES_2D], () => r.space, this.undoable(r, fields, '2D space', (v) => {
@@ -918,6 +953,7 @@ export class InspectorPanel {
       body.append(anchor.row);
       this.add(anchor.binding);
     }
+    if (r instanceof Mask2D) return;
     body.append(layer.row, order.row);
     this.add(layer.binding, order.binding);
   }
@@ -969,26 +1005,65 @@ export class InspectorPanel {
     return s.root;
   }
 
-  private buildImage2D(obj: GameObject, im: Image2D): HTMLElement {
+  /**
+   * An image field's row: its name, ▾ (the project's images), Load… (a new image file) and ✕. `tint` is the color
+   * field that multiplies it (white once it gets its first image).
+   */
+  private imageRow(obj: GameObject, holder: object, key: string, label: string, tint?: string): HTMLElement {
     const ed = this.editor;
-    const s = section('Image 2D');
+    const current = (holder as Record<string, Texture | null>)[key] ?? null;
+    const set = (t: Texture | null) => ed.setImageField(obj, holder, key, t, tint);
     const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
     input.addEventListener('change', async () => {
       const file = input.files?.[0];
       if (!file) return;
       input.value = '';
       const texture = await ed.importImage(file);
-      if (texture) ed.setImage2DTexture(obj, texture);
+      if (texture) set(texture);
     });
-    s.body.append(
-      row(
-        'Image',
-        el('span', { class: 'tex-name', text: im.texture?.name ?? 'none' }),
-        button('Load…', () => input.click(), 'btn btn-small'),
-        button('✕', () => ed.setImage2DTexture(obj, null), 'btn btn-small'),
-        input,
-      ),
+    const pick = button('▾', () => {
+      const images = ed.project.project.assets.filter((a) => kindOf(a) === 'image');
+      const entries: MenuEntry[] = images.length
+        ? images.map((a) => ({ label: a.path ?? a.name, checked: () => usesAsset(current, a.id), action: () => set(ed.project.texture(a.id)) }))
+        : [{ label: 'No images in the project yet: Load… one', enabled: () => false, action: () => {} }];
+      const r = pick.getBoundingClientRect();
+      ContextMenu.open(entries, r.left, r.bottom);
+    }, 'btn btn-small');
+    pick.title = "One of the project's images";
+    const r = row(
+      label,
+      el('span', { class: 'tex-name', text: current?.name ?? 'none' }),
+      pick,
+      button('Load…', () => input.click(), 'btn btn-small'),
+      button('✕', () => set(null), 'btn btn-small'),
+      input,
     );
+    return r;
+  }
+
+  /** A row of four numbers (left, bottom, right, top) for nine-slice borders, in image pixels. */
+  private borderRow(holder: object, key: string, fields: readonly string[], label: string): HTMLElement {
+    const h = holder as Record<string, number[]>;
+    const set = this.undoable(holder, fields, `${label.toLowerCase()}`, (i: number, v: number) => {
+      const b = [...h[key]];
+      b[i] = Math.max(0, v);
+      h[key] = b;
+    });
+    const inputs = (['L', 'B', 'R', 'T'] as const).map((side, i) => {
+      const n = numberInput(() => h[key][i], (v) => set(i, v), { step: 1, min: 0, precision: 1 });
+      const tag = el('span', { class: 'axis-tag range-tag', text: side });
+      n.scrub(tag);
+      this.add(n.binding);
+      return el('div', { class: 'vec-field' }, [tag, n.input]);
+    });
+    const r = row(label, ...inputs);
+    r.title = 'Nine-slice borders in image pixels (left, bottom, right, top): the corners keep their size, the edges and middle stretch. All 0: the image stretches whole';
+    return r;
+  }
+
+  private buildImage2D(obj: GameObject, im: Image2D): HTMLElement {
+    const s = section('Image 2D');
+    s.body.append(this.imageRow(obj, im, 'texture', 'Image'));
     this.placement2D(im, s.body);
     const unit = im.space === 'screen' ? 1 : 0.05;
     const width = numberRow('Width', () => im.width, this.undoable(im, IMAGE2D_FIELDS, 'image width', (v) => (im.width = v)), { step: unit, min: 0 });
@@ -1011,8 +1086,16 @@ export class InspectorPanel {
     });
     const region = row('Region', ...regionInputs);
     region.title = 'The part of the image shown (a sprite sheet frame): x, y, width and height as fractions of the image, from its top-left corner';
-    s.body.append(width.row, height.row, aspect.row, color.row, region, this.hint2D(im));
-    this.add(width.binding, height.binding, aspect.binding, color.bindings);
+    const border = this.borderRow(im, 'border', IMAGE2D_FIELDS, 'Border');
+    const borderScale = numberRow('Border scale', () => im.borderScale, this.undoable(im, IMAGE2D_FIELDS, 'image border scale', (v) => (im.borderScale = v)), { step: 0.01, min: 0 });
+    borderScale.row.title = 'Local units per image pixel of the border (1 in screen space; about 0.01 in world space)';
+    const flipX = checkboxRow('Flip X', () => im.flipX, this.undoable(im, IMAGE2D_FIELDS, 'image flip x', (v) => (im.flipX = v)));
+    const flipY = checkboxRow('Flip Y', () => im.flipY, this.undoable(im, IMAGE2D_FIELDS, 'image flip y', (v) => (im.flipY = v)));
+    const fill = sliderRow('Fill', () => im.fill, this.undoable(im, IMAGE2D_FIELDS, 'image fill', (v) => (im.fill = v)), 0, 1, 0.01);
+    fill.row.title = 'How much of it shows, from the fill origin: a health or loading bar';
+    const origin = selectRow('Fill from', [...FILL_ORIGINS], () => im.fillOrigin, this.undoable(im, IMAGE2D_FIELDS, 'image fill from', (v) => (im.fillOrigin = v as FillOrigin)));
+    s.body.append(width.row, height.row, aspect.row, color.row, region, border, borderScale.row, flipX.row, flipY.row, fill.row, origin.row, this.hint2D(im));
+    this.add(width.binding, height.binding, aspect.binding, color.bindings, borderScale.binding, flipX.binding, flipY.binding, fill.binding, origin.binding);
     return s.root;
   }
 
@@ -1039,14 +1122,14 @@ export class InspectorPanel {
   }
 
   /** Rows every UI widget has: placement, and whether it takes input. */
-  private widgetRows(w: Button | Toggle | Slider | VirtualStick, body: HTMLElement): void {
+  private widgetRows(w: Widget2D, body: HTMLElement): void {
     this.placement2D(w, body);
     const on = checkboxRow('Interactable', () => w.interactable, this.undoable(w, ['interactable'], 'widget interactable', (v) => (w.interactable = v)));
     body.append(on.row);
     this.add(on.binding);
   }
 
-  private buildButton(b: Button): HTMLElement {
+  private buildButton(obj: GameObject, b: Button): HTMLElement {
     const s = section('Button');
     this.widgetRows(b, s.body);
     const text = textRow('Text', () => b.text, this.undoable(b, BUTTON_FIELDS, 'button text', (v) => (b.text = v)));
@@ -1060,12 +1143,13 @@ export class InspectorPanel {
     const action = textRow('Action', () => b.action, this.undoable(b, BUTTON_FIELDS, 'button action', (v) => (b.action = v.trim())));
     action.row.title = 'An input action the button holds while pressed, for on-screen controls (☰ → Input… lists them)';
     s.body.append(text.row, size.row, bold.row, width.row, height.row, radius.row, color.row, textColor.row, action.row);
+    s.body.append(this.imageRow(obj, b, 'image', 'Image', 'color'), this.borderRow(b, 'imageBorder', BUTTON_FIELDS, 'Image border'));
     this.add(text.binding, size.binding, bold.binding, width.binding, height.binding, radius.binding, color.bindings, textColor.bindings, action.binding);
     s.body.append(el('p', { class: 'hint', text: 'In Play, scripts hear clicks: button.clicked.connect(() => …). Arrows, the D-pad and Tab move the focus; Enter or A presses.' }));
     return s.root;
   }
 
-  private buildToggle(t: Toggle): HTMLElement {
+  private buildToggle(obj: GameObject, t: Toggle): HTMLElement {
     const s = section('Toggle');
     this.widgetRows(t, s.body);
     const text = textRow('Text', () => t.text, this.undoable(t, TOGGLE_FIELDS, 'toggle text', (v) => (t.text = v)));
@@ -1077,11 +1161,16 @@ export class InspectorPanel {
     const textColor = rgbaRow('Text color', () => t.textColor, this.undoable(t, TOGGLE_FIELDS, 'toggle text color', (c) => (t.textColor = c)));
     const check = rgbaRow('Check color', () => t.checkColor, this.undoable(t, TOGGLE_FIELDS, 'toggle check color', (c) => (t.checkColor = c)));
     s.body.append(text.row, checked.row, size.row, width.row, height.row, color.row, textColor.row, check.row);
+    s.body.append(
+      this.imageRow(obj, t, 'image', 'Box image', 'color'),
+      this.imageRow(obj, t, 'checkImage', 'Check image', 'checkColor'),
+      this.borderRow(t, 'imageBorder', TOGGLE_FIELDS, 'Image border'),
+    );
     this.add(text.binding, checked.binding, size.binding, width.binding, height.binding, color.bindings, textColor.bindings, check.bindings);
     return s.root;
   }
 
-  private buildSlider(sl: Slider): HTMLElement {
+  private buildSlider(obj: GameObject, sl: Slider): HTMLElement {
     const s = section('Slider');
     this.widgetRows(sl, s.body);
     const value = numberRow('Value', () => sl.value, this.undoable(sl, SLIDER_FIELDS, 'slider value', (v) => (sl.value = v)), { step: 0.01 });
@@ -1094,8 +1183,107 @@ export class InspectorPanel {
     const fill = rgbaRow('Fill color', () => sl.fillColor, this.undoable(sl, SLIDER_FIELDS, 'slider fill color', (c) => (sl.fillColor = c)));
     const handle = rgbaRow('Handle color', () => sl.handleColor, this.undoable(sl, SLIDER_FIELDS, 'slider handle color', (c) => (sl.handleColor = c)));
     s.body.append(value.row, min.row, max.row, step.row, width.row, height.row, color.row, fill.row, handle.row);
+    s.body.append(
+      this.imageRow(obj, sl, 'image', 'Track image', 'color'),
+      this.imageRow(obj, sl, 'fillImage', 'Fill image', 'fillColor'),
+      this.imageRow(obj, sl, 'handleImage', 'Handle image', 'handleColor'),
+      this.borderRow(sl, 'imageBorder', SLIDER_FIELDS, 'Image border'),
+    );
     this.add(value.binding, min.binding, max.binding, step.binding, width.binding, height.binding, color.bindings, fill.bindings, handle.bindings);
-    s.body.append(el('p', { class: 'hint', text: 'Not interactable, it is a progress or health bar: set value from a script.' }));
+    s.body.append(el('p', { class: 'hint', text: 'Not interactable, it shows a value without a handle (a Progress Bar does that with more options).' }));
+    return s.root;
+  }
+
+  private buildProgress(obj: GameObject, p: ProgressBar): HTMLElement {
+    const s = section('Progress Bar');
+    this.placement2D(p, s.body);
+    const set = <T,>(label: string, f: (v: T) => void) => this.undoable(p, PROGRESS_FIELDS, `progress bar ${label}`, f);
+    const value = numberRow('Value', () => p.value, set('value', (v: number) => (p.value = v)), { step: 0.01 });
+    const min = numberRow('Min', () => p.min, set('min', (v: number) => (p.min = v)), { step: 0.1 });
+    const max = numberRow('Max', () => p.max, set('max', (v: number) => (p.max = v)), { step: 0.1 });
+    const origin = selectRow('Fill from', [...FILL_ORIGINS], () => p.fillOrigin, set('fill from', (v: string) => (p.fillOrigin = v as FillOrigin)));
+    const width = numberRow('Width', () => p.width, set('width', (v: number) => (p.width = v)), { step: 1, min: 0 });
+    const height = numberRow('Height', () => p.height, set('height', (v: number) => (p.height = v)), { step: 1, min: 0 });
+    const radius = numberRow('Corner radius', () => p.cornerRadius, set('corner radius', (v: number) => (p.cornerRadius = v)), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => p.color, set('color', (c: Vec4) => (p.color = c)));
+    const fill = rgbaRow('Fill color', () => p.fillColor, set('fill color', (c: Vec4) => (p.fillColor = c)));
+    s.body.append(value.row, min.row, max.row, origin.row, width.row, height.row, radius.row, color.row, fill.row);
+    s.body.append(
+      this.imageRow(obj, p, 'image', 'Image', 'color'),
+      this.imageRow(obj, p, 'fillImage', 'Fill image', 'fillColor'),
+      this.borderRow(p, 'imageBorder', PROGRESS_FIELDS, 'Image border'),
+      el('p', { class: 'hint', text: 'Set value from a script: bar.value = health. The fill is cut at the value, not squeezed.' }),
+    );
+    this.add(value.binding, min.binding, max.binding, origin.binding, width.binding, height.binding, radius.binding, color.bindings, fill.bindings);
+    return s.root;
+  }
+
+  private buildTextField(obj: GameObject, t: TextField): HTMLElement {
+    const s = section('Text Field');
+    this.widgetRows(t, s.body);
+    const set = <T,>(label: string, f: (v: T) => void) => this.undoable(t, TEXT_FIELD_FIELDS, `text field ${label}`, f);
+    const text = textRow('Text', () => t.text, set('text', (v: string) => (t.text = v)));
+    const placeholder = textRow('Placeholder', () => t.placeholder, set('placeholder', (v: string) => (t.placeholder = v)));
+    const maxLength = numberRow('Max length', () => t.maxLength, set('max length', (v: number) => (t.maxLength = Math.max(0, Math.round(v)))), { step: 1, min: 0, precision: 0 });
+    maxLength.row.title = 'The most characters it takes (0: any number)';
+    const password = checkboxRow('Password', () => t.password, set('password', (v: boolean) => (t.password = v)));
+    const size = numberRow('Font size', () => t.fontSize, set('font size', (v: number) => (t.fontSize = v)), { step: 1, min: 1 });
+    const width = numberRow('Width', () => t.width, set('width', (v: number) => (t.width = v)), { step: 1, min: 0 });
+    const height = numberRow('Height', () => t.height, set('height', (v: number) => (t.height = v)), { step: 1, min: 0 });
+    const radius = numberRow('Corner radius', () => t.cornerRadius, set('corner radius', (v: number) => (t.cornerRadius = v)), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => t.color, set('color', (c: Vec4) => (t.color = c)));
+    const textColor = rgbaRow('Text color', () => t.textColor, set('text color', (c: Vec4) => (t.textColor = c)));
+    const placeholderColor = rgbaRow('Placeholder color', () => t.placeholderColor, set('placeholder color', (c: Vec4) => (t.placeholderColor = c)));
+    s.body.append(text.row, placeholder.row, maxLength.row, password.row, size.row, width.row, height.row, radius.row, color.row, textColor.row, placeholderColor.row);
+    s.body.append(
+      this.imageRow(obj, t, 'image', 'Image', 'color'),
+      this.borderRow(t, 'imageBorder', TEXT_FIELD_FIELDS, 'Image border'),
+      el('p', { class: 'hint', text: 'In Play, clicking it takes the keyboard: field.changed fires on each edit, field.submitted on Enter; Esc lets go.' }),
+    );
+    this.add(
+      text.binding, placeholder.binding, maxLength.binding, password.binding, size.binding, width.binding, height.binding, radius.binding, color.bindings,
+      textColor.bindings, placeholderColor.bindings,
+    );
+    return s.root;
+  }
+
+  private buildDropdown(obj: GameObject, d: Dropdown): HTMLElement {
+    const s = section('Dropdown');
+    this.widgetRows(d, s.body);
+    const fields = [...DROPDOWN_FIELDS, 'options'];
+    const set = <T,>(label: string, f: (v: T) => void) => this.undoable(d, fields, `dropdown ${label}`, f);
+    const options = textAreaRow('Options', () => d.options.join('\n'), set('options', (v: string) => (d.options = v.split('\n').map((x) => x.trim()).filter(Boolean))));
+    options.row.title = 'One option per line';
+    const value = numberRow('Value', () => d.value, set('value', (v: number) => (d.value = Math.max(0, Math.round(v)))), { step: 1, min: 0, precision: 0 });
+    value.row.title = 'The index of the option shown (0: the first)';
+    const size = numberRow('Font size', () => d.fontSize, set('font size', (v: number) => (d.fontSize = v)), { step: 1, min: 1 });
+    const width = numberRow('Width', () => d.width, set('width', (v: number) => (d.width = v)), { step: 1, min: 0 });
+    const height = numberRow('Height', () => d.height, set('height', (v: number) => (d.height = v)), { step: 1, min: 0 });
+    const radius = numberRow('Corner radius', () => d.cornerRadius, set('corner radius', (v: number) => (d.cornerRadius = v)), { step: 1, min: 0 });
+    const color = rgbaRow('Color', () => d.color, set('color', (c: Vec4) => (d.color = c)));
+    const textColor = rgbaRow('Text color', () => d.textColor, set('text color', (c: Vec4) => (d.textColor = c)));
+    s.body.append(options.row, value.row, size.row, width.row, height.row, radius.row, color.row, textColor.row);
+    s.body.append(
+      this.imageRow(obj, d, 'image', 'Image', 'color'),
+      this.borderRow(d, 'imageBorder', DROPDOWN_FIELDS, 'Image border'),
+      el('p', { class: 'hint', text: 'In Play, picking an option fires dropdown.changed with its index and text.' }),
+    );
+    this.add(options.binding, value.binding, size.binding, width.binding, height.binding, radius.binding, color.bindings, textColor.bindings);
+    return s.root;
+  }
+
+  private buildMask(m: Mask2D): HTMLElement {
+    const s = section('Mask 2D');
+    this.placement2D(m, s.body);
+    const unit = m.space === 'screen' ? 1 : 0.05;
+    const width = numberRow('Width', () => m.width, this.undoable(m, MASK2D_FIELDS, 'mask width', (v) => (m.width = v)), { step: unit, min: 0 });
+    const height = numberRow('Height', () => m.height, this.undoable(m, MASK2D_FIELDS, 'mask height', (v) => (m.height = v)), { step: unit, min: 0 });
+    s.body.append(
+      width.row,
+      height.row,
+      el('p', { class: 'hint', text: 'Cuts the 2D of this object and everything under it (in the same space) to this rectangle. Move a child to scroll its content.' }),
+    );
+    this.add(width.binding, height.binding);
     return s.root;
   }
 

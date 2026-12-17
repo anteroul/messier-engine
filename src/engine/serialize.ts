@@ -5,11 +5,15 @@ import { CameraComponent, CAMERA_FIELDS, PROJECTIONS } from './camera';
 import { BODY_TYPES, COLLIDER_SHAPES, RigidBody, RIGID_BODY_FIELDS } from './physics';
 import { BEHAVIOURS, createBehaviour, type Behaviour } from './behaviours';
 import { Script } from './scripting';
-import { ANCHORS_2D, Image2D, IMAGE2D_FIELDS, SHAPE2D_FIELDS, SHAPE_KINDS_2D, Shape2D, SPACES_2D, Text2D, TEXT2D_FIELDS, type Renderer2D } from './shapes2d';
 import {
-  BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle,
-  VirtualStick,
+  ANCHORS_2D, FILL_ORIGINS, Image2D, IMAGE2D_FIELDS, SHAPE2D_FIELDS, SHAPE_KINDS_2D, Shape2D, SPACES_2D, Text2D, TEXT2D_FIELDS, type Renderer2D,
+} from './shapes2d';
+import {
+  BUTTON_FIELDS, BUTTON_IMAGES, Button, DROPDOWN_FIELDS, DROPDOWN_IMAGES, Dropdown, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D,
+  PROGRESS_FIELDS, PROGRESS_IMAGES, ProgressBar, SLIDER_FIELDS, SLIDER_IMAGES, STICK_FIELDS, Slider, TEXT_FIELD_FIELDS, TEXT_FIELD_IMAGES, TextField,
+  TOGGLE_FIELDS, TOGGLE_IMAGES, Toggle, VirtualStick,
 } from './gameUI';
+import { Mask2D, MASK2D_FIELDS } from './mask2d';
 import { TEXT_ALIGNS, TEXT_BASELINES } from './font';
 import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
 import { JOINT_FIELDS, JOINT_TYPES, Joint } from './joint';
@@ -76,12 +80,18 @@ export interface ObjectData {
   waterVolume?: Json;
   /** ParticleSystem fields plus `texture` (a ref to an image asset). */
   particles?: Json;
-  /** UI widgets (gameUI.ts) and the layout of an object's 2D children. */
+  /** UI widgets (gameUI.ts) and the layout of an object's 2D children; widgets' images are refs. */
   button?: Json;
   toggle?: Json;
   slider?: Json;
   virtualStick?: Json;
+  progressBar?: Json;
+  textField?: Json;
+  /** Dropdown fields plus `options` (a list of strings). */
+  dropdown?: Json;
   layout2d?: Json;
+  /** A Mask2D: the rectangle its object's 2D and everything under it is cut to. */
+  mask2d?: Json;
   /** A SceneStreamer: the build scene it streams in, by distance. */
   sceneStreamer?: Json;
   /** Navigation: the walkable area it bakes, an agent walking it, an obstacle cut out of it. */
@@ -446,16 +456,28 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   }
   const text = o.getComponent(Text2D);
   if (text) d.text2d = pick2D(text, TEXT2D_FIELDS);
+  const images = (c: object, data: Json, keys: readonly string[]) => saveImages(c, data, keys, o.name, warnings);
   const button = o.getComponent(Button);
-  if (button) d.button = pick2D(button, BUTTON_FIELDS);
+  if (button) images(button, (d.button = pick2D(button, BUTTON_FIELDS)), BUTTON_IMAGES);
   const toggle = o.getComponent(Toggle);
-  if (toggle) d.toggle = pick2D(toggle, TOGGLE_FIELDS);
+  if (toggle) images(toggle, (d.toggle = pick2D(toggle, TOGGLE_FIELDS)), TOGGLE_IMAGES);
   const slider = o.getComponent(Slider);
-  if (slider) d.slider = pick2D(slider, SLIDER_FIELDS);
+  if (slider) images(slider, (d.slider = pick2D(slider, SLIDER_FIELDS)), SLIDER_IMAGES);
   const stick = o.getComponent(VirtualStick);
   if (stick) d.virtualStick = pick2D(stick, STICK_FIELDS);
+  const progress = o.getComponent(ProgressBar);
+  if (progress) images(progress, (d.progressBar = pick2D(progress, PROGRESS_FIELDS)), PROGRESS_IMAGES);
+  const field = o.getComponent(TextField);
+  if (field) images(field, (d.textField = pick2D(field, TEXT_FIELD_FIELDS)), TEXT_FIELD_IMAGES);
+  const dropdown = o.getComponent(Dropdown);
+  if (dropdown) {
+    images(dropdown, (d.dropdown = pick2D(dropdown, DROPDOWN_FIELDS)), DROPDOWN_IMAGES);
+    d.dropdown.options = dropdown.options.map(String);
+  }
   const layout = o.getComponent(Layout2D);
   if (layout) d.layout2d = pickData(layout, LAYOUT2D_FIELDS);
+  const mask = o.getComponent(Mask2D);
+  if (mask) d.mask2d = pick2D(mask, MASK2D_FIELDS);
   const streamer = o.getComponent(SceneStreamer);
   if (streamer) d.sceneStreamer = pickData(streamer, STREAMER_FIELDS);
   const surface = o.getComponent(NavMeshSurface);
@@ -634,6 +656,7 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   }
   if (isObject(d.image2d)) {
     const im = assignKnown(new Image2D(), d.image2d, IMAGE2D_FIELDS);
+    if (!FILL_ORIGINS.includes(im.fillOrigin)) im.fillOrigin = 'left';
     const ref = d.image2d.texture;
     if (ref !== undefined) {
       im.texture = isResourceRef(ref) ? res.texture(ref) : null;
@@ -649,10 +672,25 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     fix2D(t);
     o.attachComponent(t);
   }
-  if (isObject(d.button)) o.attachComponent(fix2D(assignKnown(new Button(), d.button, BUTTON_FIELDS), 'screen'));
-  if (isObject(d.toggle)) o.attachComponent(fix2D(assignKnown(new Toggle(), d.toggle, TOGGLE_FIELDS), 'screen'));
-  if (isObject(d.slider)) o.attachComponent(fix2D(assignKnown(new Slider(), d.slider, SLIDER_FIELDS), 'screen'));
+  const images = <T extends object>(c: T, data: Json, keys: readonly string[]): T => loadImages(c, data, keys, res, o.name, warnings);
+  if (isObject(d.button)) o.attachComponent(fix2D(images(assignKnown(new Button(), d.button, BUTTON_FIELDS), d.button, BUTTON_IMAGES), 'screen'));
+  if (isObject(d.toggle)) o.attachComponent(fix2D(images(assignKnown(new Toggle(), d.toggle, TOGGLE_FIELDS), d.toggle, TOGGLE_IMAGES), 'screen'));
+  if (isObject(d.slider)) o.attachComponent(fix2D(images(assignKnown(new Slider(), d.slider, SLIDER_FIELDS), d.slider, SLIDER_IMAGES), 'screen'));
   if (isObject(d.virtualStick)) o.attachComponent(fix2D(assignKnown(new VirtualStick(), d.virtualStick, STICK_FIELDS), 'screen'));
+  if (isObject(d.progressBar)) {
+    const pb = images(assignKnown(new ProgressBar(), d.progressBar, PROGRESS_FIELDS), d.progressBar, PROGRESS_IMAGES);
+    if (!FILL_ORIGINS.includes(pb.fillOrigin)) pb.fillOrigin = 'left';
+    o.attachComponent(fix2D(pb, 'screen'));
+  }
+  if (isObject(d.textField)) {
+    o.attachComponent(fix2D(images(assignKnown(new TextField(), d.textField, TEXT_FIELD_FIELDS), d.textField, TEXT_FIELD_IMAGES), 'screen'));
+  }
+  if (isObject(d.dropdown)) {
+    const dd = images(assignKnown(new Dropdown(), d.dropdown, DROPDOWN_FIELDS), d.dropdown, DROPDOWN_IMAGES);
+    if (Array.isArray(d.dropdown.options)) dd.options = d.dropdown.options.filter((x): x is string => typeof x === 'string');
+    o.attachComponent(fix2D(dd, 'screen'));
+  }
+  if (isObject(d.mask2d)) o.attachComponent(fix2D(assignKnown(new Mask2D(), d.mask2d, MASK2D_FIELDS)));
   if (isObject(d.layout2d)) {
     const l = assignKnown(new Layout2D(), d.layout2d, LAYOUT2D_FIELDS);
     if (!LAYOUT_DIRECTIONS.includes(l.direction)) l.direction = 'column';
@@ -708,9 +746,38 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
 }
 
 /** A 2D renderer's fields; `layer` only when it isn't the default one, so files from before layers stay as they were. */
+/** Saves a component's image fields as refs (an image made at runtime can't be saved). */
+function saveImages(c: object, d: Json, keys: readonly string[], owner: string, warnings: string[]): void {
+  for (const k of keys) {
+    const t = (c as Record<string, unknown>)[k] as Texture | null;
+    if (t?.ref) d[k] = copyRef(t.ref);
+    else if (t) warnings.push(`${owner}: image "${t.name}" was created at runtime and can't be saved`);
+  }
+}
+
+/** Loads the image fields saveImages() wrote. */
+function loadImages<T extends object>(c: T, d: Json, keys: readonly string[], res: SceneResources, owner: string, warnings: string[]): T {
+  for (const k of keys) {
+    const ref = d[k];
+    if (ref === undefined) continue;
+    const t = isResourceRef(ref) ? res.texture(ref) : null;
+    (c as Record<string, unknown>)[k] = t;
+    if (!t) warnings.push(`${owner}: image not found`);
+  }
+  return c;
+}
+
+/**
+ * 2D fields added after scenes were first saved, left out at these values so older files don't change when saved
+ * again (a missing key loads as the default).
+ */
+const QUIET_2D: Record<string, unknown> = {
+  layer: DEFAULT_LAYER_2D, border: [0, 0, 0, 0], borderScale: 1, flipX: false, flipY: false, fill: 1, fillOrigin: 'left', imageBorder: [0, 0, 0, 0],
+};
+
 function pick2D<T extends Renderer2D>(r: T, keys: readonly (keyof T & string)[]): Json {
   const d = pickData(r, keys);
-  if (d.layer === DEFAULT_LAYER_2D) delete d.layer;
+  for (const [k, v] of Object.entries(QUIET_2D)) if (k in d && JSON.stringify(d[k]) === JSON.stringify(v)) delete d[k];
   return d;
 }
 

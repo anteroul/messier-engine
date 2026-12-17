@@ -12,7 +12,9 @@ import { BODY_TYPES, COLLIDER_SHAPES, fitCollider, isFlatMesh, LAYER_COUNT, Rigi
 import { ANTIALIASING_MODES } from '../engine/postProcessing';
 import type { GameObject } from '../engine/scene';
 import { SFX_PRESETS } from '../engine/sfx';
-import { ANCHORS_2D, Image2D, IMAGE2D_FIELDS, Shape2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, SPACES_2D, Text2D, TEXT2D_FIELDS } from '../engine/shapes2d';
+import {
+  ANCHORS_2D, FILL_ORIGINS, Image2D, IMAGE2D_FIELDS, Shape2D, SHAPE2D_FIELDS, SHAPE_KINDS_2D, SPACES_2D, Text2D, TEXT2D_FIELDS,
+} from '../engine/shapes2d';
 import { SKY_MODES } from '../engine/sky';
 import { WATER_FIELDS, WaterVolume } from '../engine/water';
 import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
@@ -21,9 +23,10 @@ import {
   NAV_AGENT_FIELDS, NAV_GEOMETRIES, NAV_INCLUDES, NAV_OBSTACLE_FIELDS, NAV_OBSTACLE_SHAPES, NAV_SURFACE_FIELDS, NavMeshAgent, NavMeshObstacle, NavMeshSurface,
 } from '../engine/navigation';
 import {
-  BUTTON_FIELDS, Button, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D, SLIDER_FIELDS, STICK_FIELDS, Slider, TOGGLE_FIELDS, Toggle,
-  VirtualStick,
+  BUTTON_FIELDS, Button, DROPDOWN_FIELDS, Dropdown, LAYOUT2D_FIELDS, LAYOUT_ALIGNS, LAYOUT_DIRECTIONS, Layout2D, PROGRESS_FIELDS, ProgressBar,
+  SLIDER_FIELDS, STICK_FIELDS, Slider, TEXT_FIELD_FIELDS, TextField, TOGGLE_FIELDS, Toggle, VirtualStick,
 } from '../engine/gameUI';
+import { MASK2D_FIELDS, Mask2D } from '../engine/mask2d';
 import { array, boolean, integer, number, string, tuple, type Schema } from './schema';
 
 // What agents may set on each built-in component: the fields a scene saves (the engine's *_FIELDS lists, which
@@ -43,6 +46,8 @@ export type FieldKind =
   | 'color4'
   /** A list of numbers of any length. */
   | 'numbers'
+  /** A list of strings of any length. */
+  | 'strings'
   /** Two numbers, the least and the most: a random value between them. */
   | 'range'
   /** An image asset: its path under assets/, name or id; '' removes it. */
@@ -82,6 +87,9 @@ const unit = { min: 0, max: 1 };
 const LAYER_HELP =
   "The project's 2D layer it draws in (get_2d_layers; 'Default' to start): higher layers draw on top, in the same space. A name that isn't one draws as Default";
 const positive = { min: 0 };
+const IMAGE_BORDER_HELP = 'Nine-slice borders of its images in image pixels (left, bottom, right, top): corners keep their size, edges stretch; [0, 0, 0, 0] stretches them whole';
+const widgetImage = (key: string, what: string) =>
+  f(key, 'texture', `An image asset (path, name or id) drawn as ${what}; '' for the drawn shape. Set its color to white to show the image as it is`, { extra: true });
 
 const TEXTURE_HELP: Record<(typeof TEXTURE_SLOTS)[number], string> = {
   baseColorTexture: "Image multiplying the base color: an image asset's path under assets/, name or id ('' removes it)",
@@ -377,6 +385,12 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       f('color', 'color4', 'Multiplies the image, RGBA display space (alpha fades it)', unit),
       f('region', 'color4', 'The part of the image shown: x, y, width, height as fractions of it from its top-left corner (a sprite sheet frame); [0, 0, 1, 1] is all of it', unit),
       f('preserveAspect', 'boolean', "Fits the image inside width × height at its own aspect ratio instead of stretching it"),
+      f('border', 'color4', 'Nine-slice borders in image pixels (left, bottom, right, top): the corners keep their size and the edges and middle stretch, for panels and frames; [0, 0, 0, 0] stretches the whole image', positive),
+      f('borderScale', 'number', 'Local units per image pixel of the border (1 in screen space: a pixel per pixel; about 0.01 in world space)', positive),
+      f('flipX', 'boolean', 'Mirrors the image left to right'),
+      f('flipY', 'boolean', 'Mirrors the image top to bottom'),
+      f('fill', 'number', 'How much of it is shown from fillOrigin, 0–1 (a health or loading bar); 1 shows it all', unit),
+      f('fillOrigin', 'enum', 'The side it fills from', { values: FILL_ORIGINS }),
       f('texture', 'texture', "The image asset (path, name or id); '' for a plain rectangle", { extra: true }),
     ],
     get: (o) => o.getComponent(Image2D),
@@ -437,6 +451,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       f('color', 'color4', 'Background RGBA (lightens on hover, darkens pressed)', unit),
       f('textColor', 'color4', 'Label RGBA', unit),
       f('action', 'string', "An input action held while the button is pressed ('' for none), e.g. jump"),
+      f('imageBorder', 'color4', IMAGE_BORDER_HELP, positive),
+      widgetImage('image', 'the background, times color'),
     ],
     get: (o) => o.getComponent(Button),
     create: () => new Button(),
@@ -461,6 +477,9 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       f('color', 'color4', 'Box RGBA', unit),
       f('textColor', 'color4', 'Label RGBA', unit),
       f('checkColor', 'color4', 'Check RGBA', unit),
+      f('imageBorder', 'color4', IMAGE_BORDER_HELP, positive),
+      widgetImage('image', 'the box, times color'),
+      widgetImage('checkImage', 'the check mark, times checkColor'),
     ],
     get: (o) => o.getComponent(Toggle),
     create: () => new Toggle(),
@@ -488,9 +507,102 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       f('color', 'color4', 'Track RGBA', unit),
       f('fillColor', 'color4', 'Filled part RGBA', unit),
       f('handleColor', 'color4', 'Handle RGBA', unit),
+      f('imageBorder', 'color4', IMAGE_BORDER_HELP, positive),
+      widgetImage('image', 'the track, times color'),
+      widgetImage('fillImage', 'the filled part (cut at the value), times fillColor'),
+      widgetImage('handleImage', 'the handle, times handleColor'),
     ],
     get: (o) => o.getComponent(Slider),
     create: () => new Slider(),
+  },
+  {
+    key: 'progressBar',
+    tool: 'set_progress_bar',
+    title: 'Progress Bar',
+    description:
+      'A bar filled from fillOrigin by where value sits between min and max (health, loading, a cooldown); set value from a script. It ' +
+      'takes no input. The fill is cut, not squeezed. Screen space by default.',
+    saved: PROGRESS_FIELDS,
+    fields: [
+      f('space', 'enum', 'screen or world', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer'),
+      f('value', 'number', 'The value'),
+      f('min', 'number', 'Empty at this value'),
+      f('max', 'number', 'Full at this value'),
+      f('fillOrigin', 'enum', 'The side it fills from', { values: FILL_ORIGINS }),
+      f('width', 'number', 'Width', positive),
+      f('height', 'number', 'Height', positive),
+      f('cornerRadius', 'number', 'Corner radius', positive),
+      f('color', 'color4', 'Empty bar RGBA', unit),
+      f('fillColor', 'color4', 'Fill RGBA', unit),
+      f('imageBorder', 'color4', IMAGE_BORDER_HELP, positive),
+      widgetImage('image', 'the empty bar, times color'),
+      widgetImage('fillImage', 'the fill, times fillColor'),
+    ],
+    get: (o) => o.getComponent(ProgressBar),
+    create: () => new ProgressBar(),
+  },
+  {
+    key: 'textField',
+    tool: 'set_text_field',
+    title: 'Text Field',
+    description:
+      'A one-line box the player types into (a name, a chat line): clicking it gives it the keyboard (scripts get no keys meanwhile), ' +
+      'textField.changed fires on every edit and textField.submitted on Enter; Esc lets go. Built games show the keyboard on touch screens. ' +
+      'Screen space by default.',
+    saved: TEXT_FIELD_FIELDS,
+    fields: [
+      f('space', 'enum', 'screen or world', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer'),
+      f('interactable', 'boolean', 'Takes clicks, the focus and typing'),
+      f('text', 'string', 'The text in it'),
+      f('placeholder', 'string', 'Shown dimmed while it is empty'),
+      f('maxLength', 'integer', 'The most characters it takes; 0 = any number', positive),
+      f('password', 'boolean', 'Shows a dot for each character'),
+      f('fontSize', 'number', 'Text size', { min: 1 }),
+      f('width', 'number', 'Width', positive),
+      f('height', 'number', 'Height', positive),
+      f('cornerRadius', 'number', 'Corner radius', positive),
+      f('color', 'color4', 'Box RGBA', unit),
+      f('textColor', 'color4', 'Text and caret RGBA', unit),
+      f('placeholderColor', 'color4', 'Placeholder RGBA', unit),
+      f('imageBorder', 'color4', IMAGE_BORDER_HELP, positive),
+      widgetImage('image', 'the box, times color'),
+    ],
+    get: (o) => o.getComponent(TextField),
+    create: () => new TextField(),
+  },
+  {
+    key: 'dropdown',
+    tool: 'set_dropdown',
+    title: 'Dropdown',
+    description:
+      'A box showing one of its options; clicking it opens the list below it, over everything, and picking one fires ' +
+      'dropdown.changed (index, option). value is the index shown. Screen space by default.',
+    saved: DROPDOWN_FIELDS,
+    fields: [
+      f('space', 'enum', 'screen or world', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('layer', 'string', LAYER_HELP),
+      f('order', 'number', 'Draw order within its layer'),
+      f('interactable', 'boolean', 'Takes clicks and the focus'),
+      f('options', 'strings', 'The choices, top to bottom', { extra: true }),
+      f('value', 'integer', 'The index of the option shown', positive),
+      f('fontSize', 'number', 'Text size', { min: 1 }),
+      f('width', 'number', 'Width', positive),
+      f('height', 'number', 'Height of the box and of each option in the list', positive),
+      f('cornerRadius', 'number', 'Corner radius', positive),
+      f('color', 'color4', 'Box and list RGBA', unit),
+      f('textColor', 'color4', 'Text RGBA', unit),
+      f('imageBorder', 'color4', IMAGE_BORDER_HELP, positive),
+      widgetImage('image', 'the box, times color'),
+    ],
+    get: (o) => o.getComponent(Dropdown),
+    create: () => new Dropdown(),
   },
   {
     key: 'virtualStick',
@@ -529,6 +641,23 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     ],
     get: (o) => o.getComponent(Layout2D),
     create: () => new Layout2D(),
+  },
+  {
+    key: 'mask2d',
+    tool: 'set_mask_2d',
+    title: 'Mask 2D',
+    description:
+      "A rectangle centered on the object that cuts the 2D drawn by the object and everything under it (in the same space) to its area, " +
+      'for scrolling lists and panels: move a child to scroll its content. Masks nest; clicks skip what they hide. It draws nothing.',
+    saved: MASK2D_FIELDS,
+    fields: [
+      f('space', 'enum', 'world or screen (it only cuts 2D of its own space)', { values: SPACES_2D }),
+      f('anchor', 'enum', 'Screen space: the viewport point the position is measured from', { values: ANCHORS_2D }),
+      f('width', 'number', 'Width in local units', positive),
+      f('height', 'number', 'Height in local units', positive),
+    ],
+    get: (o) => o.getComponent(Mask2D),
+    create: (_o, v) => (v.space === 'screen' ? new Mask2D({ space: 'screen', width: 300, height: 200 }) : new Mask2D()),
   },
   {
     key: 'sceneStreamer',
@@ -713,6 +842,8 @@ export function fieldSchema(spec: FieldSpec): Schema {
       return tuple(4, d, spec.min, spec.max);
     case 'numbers':
       return array(number(), d);
+    case 'strings':
+      return array(string(), d);
     case 'range':
       return tuple(2, d, spec.min, spec.max);
   }
