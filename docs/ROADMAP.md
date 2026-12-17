@@ -58,19 +58,26 @@ item to its design doc in `docs/design/` when it has one.
 
 ## Phase 5: Scale
 
+Plan: [design/phase-5-scale.md](design/phase-5-scale.md). Measured with [Lanternfall](design/lanternfall.md)'s
+benchmark, whose greybox and baseline come first.
+
 - [ ] Clustered forward lighting
-- [ ] LOD + compressed assets (KTX2 / meshopt)
 - [ ] GPU-driven + occlusion culling
+- [ ] LOD + compressed assets (KTX2 / meshopt)
 - [ ] Terrain + foliage
+- [?] Fog (distance and height): proposed addition
+- [?] HDR skies (`.hdr` panoramas): proposed addition
 
 ## Phase 6: Platform
 
-- [ ] WebGL2 fallback
+Plan: [design/phase-6-platform.md](design/phase-6-platform.md).
+
 - [ ] Mobile quality tiers
+- [ ] Docs, tutorials, templates
 - [ ] Plugin / package system
 - [ ] Networking: WebSocket, WebRTC
-- [ ] Desktop export: Tauri / Electron
-- [ ] Docs, tutorials, templates
+- [ ] Desktop export: Electron first, Tauri later
+- [?] WebGL2 fallback: only if measured WebGPU coverage requires it
 
 ## Alongside: the command line and agent tools
 
