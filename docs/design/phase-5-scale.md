@@ -1,0 +1,217 @@
+# Phase 5: Scale
+
+**Status:** plan, not started. Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
+occlusion culling; terrain + foliage), plus two proposed additions (fog, HDR skies). The measuring stick is
+[Lanternfall](lanternfall.md).
+
+Phase 5 makes big, busy scenes possible: many lights, many objects, big worlds, small downloads. Each item below has a
+goal, a design against what exists today, the files it touches, steps that each end with something that runs, tests,
+and risks.
+
+## How it's measured
+
+Every step is measured the same way, so the order can change if the numbers say so:
+
+- **Lanternfall's benchmark:** a fixed 60-second flight through the valley at its busiest, with `Math.random` seeded.
+  It records frame time (average, 1% low, worst), CPU sections and GPU pass times (`profiler`, `profiler.gpu`) and the
+  renderer counters (`RenderStats`). Each step adds a row to the example's `BENCHMARK.md` before and after.
+- **The render test still passes:** `test:render` passes and `tests/.out/frame.png` looks the same, or changes only
+  where the step means it to.
+- **A CPU reference for GPU work:** every new compute pass gets a CPU implementation in a GPU-free module, which a
+  unit test runs under Node and the render test compares against a GPU readback. That's how `culling.ts`,
+  `batching.ts` and `frameGraph.ts` are already tested.
+
+## Order
+
+| Step | Item | Why here |
+| --- | --- | --- |
+| 0 | Lanternfall greybox and the baseline row | Nothing to compare against otherwise |
+| 1 | Clustered forward lighting | The largest gap the baseline will show (light cap, cost per pixel), and isolated to the renderer |
+| 2 | GPU-driven and occlusion culling | Removes `DrawList.build`'s CPU cost; terrain and foliage need it |
+| 3 | LOD and compressed assets | Triangles and download size; LOD selection fits into step 2's culling pass |
+| 4 | Terrain and foliage | Builds on steps 2 and 3 |
+| between | Fog, HDR skies (proposed) | Small, independent; Lanternfall's open questions ask for both |
+
+## 0. Baseline
+
+Lanternfall's plan, step 1: the valley ground, about 600 placeholder lanterns as point lights, grass instances, the
+moon, and the benchmark flight. No workarounds, so the row shows what the engine does today. Today that means 128
+lights in view at most, chosen by relevance (`selectLights()` in `culling.ts`), and every lit pixel looping over all
+of them.
+
+## 1. Clustered forward lighting
+
+**Goal:** thousands of lights in view. Each pixel only pays for the lights that reach it.
+
+**Today:** `Renderer.render()` packs up to `MAX_LIGHTS` (128) lights into a storage buffer, and `mesh.wgsl` loops over
+all of them for every lit pixel. `selectLights()` already skips lights out of view and ranks the rest.
+
+**Design:**
+- **The grid:** a froxel grid over the view, 16 × 9 tiles across the screen and 24 slices in depth. Slices are
+  logarithmic in view depth between the near plane and a far bound (the shadow distance or the camera's far plane,
+  whichever is smaller; lights beyond it go in the last slice).
+- **Cluster bounds:** each cluster's view-space box, kept in a storage buffer. They're computed again only when the
+  projection or the output size changes.
+- **A `light clustering` compute pass:** declared on the frame graph before `main` (`addComputePass`, like
+  `particles`). One invocation per cluster tests each light's range sphere against the cluster's box (a cone for spot
+  lights, later) and appends the matching light indices to a global index list through an atomic counter. It records
+  an offset and a count per cluster, with a fixed cap per cluster (128 to start, a quality setting later).
+- **Directional lights:** they stay outside the grid and are looped first, as now. They're few and light every pixel.
+- **Shader:** `mesh.wgsl` finds its cluster from the fragment's position (`@builtin(position)` xy) and view depth,
+  then loops only over that cluster's indices. The `Light` struct is unchanged. The `Frame` uniform gains the grid
+  size and the depth-slice constants, mirrored by hand in `common.wgsl` and the `fv`/`fu` offsets in
+  `Renderer.render()` (an invariant in AGENTS.md). Every main-pass variant takes the new path; no new shader variant.
+- **The cap:** `MAX_LIGHTS` goes from 128 to 4096 (64 bytes each, a 256 KB buffer). `selectLights()` keeps culling
+  and ranking, which then only matters past 4096.
+- **Unchanged:** local shadows (`assignLocalShadows()` in `shadows.ts`) still hand out their 12 layers nearest-first,
+  and a light's `params.z` still points at its first layer. Particles are unlit; transparent meshes use the same
+  shader and get clustering for free.
+
+**Files:** `renderer.ts` (the pass, buffers, frame uniform), `shaders/mesh.wgsl`, `shaders/common.wgsl`, a new
+`shaders/clusters.wgsl`, a new GPU-free `clusters.ts` (grid math and a CPU reference), `culling.ts` (cap),
+`profiler` section names.
+
+**Steps:**
+1. `clusters.ts`: grid math, cluster boxes, and CPU assignment of lights to clusters. A unit test with known
+   layouts (a light in one corner reaches only those clusters; a light behind the camera reaches none).
+2. The compute pass and buffers. The render test reads the GPU lists back and compares them with the CPU reference.
+3. The shader switch, with the demo frame matching the old loop's frame within a small tolerance.
+4. Raise `MAX_LIGHTS`; a 1000-light render test scene with pixel checks at a few lit and unlit spots.
+5. Lanternfall benchmark row.
+
+**Risks:** storage buffer limits on phones (`maxStorageBufferBindingSize`, buffers per stage); answered by a smaller
+grid and cap on low quality tiers (Phase 6). Very large lights land in every cluster; that's correct, and their cost
+shows in the benchmark.
+
+## 2. GPU-driven and occlusion culling
+
+**Goal:** tens of thousands of instances without the CPU walking all of them every frame, and without drawing what
+walls hide.
+
+**Today:** every frame `DrawList.build()` (`batching.ts`) tests every `MeshRenderer`'s bounds against the camera
+frustum and each shadow view, groups the visible ones into batches by mesh and look-alike material, and rewrites the
+whole `Object` storage buffer (`emit()`). One `drawIndexed` per batch.
+
+**Design:**
+- **A persistent instance buffer:** each renderer keeps a slot in the `Object` buffer. Only renderers whose world
+  matrix changed are written. That needs a list of changed transforms; `Transform` already counts `_worldVersion`, so
+  the renderer compares versions instead of rewriting everything.
+- **Cached batches:** batches are rebuilt only when the set of renderers or their meshes and materials changes. The
+  scene's component registry (`Scene._registry`) gets a version counter, bumped by `Component._sync()`; materials get
+  one too, with `materialHash()` / `materialsEqual()` unchanged.
+- **A `cull` compute pass:** one invocation per instance:
+  - tests the instance's bounds against the view's frustum (the same test as `boxOutsideFrustum()`);
+  - then tests them against a **depth pyramid** (Hi-Z) built from the previous frame's depth, reprojected with
+    `prevViewProj` (TAA already keeps it);
+  - writes visible instances' indices into a compacted list per batch, and the batch's `drawIndexedIndirect`
+    arguments (instance count, first instance).
+- **Two phases:** instances that pass the frustum but fail against last frame's pyramid are tested again against
+  this frame's after the first draw, and drawn if visible. Without this, objects coming into view pop in a frame late.
+- **Shadow views:** the same pass with each cascade's and light's matrix (frustum only; no occlusion for shadows).
+- **Device features:** `firstInstance` in indirect draws needs the `indirect-first-instance` feature. The renderer
+  requests it when the adapter has it (next to `timestamp-query`, where the device is requested in `renderer.ts`) and
+  keeps the CPU path otherwise. Core WebGPU has no multi-draw-indirect, so there's still one indirect draw per batch:
+  the CPU cost goes away, the number of draw calls doesn't.
+- **The CPU path stays:** for devices without the feature, for `renderer.frustumCulling = false`, and for
+  `tests/unit/batching.test.ts`.
+
+**Files:** `batching.ts`, `renderer.ts` (the passes, indirect buffers, `drawScene`, `drawShadowCasters`),
+`culling.ts`, `scene.ts` (registry version), `material.ts` (version), `transform.ts`, new `shaders/cull.wgsl` and
+`shaders/depthPyramid.wgsl`, `frameGraph.ts` (if indirect buffers need declaring as storage writes).
+
+**Steps:**
+1. Persistent instance slots and dirty uploads on the CPU path alone. `batching.test.ts` keeps passing; the
+   benchmark shows the upload saving.
+2. Cached batches with registry and material versions; tests for when they rebuild.
+3. Frustum culling in compute with indirect draws; the render test compares the GPU's visible set with the CPU's.
+4. The depth pyramid and occlusion, two-phase; a render test where a wall hides a row of boxes and the culled count
+   rises while the frame stays the same.
+5. Shadow views through the same pass. Lanternfall benchmark row.
+
+**Risks:** TAA and occlusion both reproject; a fast camera cut needs `resetHistory()` to also reset the pyramid.
+Skinned and morphing instances cull by their posed bounds (`SkinPalettes`, `MorphBuffers`), which must reach the GPU
+pass. Debugging GPU culling is hard, so the CPU reference comparison comes before the switch.
+
+## 3. LOD and compressed assets
+
+**Goal:** fewer triangles far away, and smaller downloads that load faster.
+
+**Mesh LOD:**
+- **LOD chains:** `Mesh.lods`, built at import by a quadric-error simplifier (own code in a new GPU-free
+  `simplify.ts`, keeping the "no runtime dependencies" rule; meshoptimizer's simplifier, MIT, is the fallback, used
+  only in the editor and the CLI). Simplification is deterministic, so LODs are rebuilt on load like primitives, with
+  a cache in `.messier/cache/` so the editor doesn't redo the work every time.
+- **Selection:** by the bounds' size on screen, with hysteresis so an object at the boundary doesn't flicker between
+  levels. It runs in step 2's culling pass, and on the CPU path too.
+- **Authored LODs:** `MSFT_lod` from glTF, and an LOD group on a parent object (children as levels) for hand-made ones.
+- **Shadows:** casters use one level coarser than the camera's choice.
+
+**Compressed geometry (meshopt):**
+- Support `EXT_meshopt_compression` in `src/engine/loaders/gltf.ts`, where `UNSUPPORTED_REQUIRED` refuses it today.
+- The decoder (MIT, small) becomes the second runtime dependency after Rapier. AGENTS.md asks for a strong reason and
+  its license in `thirdPartyLicenses()` (`scripts/player-plugin.mjs`). A much smaller download is that reason.
+
+**Compressed textures (KTX2 / Basis Universal):**
+- Support `KHR_texture_basisu` in glTF and `.ktx2` image assets.
+- A transcoder (WASM, Apache-2.0) turns them into what the GPU takes: BC7 on desktop, ASTC or ETC2 on phones. The
+  device requests `texture-compression-bc`, `-astc` and `-etc2` when the adapter has them, and falls back to RGBA8.
+- **Encoding happens only at build time:** a **Compress textures** option in Build Settings and in `messier build`,
+  with a per-asset override in the asset's `.meta` (normal maps and UI images often stay uncompressed). The encoder
+  runs in the editor and the CLI, never in games.
+
+**Streaming builds (optional in this phase):** today a built game is one `index.html` with the project inline. Split
+it so the first scene's assets load first and the rest are fetched per scene. This touches `src/gamePage.ts`,
+`src/player.ts`, `sceneManager.ts` and the zip writer.
+
+**Steps:** simplifier and LOD chains with unit tests (triangle counts, no cracks along borders); LOD selection;
+meshopt loading with a test fixture; KTX2 transcoding with fixtures for each format; build-time encoding and a build
+size check; Lanternfall benchmark row and download size.
+
+**Risks:** each WASM module adds download size to every game; load them only when a project uses compressed
+assets. Simplifying skinned meshes must keep joint weights valid.
+
+## 4. Terrain and foliage
+
+**Goal:** big outdoor worlds that can be edited in the editor, without generating ground meshes in code.
+
+**Terrain:**
+- **A `Terrain` component:** a heightmap (a 16-bit PNG asset) and up to 8 splat layers, each a material (base color,
+  normal, roughness), blended by splat maps.
+- **Rendering:** chunks in a quadtree, coarser with distance, with skirts so seams between levels don't crack.
+  Heights are read in the vertex stage of a terrain shader variant (a new `MeshVariantKey` field, built in
+  `MeshPipelines.describe()` per AGENTS.md's "Add a shader feature or pipeline variant").
+- **Physics:** a Rapier heightfield collider, added to `colliderDesc()` in `physics.ts`.
+- **Navigation:** terrain as an input to the navmesh bake (`forEachInput()` in `navigation.ts`), sampled as a
+  heightfield instead of triangles.
+- **Raycasts:** heightfield ray marching in `raycast.ts`, so picking and `raycastScene()` hit it.
+
+**Editor tools:** sculpt (raise, lower, smooth, flatten) and paint (splat layers, foliage density). Each brush stroke is
+an undo step holding the region it changed.
+
+**Foliage:**
+- Density maps painted on the terrain; instances scattered deterministically per chunk (seeded by the chunk's
+  position), so nothing but the maps needs saving.
+- Drawn through step 2's GPU culling, with distance fade and wind in the vertex shader (no morph targets).
+- Grass as cards; bigger plants as meshes with LODs from step 3.
+
+**Saving:** terrain data as assets (a `.terrain` folder with the height and splat PNGs and a small JSON file),
+referenced by id. The component gets a key in `serialize.ts`, in `COMPONENT_KEYS` (`prefab.ts`) and an agent tool
+spec in `src/agent/fields.ts` (`set_terrain`), as AGENTS.md's "Add a component type" describes.
+
+**Steps:** heightfield data, rendering and collider; raycasts and navmesh; sculpt and paint tools with undo; foliage
+scatter and drawing; a Lanternfall rebuild of the valley on terrain; benchmark row.
+
+**Risks:** editing large heightmaps in the browser costs memory; chunked storage keeps undo regions small.
+
+## Proposed additions
+
+Not on the roadmap yet. Both are listed there as `[?]` until decided.
+
+**Fog:** distance and height fog, applied in the tonemap pass from the depth the frame already has (reconstructed with
+`frame.invViewProj`), so meshes, particles and the sky all get it. Settings go in `scene.post` (saved in
+`settings.post`): color, start, density, height falloff. Fog makes distances readable in big outdoor scenes like
+Lanternfall's valley.
+
+**HDR skies:** a `.hdr` (RGBE) loader to `rgba16float` equirect textures. The environment capture
+(`environment.ts`) already works in HDR; only the panorama is 8-bit today, which the wiki lists as a limitation. This
+lets a bright moon or sun in a panorama light the scene properly.
