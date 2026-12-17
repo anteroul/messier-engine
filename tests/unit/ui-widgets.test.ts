@@ -404,7 +404,9 @@ function click(scene: Scene, x: number, y: number): void {
   const bar = named(back, 'Bar').getComponent(ProgressBar)!;
   eq('progress bar', [bar.value, bar.max, bar.fillOrigin, bar.fillImage === t, bar.imageBorder], [3, 4, 'right', true, [1, 1, 1, 1]]);
   const field = named(back, 'Field').getComponent(TextField)!;
-  eq('text field', [field.text, field.placeholder, field.maxLength, field.password, field.image === t], ['Ann', 'Name', 12, true, true]);
+  eq('text field', [field.text, field.placeholder, field.maxLength, field.image === t], ['Ann', 'Name', 12, true]);
+  // Checked apart: CodeQL takes any logged `password` value for a secret, though this one is the dots mode.
+  check('text field: password mode', field.password === true);
   const pick = named(back, 'Pick').getComponent(Dropdown)!;
   eq('dropdown', [pick.options, pick.value, pick.layer], [['a', 'b'], 1, 'UI']);
   check('widget images', named(back, 'Go').getComponent(Button)!.image === t && named(back, 'Check').getComponent(Toggle)!.checkImage === t &&
