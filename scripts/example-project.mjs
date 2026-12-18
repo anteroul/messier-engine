@@ -1,5 +1,5 @@
 // Shared by the scripts that write the example project folders (generate-demo-project.mjs → examples/Demo/,
-// generate-material-lab.mjs → examples/MaterialLab/, generate-twilight-heist.mjs → examples/TwilightHeist/): runs engine-only TypeScript under Node and writes a Project
+// generate-material-lab.mjs → examples/MaterialLab/, generate-twilight-heist.mjs → examples/TwilightHeist/, and the others): runs engine-only TypeScript under Node and writes a Project
 // the way Export to Folder does, script types for code editors included.
 import * as esbuild from 'esbuild'; // comes with Vite
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -49,7 +49,8 @@ export async function readModelFile(uri) {
 export async function writeExampleFolder(outDir, project) {
   const { writeProjectFolder, writeTypeFiles } = await importTS(`export { writeProjectFolder, writeTypeFiles } from './src/engine/projectFolder.ts';`);
   const dir = resolve(root, outDir);
-  const KEEP = new Set(['.git', '.gitignore', 'README.md', 'LICENSE']);
+  // Lanternfall's benchmark results and friction log are written by hand (and by tests/benchmark), not generated.
+  const KEEP = new Set(['.git', '.gitignore', 'README.md', 'LICENSE', 'BENCHMARK.md', 'FRICTION.md']);
   mkdirSync(dir, { recursive: true });
   for (const name of readdirSync(dir)) if (!KEEP.has(name)) rmSync(join(dir, name), { recursive: true, force: true });
   const at = (p) => join(dir, p);

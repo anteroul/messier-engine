@@ -7,7 +7,8 @@
     "test": "npm run test:unit && npm run test:render && npm run test:ui",
     "test:unit": "node unit/run.mjs",
     "test:render": "node render/run.mjs",
-    "test:ui": "node ui/run.mjs"
+    "test:ui": "node ui/run.mjs",
+    "bench": "node benchmark/run.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

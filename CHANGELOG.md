@@ -10,6 +10,14 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- Lanternfall, a new example project (greybox for now): a night valley with 640 lanterns that are all shadow-casting
+  point lights and 4,000 grass tufts, sized past what the renderer handles today on purpose. Its **Benchmark** scene
+  flies a fixed 60-second path and reports frame times, CPU and GPU time; `npm run bench` in `tests/` runs it in
+  headless Chromium and prints a row for its `BENCHMARK.md`. It's what Phase 5 (clustered lighting, GPU culling, LOD,
+  terrain) is measured against.
+
 ### Fixed
 
 - The Controls (help) window scrolls when it's taller than the window, and its descriptions line up in one column

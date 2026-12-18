@@ -1,6 +1,6 @@
 # Lanternfall: a showcase that pushes the renderer to its limits
 
-**Status:** design, not started. Roadmap: the game built after Phase 4 ("The rule"), and the measuring stick for
+**Status:** step 1 (greybox and baseline) done: `src/lanternfall/`, `examples/Lanternfall/`, the first `BENCHMARK.md` row. Roadmap: the game built after Phase 4 ("The rule"), and the measuring stick for
 Phase 5 (clustered lighting, LOD and compressed assets, GPU-driven culling, terrain).
 
 Every example so far was built to fit what Messier can do. Lanternfall is built to go past it. It's a short, finished
