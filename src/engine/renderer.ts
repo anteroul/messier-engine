@@ -1229,7 +1229,7 @@ export class Renderer {
     for (const m of list.materials) materialGroups.set(m, this.prepareMaterial(m));
 
     profiler.begin('foliage');
-    this.prepareFoliage(scene, camera, viewProj, cascades.map((c) => c.viewProj), materialGroups);
+    this.prepareFoliage(scene, camera, viewProj, cascades.map((c) => c.viewProj), localViews, materialGroups);
     profiler.end();
 
     const overlay = options.overlay && !options.overlay.isEmpty ? options.overlay : null;
@@ -1570,8 +1570,11 @@ export class Renderer {
       pass.drawIndexed(b.mesh.indices.length, b.count, 0, 0, b.first);
       stats.shadowCasters += b.count;
     }
-    // Foliage that casts shadows, into the cascades (its view 1 + the cascade).
-    if (slot < MAX_SHADOW_CASCADES) for (const f of this.foliageDraws) if (slot + 1 < f.draw.views) this.drawFoliage(pass, f, slot + 1, 'shadow', 1, materialGroups, target);
+    // Foliage that casts shadows: a cascade is its view 1 + the cascade, a point/spot layer its firstLocal + the layer.
+    for (const f of this.foliageDraws) {
+      const view = slot < MAX_SHADOW_CASCADES ? (slot + 1 < f.draw.firstLocal ? slot + 1 : -1) : f.draw.firstLocal + slot - MAX_SHADOW_CASCADES;
+      if (view > 0 && view < f.draw.views) this.drawFoliage(pass, f, view, 'shadow', 1, materialGroups, target);
+    }
   }
 
   /** One Foliage's instances in view `view`: its region of objects bound as group `objectSlot`, drawn indirectly. */
@@ -1601,10 +1604,18 @@ export class Renderer {
    * The frame's foliage (FoliageRenderer.prepare): culled for the camera and, for casters, the cascades; the meshes and
    * materials it draws with, and a bind group per view over its region of objects and the identity instance list.
    */
-  private prepareFoliage(scene: Scene, camera: Camera, viewProj: Readonly<Mat4>, cascades: readonly Readonly<Mat4>[], materialGroups: Map<Material, GPUBindGroup>): void {
-    const draws = this.foliage.prepare(scene, camera.position, [frustumPlanes(viewProj), ...cascades.map((m) => frustumPlanes(m))]);
+  private prepareFoliage(
+    scene: Scene,
+    camera: Camera,
+    viewProj: Readonly<Mat4>,
+    cascades: readonly Readonly<Mat4>[],
+    locals: readonly Readonly<Mat4>[],
+    materialGroups: Map<Material, GPUBindGroup>,
+  ): void {
+    const planes = (m: Readonly<Mat4>) => frustumPlanes(m);
+    const draws = this.foliage.prepare(scene, camera.position, planes(viewProj), cascades.map(planes), locals.map(planes));
     let slots = 0;
-    for (const d of draws) slots = Math.max(slots, d.regionSlots);
+    for (const d of draws) slots = Math.max(slots, d.region(0).slots);
     if (slots > this.identityCapacity) {
       this.identityCapacity = 2 ** Math.ceil(Math.log2(slots));
       this.identityBuffer?.destroy();
@@ -1615,18 +1626,20 @@ export class Renderer {
       this.ensureMesh(d.mesh);
       if (!materialGroups.has(d.material)) materialGroups.set(d.material, this.prepareMaterial(d.material));
       this.stats.foliage += d.count;
-      const groups = Array.from({ length: d.views }, (_, v) =>
-        this.device.createBindGroup({
+      const groups = Array.from({ length: d.views }, (_, v) => {
+        const region = d.region(v);
+        return this.device.createBindGroup({
           label: 'foliage objects',
           layout: this.objectLayout,
           entries: [
-            { binding: 0, resource: { buffer: d.objects, offset: v * d.regionSlots * OBJECT_SIZE, size: d.regionSlots * OBJECT_SIZE } },
+            { binding: 0, resource: { buffer: d.objects, offset: region.first * OBJECT_SIZE, size: region.slots * OBJECT_SIZE } },
             { binding: 1, resource: { buffer: this.jointBuffer! } },
             { binding: 2, resource: { buffer: this.morphDeltaBuffer! } },
             { binding: 3, resource: { buffer: this.morphWeightBuffer! } },
-            { binding: 4, resource: { buffer: this.identityBuffer!, size: d.regionSlots * 4 } },
+            { binding: 4, resource: { buffer: this.identityBuffer!, size: region.slots * 4 } },
           ],
-        }));
+        });
+      });
       return { draw: d, groups };
     });
   }

@@ -314,7 +314,7 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       f('maxHeight', 'number', 'Highest world height copies stand at'),
       f('fadeStart', 'number', 'Distance from the camera where copies start thinning out', positive),
       f('fadeEnd', 'number', 'Distance past which none are drawn', positive),
-      f('castShadows', 'boolean', 'Whether the copies cast the sun\'s (cascaded) shadows'),
+      f('castShadows', 'boolean', 'Whether the copies cast shadows (the sun\'s cascades and shadow-casting point and spot lights)'),
       f('windStrength', 'number', 'How far the wind sways a point 1 m above the mesh origin, in meters (0: still)', positive),
       f('windSpeed', 'number', 'Sways per second', positive),
       f('windDirection', 'number', 'Degrees about the vertical: 0 blows toward +X, 90 toward -Z'),

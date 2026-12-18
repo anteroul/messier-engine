@@ -12,8 +12,8 @@ import type { Mesh } from './mesh';
 // on slopes up to `maxSlope` and heights between `minHeight` and `maxHeight`. The scatter is seeded, so the same settings
 // and surface always give the same instances and nothing but the settings is saved.
 //
-// The instances live on the GPU (foliageRenderer.ts): each frame a compute pass culls them against the camera (and the
-// shadow cascades, when they cast shadows), thins them out with distance between `fadeStart` and `fadeEnd`, and draws
+// The instances live on the GPU (foliageRenderer.ts): each frame a compute pass culls them against the camera (and,
+// when they cast shadows, the shadow cascades and the point/spot shadow layers), thins them out with distance between `fadeStart` and `fadeEnd`, and draws
 // what's left through the ordinary mesh pipelines with indirect draws. `cullFoliage()` here is that pass's CPU
 // reference, which the render test compares it with. No GPU in this file.
 

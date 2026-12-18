@@ -1,6 +1,8 @@
-// The `foliage` pass: culls one Foliage's instances (foliage.ts; cullFoliage() is the CPU reference) for up to five
-// views (the camera, then the shadow cascades when it casts shadows) and writes each view's survivors as Objects, the
-// mesh pipelines' instance data, into that view's region, counting them in its indirect draw arguments. Standalone:
+// The `foliage` pass: culls one Foliage's instances (foliage.ts; cullFoliage() is the CPU reference) for up to 17
+// views (the camera, then, when it casts shadows, the cascades and the point/spot shadow layers) and writes each view's
+// survivors as Objects, the mesh pipelines' instance data, into that view's region, counting them in its indirect draw
+// arguments. The camera's and the cascades' regions hold `counts.z` slots each, the point/spot layers' (which only reach
+// as far as their light) `counts.w`, starting at `locals.y`. Standalone:
 // `Object` mirrors meshData.wgsl's.
 
 struct Object {
@@ -12,18 +14,28 @@ struct Object {
 
 struct Params {
   // Six planes per view (frustumPlanes(), not normalized).
-  planes: array<vec4f, 30>,
+  planes: array<vec4f, 102>,
   // xyz = the camera, whose distance the fade goes by in every view.
   eye: vec4f,
   // x = fade start, y = fade end.
   fade: vec4f,
   // The mesh's bounding sphere in its own space: xyz = center, w = radius.
   bounds: vec4f,
-  // x = instances, y = views, z = slots per view's region.
+  // x = instances, y = views, z = slots of the camera's and each cascade's region, w = of each point/spot layer's.
   counts: vec4u,
   // xy = wind sway per meter of height along world x and z, z = its speed (cycles per second); see windOffset().
   wind: vec4f,
+  // x = the first point/spot layer's view, y = where their regions start (in slots).
+  locals: vec4u,
 };
+
+// View v's first slot, and how many it holds.
+fn region(v: u32) -> vec2u {
+  if (v < params.locals.x) {
+    return vec2u(v * params.counts.z, params.counts.z);
+  }
+  return vec2u(params.locals.y + (v - params.locals.x) * params.counts.w, params.counts.w);
+}
 
 @group(0) @binding(0) var<uniform> params: Params;
 // Two vec4s per instance: world position and scale, then the rotation quaternion.
@@ -87,8 +99,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       continue;
     }
     let slot = atomicAdd(&args[v * 5u + 1u], 1u);
-    if (slot < params.counts.z) {
-      objects[v * params.counts.z + slot] = o;
+    let r = region(v);
+    if (slot < r.y) {
+      objects[r.x + slot] = o;
     }
   }
 }
@@ -98,6 +111,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 fn clampCounts() {
   for (var v = 0u; v < params.counts.y; v++) {
     let n = atomicLoad(&args[v * 5u + 1u]);
-    atomicStore(&args[v * 5u + 1u], min(n, params.counts.z));
+    atomicStore(&args[v * 5u + 1u], min(n, region(v).y));
   }
 }

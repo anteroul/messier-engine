@@ -8,25 +8,29 @@ import type { Scene } from './scene';
 
 /** Bytes per Object (meshData.wgsl), which the cull pass writes per drawn instance. */
 const OBJECT_BYTES = 208;
-/** Views a Foliage is culled for at most: the camera and four shadow cascades. */
-export const MAX_FOLIAGE_VIEWS = 5;
+/** Views a Foliage is culled for at most: the camera, four shadow cascades and twelve point/spot shadow layers. */
+export const MAX_FOLIAGE_VIEWS = 17;
 /**
- * Instances one view draws at most: its region of the object buffer (a view seeing more draws this many). Five views'
- * regions stay under the 128 MB a storage binding may cover.
+ * Instances one view draws at most: its region of the object buffer (a view seeing more draws this many). A point or
+ * spot shadow layer only reaches as far as its light, so its region is smaller. All 17 views' regions stay under the
+ * 128 MB a storage binding may cover.
  */
 const MAX_VISIBLE = 1 << 16;
-/** The pass's uniform: 30 planes, the eye, the fade, the bounds, the counts and the wind (foliageCull.wgsl's Params). */
-const PARAMS_BYTES = (30 + 5) * 16;
+const MAX_VISIBLE_LOCAL = 1 << 13;
+/** The pass's uniform: 102 planes, the eye, the fade, the bounds, the counts, the wind and where the point/spot regions are (Params). */
+const PARAMS_BYTES = (102 + 6) * 16;
 const WORKGROUP = 64;
 
 /** What the renderer draws for one Foliage: per view, its region of `objects` and its indirect arguments. */
 export interface FoliageDraw {
   mesh: Mesh;
   material: Material;
-  /** The camera's region first, then a cascade's per view after it. */
+  /** Views it was culled for: the camera, then (when it casts shadows) the cascades, then the point/spot layers. */
   views: number;
-  /** Slots per view's region (a multiple of 16, so each region starts on a 256-byte boundary). */
-  regionSlots: number;
+  /** The first point/spot layer's view (1 + the cascades it was culled for). */
+  firstLocal: number;
+  /** View v's region of `objects`: its first slot and its size, multiples of 16 (so it starts on 256 bytes). */
+  region(v: number): { first: number; slots: number };
   objects: GPUBuffer;
   /** Five u32 per view, the drawIndexedIndirect arguments. */
   args: GPUBuffer;
@@ -85,10 +89,10 @@ export class FoliageRenderer {
   }
 
   /**
-   * The frame's foliage: every live Foliage with something to scatter, culled for `views` (24 floats of planes each:
-   * the camera's, then the shadow cascades', which only casters use), fading by the distance from `eye`.
+   * The frame's foliage: every live Foliage with something to scatter, culled for the camera (`camera`, 24 floats of
+   * planes) and, for casters, the shadow cascades and the point/spot shadow layers, fading by the distance from `eye`.
    */
-  prepare(scene: Scene, eye: Readonly<Vec3>, views: readonly Float32Array[]): FoliageDraw[] {
+  prepare(scene: Scene, eye: Readonly<Vec3>, camera: Float32Array, cascades: readonly Float32Array[], locals: readonly Float32Array[]): FoliageDraw[] {
     const device = this.device;
     this.frame++;
     this.culled = [];
@@ -116,9 +120,13 @@ export class FoliageRenderer {
         device.queue.writeBuffer(gpu.instances, 0, scatter.data, 0, scatter.count * FOLIAGE_INSTANCE_FLOATS);
         gpu.group = null;
       }
-      const viewCount = Math.min(MAX_FOLIAGE_VIEWS, f.castShadows ? views.length : 1);
+      const views = [camera, ...(f.castShadows ? cascades.slice(0, 4) : []), ...(f.castShadows ? locals.slice(0, 12) : [])];
+      const viewCount = views.length;
+      const firstLocal = 1 + (f.castShadows ? Math.min(4, cascades.length) : 0);
       const regionSlots = Math.ceil(Math.min(scatter.count, MAX_VISIBLE) / 16) * 16;
-      const slots = regionSlots * viewCount;
+      const localSlots = Math.ceil(Math.min(scatter.count, MAX_VISIBLE_LOCAL) / 16) * 16;
+      const localBase = firstLocal * regionSlots;
+      const slots = localBase + (viewCount - firstLocal) * localSlots;
       if (!gpu.objects || gpu.objectSlots < slots) {
         gpu.objects?.destroy();
         gpu.objectSlots = slots;
@@ -140,15 +148,16 @@ export class FoliageRenderer {
       const fv = new Float32Array(this.paramData);
       const fu = new Uint32Array(this.paramData);
       for (let v = 0; v < viewCount; v++) fv.set(views[v], v * 24);
-      fv.set([eye[0], eye[1], eye[2], 0], 120);
-      fv.set([f.fadeStart, f.fadeEnd, 0, 0], 124);
+      fv.set([eye[0], eye[1], eye[2], 0], 408);
+      fv.set([f.fadeStart, f.fadeEnd, 0, 0], 412);
       const m = look.mesh;
       const c: Vec3 = [(m.boundsMin[0] + m.boundsMax[0]) / 2, (m.boundsMin[1] + m.boundsMax[1]) / 2, (m.boundsMin[2] + m.boundsMax[2]) / 2];
       const radius = Math.hypot(m.boundsMax[0] - c[0], m.boundsMax[1] - c[1], m.boundsMax[2] - c[2]);
-      fv.set([c[0], c[1], c[2], radius], 128);
-      fu.set([scatter.count, viewCount, regionSlots, 0], 132);
+      fv.set([c[0], c[1], c[2], radius], 416);
+      fu.set([scatter.count, viewCount, regionSlots, localSlots], 420);
       const toward = (f.windDirection * Math.PI) / 180;
-      fv.set([Math.cos(toward) * f.windStrength, -Math.sin(toward) * f.windStrength, f.windSpeed, 0], 136);
+      fv.set([Math.cos(toward) * f.windStrength, -Math.sin(toward) * f.windStrength, f.windSpeed, 0], 424);
+      fu.set([firstLocal, localBase, 0, 0], 428);
       device.queue.writeBuffer(gpu.params, 0, this.paramData);
       // Every view starts the frame with no instances.
       const args = new Uint32Array(MAX_FOLIAGE_VIEWS * 5);
@@ -156,7 +165,8 @@ export class FoliageRenderer {
       device.queue.writeBuffer(gpu.args, 0, args);
 
       this.culled.push({ gpu, groups: Math.ceil(scatter.count / WORKGROUP), views: viewCount });
-      draws.push({ mesh: m, material: look.material, views: viewCount, regionSlots, objects: gpu.objects, args: gpu.args, count: scatter.count });
+      const region = (v: number) => (v < firstLocal ? { first: v * regionSlots, slots: regionSlots } : { first: localBase + (v - firstLocal) * localSlots, slots: localSlots });
+      draws.push({ mesh: m, material: look.material, views: viewCount, firstLocal, region, objects: gpu.objects, args: gpu.args, count: scatter.count });
     }
     // Foliage that's gone (or wasn't drawn for a while) frees its buffers.
     for (const [f, gpu] of this.gpus) {
