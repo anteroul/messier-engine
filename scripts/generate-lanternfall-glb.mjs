@@ -1,13 +1,11 @@
 // Generates public/models/lanternfall.glb, the model kit the Lanternfall example project is built from. For now (the
-// greybox) that's the valley's ground, cut into 128 m chunks from the heightfield in src/lanternfall/valley.ts, and a
-// grass tuft. Ground chunks are in world coordinates under a "Ground" node at the origin; the tuft stands on y = 0.
+// greybox) that's a grass tuft, standing on y = 0 (the valley's ground is a terrain the builder makes).
 // Run with: npm run generate:lanternfall-glb
 import { join } from 'node:path';
 import { GlbBuilder } from './glb.mjs';
-import { importTS, root } from './example-project.mjs';
+import { root } from './example-project.mjs';
 
 const out = join(root, 'public', 'models', 'lanternfall.glb');
-const valley = await importTS(`export * from './src/lanternfall/valley.ts';`);
 
 const glb = new GlbBuilder();
 const pbr = (name, color, roughness, extra = {}) => ({
@@ -15,7 +13,7 @@ const pbr = (name, color, roughness, extra = {}) => ({
   pbrMetallicRoughness: { baseColorFactor: [...color, 1], metallicFactor: 0, roughnessFactor: roughness },
   ...extra,
 });
-const materials = [pbr('Valley Ground', [0.16, 0.2, 0.1], 0.95), pbr('Grass Blades', [0.22, 0.34, 0.12], 0.8, { doubleSided: true })];
+const materials = [pbr('Grass Blades', [0.22, 0.34, 0.12], 0.8, { doubleSided: true })];
 const meshes = [];
 const nodes = [];
 function node(name, { geometry, material, children = [] } = {}) {
@@ -28,13 +26,6 @@ function node(name, { geometry, material, children = [] } = {}) {
   nodes.push(n);
   return nodes.length - 1;
 }
-
-// ---- the ground
-const chunks = [];
-for (let cz = 0; cz < valley.CHUNKS_Z; cz++) {
-  for (let cx = 0; cx < valley.CHUNKS_X; cx++) chunks.push(node(`Ground ${cx} ${cz}`, { geometry: valley.groundChunk(cx, cz), material: 0 }));
-}
-const ground = node('Ground', { children: chunks });
 
 // ---- a grass tuft: five tapering blades around the center, leaning out, each a double-sided quad
 function tuft() {
@@ -56,9 +47,9 @@ function tuft() {
   }
   return { positions, normals, uvs, indices };
 }
-const grass = node('Grass Tuft', { geometry: tuft(), material: 1 });
+const grass = node('Grass Tuft', { geometry: tuft(), material: 0 });
 
-const kit = node('Lanternfall Kit', { children: [ground, grass] });
+const kit = node('Lanternfall Kit', { children: [grass] });
 const gltf = {
   asset: { version: '2.0', generator: 'messier-engine lanternfall kit generator' },
   scene: 0,

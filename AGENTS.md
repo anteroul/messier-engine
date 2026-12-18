@@ -840,10 +840,11 @@ them under. After changing the builder or its scripts, run `npm run generate:wat
 
 **Change the Lanternfall example.** `buildLanternfallProject()` (`src/lanternfall/`, engine-only) builds
 `examples/Lanternfall/` (its own git repository), a night valley sized past the renderer's limits on purpose: Phase 5
-is measured with it (`docs/design/lanternfall.md`, `docs/design/phase-5-scale.md`). The ground is chunks of
-`public/models/lanternfall.glb` (`scripts/generate-lanternfall-glb.mjs`, `npm run generate:lanternfall-glb`), cut from
-the heightfield in `valley.ts`, which the builder also stands lanterns and grass on (`groundHeight()` interpolates as
-the chunks' triangles do). Lanterns and tufts are prefab instances. The `Benchmark` scene loads `Valley` additively and
+is measured with it (`docs/design/lanternfall.md`, `docs/design/phase-5-scale.md`). The ground is a terrain
+(`assets/terrain/Valley.terrain`, fixed id): `valley.ts` turns its heightfield into `TerrainData` with four splat
+layers painted by rule (`valleyTerrain()`), and the builder stands lanterns on it (`groundHeight()` reads it as it
+draws); the grass is a Foliage over it. `public/models/lanternfall.glb` (`scripts/generate-lanternfall-glb.mjs`,
+`npm run generate:lanternfall-glb`) is only the grass tuft now. Lanterns are prefab instances. The `Benchmark` scene loads `Valley` additively and
 flies a fixed path, recording the profiler; `tests/benchmark/run.mjs` (`npm run bench` in `tests/`) builds the game,
 plays it in headless Chromium on the machine's GPU and prints a row for the example's `BENCHMARK.md` (kept by the
 generator, like `FRICTION.md`): add one before and after each Phase 5 step. After changing the builder, its scripts or

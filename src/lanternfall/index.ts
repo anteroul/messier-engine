@@ -14,6 +14,8 @@ import {
 } from '../engine';
 import { benchmarkPath, buildBenchmark, buildLanternfallPrefabs, buildValley, type LanternfallKit } from './scene';
 import { lanternfallScripts } from './scripts';
+import { valleyTerrain } from './valley';
+import { encodeTerrain } from '../engine/terrain';
 
 // The Lanternfall example project (greybox): a night valley sized past today's renderer limits, and the benchmark
 // Phase 5 is measured with (docs/design/lanternfall.md). scripts/generate-lanternfall.mjs saves it as the project
@@ -28,6 +30,7 @@ export const LANTERNFALL_SCENES = ['Valley', 'Benchmark'] as const;
 
 /** Asset ids: fixed, so the folder doesn't change between builds. */
 const KIT_ID = 'lanternfall-kit';
+const TERRAIN_ID = 'lanternfall-valley';
 const prefabId = (name: string) => `prefab-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
 /** Builds the project. `readModelFile` supplies lanternfall.glb by name. */
@@ -68,7 +71,12 @@ export async function buildLanternfallProject(readModelFile: ResourceResolver): 
     GameObject.destroy(source);
   });
 
-  const builders = { Valley: (s: Scene) => buildValley(s, kit, scriptList), Benchmark: (s: Scene) => buildBenchmark(s, scriptList) };
+  // The valley's ground: a terrain asset (its heights and layer weights), referenced by the Valley scene.
+  const valley = valleyTerrain();
+  valley.ref = { asset: TERRAIN_ID, index: 0 };
+  project.assets.push({ id: TERRAIN_ID, name: 'Valley', path: 'terrain/Valley.terrain', files: [{ name: 'Valley.terrain', bytes: encodeTerrain(valley) }] });
+
+  const builders = { Valley: (s: Scene) => buildValley(s, kit, valley, scriptList), Benchmark: (s: Scene) => buildBenchmark(s, scriptList) };
   for (const name of LANTERNFALL_SCENES) {
     const scene = new Scene(scripts);
     scene.prefabs = resources;
