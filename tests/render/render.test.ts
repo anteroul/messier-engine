@@ -1794,7 +1794,7 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
     profErr?.message ?? `${names.join()} ${profiler.cpuMs.toFixed(2)} ms`);
   const gpuNames = profiler.gpu.map((g: any) => g.name).join();
   if (profiler.gpuSupported) {
-    check('profiler: GPU time per pass', gpuNames === 'shadow 0,shadow 1,shadow 2,shadow 3,light shadow 0,main,bloom prefilter,' +
+    check('profiler: GPU time per pass', gpuNames === 'shadow 0,shadow 1,shadow 2,shadow 3,light shadow 0,light clustering,main,bloom prefilter,' +
       'bloom down 1,bloom down 2,bloom down 3,bloom down 4,bloom down 5,bloom up 4,bloom up 3,bloom up 2,bloom up 1,bloom up 0,tonemap,overlay' && profiler.gpu.every((g: any) => g.ms >= 0) && profiler.gpuMs > 0,
       profiler.gpu.map((g: any) => `${g.name} ${g.ms.toFixed(3)} ms`).join(', '));
   } else {
@@ -1983,6 +1983,109 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
     }
   }
   writeFileSync(`${OUT}/ui.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+
+// ---- clustered lighting: 1,001 point lights at once (past the old cap of 128). The GPU's cluster lists match the CPU
+// reference (clusters.ts), every light draws, and pixels are lit only where a light reaches. Saved as clusters.png.
+{
+  const { Material, Light, createPlane, selectLights, frustumPlanes, clusterGrid, assignLights, viewSphere, clusterList, CLUSTER_COUNT, CLUSTER_LIST_ENTRIES, MAX_LIGHTS } = engine;
+  const device = renderer.device;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const cam = new Camera();
+  cam.position = [0, 14, 9];
+  cam.target = [0, 0, -2];
+  cam.aspect = W / H;
+  const s = new Scene();
+  s.background = [0, 0, 0];
+  s.ambientIntensity = 0;
+  const ground = new GameObject('Ground');
+  ground.mesh = createPlane(40);
+  ground.material = new Material('ground', { baseColor: [0.8, 0.8, 0.8, 1], roughness: 1 });
+  ground.castShadows = false;
+  s.add(ground);
+  // A field of small white lights from z = -10 to 0, and one red light alone at (0, 0.3, 4), added last.
+  for (let i = 0; i < 40; i++) {
+    for (let j = 0; j < 25; j++) {
+      const o = new GameObject(`L${i}.${j}`);
+      o.light = new Light('point', [1, 1, 1], 1.5);
+      o.light.range = 0.8;
+      o.transform.position = [-9.75 + i * 0.5, 0.3, -10 + j * 0.4];
+      s.add(o);
+    }
+  }
+  const red = new GameObject('Red');
+  red.light = new Light('point', [1, 0, 0], 4);
+  red.light.range = 1.5;
+  red.transform.position = [0, 0.3, 4];
+  s.add(red);
+  s.updateMatrices();
+
+  device.pushErrorScope('validation');
+  const stats = { ...renderer.render(s, cam, { time: 0 }) };
+  const lists = device.createBuffer({ size: CLUSTER_LIST_ENTRIES * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const pixels = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const e = device.createCommandEncoder();
+  e.copyBufferToBuffer(renderer.clusters.lists, 0, lists, 0, CLUSTER_LIST_ENTRIES * 4);
+  e.copyTextureToBuffer({ texture: current! }, { buffer: pixels, bytesPerRow: bpr }, [W, H]);
+  device.queue.submit([e.finish()]);
+  await Promise.all([lists.mapAsync(GPUMapMode.READ), pixels.mapAsync(GPUMapMode.READ)]);
+  const gpu = new Uint32Array(lists.getMappedRange()).slice();
+  const px = new Uint8Array(pixels.getMappedRange()).slice();
+  lists.destroy();
+  pixels.destroy();
+  const err = await device.popErrorScope();
+  check('1,001 lights render without errors, none dropped', !err && stats.lights === 1001 && stats.lightsDropped === 0 && 1001 <= MAX_LIGHTS, err?.message ?? JSON.stringify(stats));
+
+  // The CPU reference, from the same lights in the same order.
+  const frameLights: any[] = [];
+  selectLights(s.query(Light), cam.position, frustumPlanes(cam.viewProjection()), MAX_LIGHTS, frameLights);
+  const spheres = new Float32Array(frameLights.length * 4);
+  const view = cam.view();
+  frameLights.forEach((l, i) => viewSphere(view, l.transform.worldPosition, l.range, spheres, i));
+  const cpu = assignLights(clusterGrid(cam.projection(), false, cam.near, cam.far, W, H), spheres, 0);
+  let differ = 0, listed = 0;
+  for (let c = 0; c < CLUSTER_COUNT; c++) {
+    // The GPU hands out room in the shared list in no fixed order: compare each cluster's own list.
+    const want = clusterList(cpu, c), got = clusterList(gpu, c);
+    listed += want.length;
+    if (want.length !== got.length || want.some((v: number, k: number) => got[k] !== v)) differ++;
+  }
+  // Float32 on the GPU against float64 here: a light exactly on a cluster's edge may land on either side.
+  check('the GPU\'s cluster lists match the CPU reference', differ <= CLUSTER_COUNT * 0.002 && listed > 1000, `${differ} of ${CLUSTER_COUNT} clusters differ, ${listed} entries`);
+
+  const lum = (p: [number, number, number]) => {
+    const [x, y] = cam.worldToScreen(p, W, H)!;
+    const o = Math.round(y) * bpr + Math.round(x) * 4;
+    const bgra = (fakeContext as any).format === 'bgra8unorm';
+    return [px[o + (bgra ? 2 : 0)], px[o + 1], px[o + (bgra ? 0 : 2)]];
+  };
+  const under = lum([0.25, 0, -6]), last = lum([0, 0, 4]), dark = lum([5, 0, 3]), between = lum([0, 0, 2]);
+  const show = JSON.stringify({ under, last, dark, between });
+  check('the ground under the field is lit', under[0] > 60 && Math.abs(under[0] - under[2]) < 20, show);
+  check('the last light added (number 1,001) lights its spot red', last[0] > 60 && last[1] < last[0] / 3, show);
+  check('ground no light reaches stays black', Math.max(...dark) < 4 && Math.max(...between) < 4, show);
+  // Over the whole field, every light lights the ground under it: a cluster that lost lights would leave a dark tile.
+  let darkSpots = 0;
+  for (let i = 0; i < 40; i++) {
+    for (let j = 0; j < 25; j++) {
+      const p: [number, number, number] = [-9.75 + i * 0.5, 0, -10 + j * 0.4];
+      const [x, y] = cam.worldToScreen(p, W, H)!;
+      if (x >= 0 && x < W && y >= 0 && y < H && lum(p)[0] < 100) darkSpots++;
+    }
+  }
+  check('the ground under every light of the field is lit (no cluster dropped lights)', darkSpots === 0, `${darkSpots} dark`);
+  const raw = Buffer.alloc((W * 4 + 1) * H);
+  const bgra = (fakeContext as any).format === 'bgra8unorm';
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = y * bpr + x * 4, d = y * (W * 4 + 1) + 1 + x * 4;
+      raw[d] = px[o + (bgra ? 2 : 0)];
+      raw[d + 1] = px[o + 1];
+      raw[d + 2] = px[o + (bgra ? 0 : 2)];
+      raw[d + 3] = 255;
+    }
+  }
+  writeFileSync(`${OUT}/clusters.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
 await new Promise((r) => setTimeout(r, 100));

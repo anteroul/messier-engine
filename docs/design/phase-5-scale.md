@@ -1,6 +1,6 @@
 # Phase 5: Scale
 
-**Status:** step 0 done (the Lanternfall greybox and its baseline row); step 1 next. Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
+**Status:** steps 0 (the Lanternfall greybox and its baseline row) and 1 (clustered forward lighting) done; step 2 next. Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
 occlusion culling; terrain + foliage), plus two proposed additions (fog, HDR skies). The measuring stick is
 [Lanternfall](lanternfall.md).
 
@@ -87,6 +87,20 @@ all of them for every lit pixel. `selectLights()` already skips lights out of vi
 **Risks:** storage buffer limits on phones (`maxStorageBufferBindingSize`, buffers per stage); answered by a smaller
 grid and cap on low quality tiers (Phase 6). Very large lights land in every cluster; that's correct, and their cost
 shows in the benchmark.
+
+**Done:** `clusters.ts` (grid, boxes, `assignLights()` as the CPU reference), `lightClustering.ts` and
+`shaders/clusters.wgsl` (the pass), the cluster loop in `mesh.wgsl`, `MAX_LIGHTS` = 4096. One change from the design
+above: no fixed cap per cluster. A first version gave each cluster 128 fixed slots, and the render test's field of 1,000
+small lights showed dark tiles wherever a far cluster was reached by more (up to 179); dense strings of small lights,
+like Lanternfall's washing lines, would do the same. Each cluster now counts its lights, takes that much room in one
+shared list (512K entries, 2 MB) with an atomic counter, then writes them, so only an exhausted list cuts a cluster
+short. The lists compare equal with the CPU reference (0 of 3,456 clusters differ), and the demo frame is unchanged
+within run-to-run noise.
+
+Lanternfall's benchmark, same flight and counters as the baseline: 199 fps on average (was 141), 121 fps in the
+slowest 1% (was 33), worst frame 11.8 ms (was 33.2), GPU 3.0 ms (was 6.4; `main` 1.4 ms, was 5.4; `light clustering`
+0.08 ms), CPU 4.9 ms (was 6.7), 261 lights drawn and none dropped (was 100 and 162). Why the CPU's `render > prepare`
+also got faster (5.9 → 4.3 ms) isn't traced; the likeliest cause is less waiting on a GPU that's no longer behind.
 
 ## 2. GPU-driven and occlusion culling
 

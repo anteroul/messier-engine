@@ -18,6 +18,14 @@ Add a line under **Unreleased** with every user-visible change.
   headless Chromium and prints a row for its `BENCHMARK.md`. It's what Phase 5 (clustered lighting, GPU culling, LOD,
   terrain) is measured against.
 
+### Changed
+
+- Clustered forward lighting: a frame draws up to 4,096 lights in view (was 128), and each pixel only works through the
+  lights that reach it instead of all of them. The view is split into 16 × 9 × 24 clusters, and a compute pass lists
+  each cluster's point and spot lights every frame. In Lanternfall's benchmark (RX 6600, 1920 × 1080) every lantern in
+  view now lights (about 160 used to go dark), the GPU's time per frame drops from 6.4 to 3.0 ms, and the slowest 1% of
+  frames from 33 to 120 fps.
+
 ### Fixed
 
 - The Controls (help) window scrolls when it's taller than the window, and its descriptions line up in one column
