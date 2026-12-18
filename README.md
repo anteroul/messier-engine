@@ -4,7 +4,7 @@ A browser-based 3D game engine written in TypeScript on **WebGPU**, with a built
 scene, script it in TypeScript, press Play, and ship the game as a single `index.html` that runs anywhere WebGPU does.
 What changed in each version: [CHANGELOG.md](CHANGELOG.md). What's next: [the roadmap](docs/ROADMAP.md).
 
-![Editor overview in the light theme: the Outpost example's walled arena of crates, barrels and cover walls under a dusk sky in the viewport, with its HUD, the hierarchy of walls, the scene settings in the inspector, and the kit's prefabs in the Assets panel](docs/screenshot.png)
+![Editor overview in the light theme: the Outpost example's walled arena of crates, barrels and cover walls under a dusk sky in the viewport, the hierarchy of walls, the scene settings in the inspector, and the kit's prefabs in the Assets panel](docs/screenshot.png)
 
 ## Features
 
