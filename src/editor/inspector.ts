@@ -129,6 +129,7 @@ import {
   FOLIAGE_FIELDS,
   Foliage,
   TERRAIN_FIELDS,
+  SCULPT_TOOLS,
   Terrain,
 } from '../engine';
 import type { Command } from './history';
@@ -1777,6 +1778,29 @@ export class InspectorPanel {
     tile.row.title = 'Meters per repeat of the material\'s textures';
     s.body.append(size.row, tile.row);
     this.add(size.binding, tile.binding);
+    // Sculpting: a tool button starts it (the active one stops it); the brush works with the viewport's left button.
+    if (t.data) {
+      const sculpting = ed.terrainSculpt === t;
+      const brush = ed.sculptBrush;
+      const tools = SCULPT_TOOLS.map((tool) => {
+        const on = sculpting && brush.tool === tool;
+        return button(tool[0].toUpperCase() + tool.slice(1), () => {
+          brush.tool = tool;
+          ed.setTerrainSculpt(on ? null : t);
+          this.refresh();
+        }, on ? 'btn btn-small active' : 'btn btn-small');
+      });
+      const toolRow = row('Sculpt', ...tools);
+      toolRow.title = 'Raise, lower, smooth or flatten the ground: drag over it in the viewport';
+      s.body.append(toolRow);
+      if (sculpting) {
+        const radius = numberRow('Brush size', () => brush.radius, (v) => (brush.radius = Math.max(0.1, v)), { step: 0.5, min: 0.1 });
+        const strength = numberRow('Strength', () => brush.strength, (v) => (brush.strength = Math.min(1, Math.max(0, v))), { step: 0.05, min: 0, max: 1 });
+        s.body.append(radius.row, strength.row);
+        this.add(radius.binding, strength.binding);
+        s.body.append(el('p', { class: 'hint', text: `Drag over the terrain to ${brush.tool} it${brush.tool === 'flatten' ? ' (to the height where the stroke starts)' : ''}. Each stroke is one undo step. Alt orbits, Shift pans, Esc stops.` }));
+      }
+    }
     const d = t.data;
     const info = d
       ? (() => {

@@ -155,6 +155,32 @@ data.heights[0] += 1;
 data.changed();
 check('editing the heights scatters again', grass.instances() !== tufts);
 
+// ---- sculpting
+{
+  const flat = new TerrainData('Flat', 128);
+  const t = ground.attachComponent(new Terrain({ data: flat, size: 128 }));
+  ground.detachComponent(terrain);
+  t.renderers([0, 5, 0]);
+  const meshesBefore = t.renderers([0, 5, 0]).map((r) => r.mesh);
+  const region = t.sculpt(-40, -40, 6, 2, 'raise');
+  check('raise lifts the middle most and leaves outside the brush alone', !!region && Math.abs(t.heightAt(-40, -40) - 2) < 1e-6 && t.heightAt(-40 + 6.5, -40) === 0 && t.heightAt(-40 + 3, -40) > 0 && t.heightAt(-40 + 3, -40) < 2);
+  const meshesAfter = t.renderers([0, 5, 0]).map((r) => r.mesh);
+  eq('only the chunk it touched is rebuilt', meshesAfter.map((m, k) => m !== meshesBefore[k]), [true, ...Array(15).fill(false)]);
+  t.sculpt(-40, -40, 6, 1.5, 'lower');
+  near('lower takes it down', t.heightAt(-40, -40), 0.5, 1e-6);
+  const peak = t.heightAt(-40, -40);
+  for (let k = 0; k < 20; k++) t.sculpt(-40, -40, 8, 1, 'smooth');
+  check('smooth evens out the bump', t.heightAt(-40, -40) < peak * 0.7 && t.heightAt(-40, -40) > 0, `${t.heightAt(-40, -40)}`);
+  for (let k = 0; k < 10; k++) t.sculpt(20, 20, 5, 1, 'flatten', 3);
+  near('flatten brings the ground to the level', t.heightAt(20, 20), 3, 1e-3);
+  eq('a brush off the terrain changes nothing', t.sculpt(500, 500, 4, 1, 'raise'), null);
+  const v = flat.version;
+  flat.changed();
+  eq('an edit without a region rebuilds everything', flat.editsSince(v), [[0, 0, 128, 128]]);
+  ground.detachComponent(t);
+  ground.attachComponent(terrain, 0);
+}
+
 // ---- saved and loaded
 data.ref = { asset: 'terrain-asset', index: 0 };
 const saved = serializeScene(scene, []);

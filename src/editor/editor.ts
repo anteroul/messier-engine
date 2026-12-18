@@ -31,6 +31,8 @@ import {
   Foliage,
   Terrain,
   TerrainData,
+  type SculptTool,
+  type TerrainRegion,
   ParticleSystem,
   Button,
   Toggle,
@@ -68,6 +70,7 @@ import {
   type NodeData,
   raySphere,
   raycastScene,
+  mat4,
   quat,
   sceneManager,
   vec3,
@@ -113,6 +116,20 @@ import { AssistantPanel } from './assistant/panel';
 import { EditorBridge } from './bridge';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly' | 'paint';
+
+/** What the viewport's left button does while painting or sculpting: a stroke is begin, dabs, end (its undo step). */
+interface BrushTool {
+  /** What it works on: strokes only land on this object and what's under it. */
+  owner: GameObject;
+  foliage?: Foliage;
+  terrain?: Terrain;
+  /** Its size in world meters, and the color of its circle. */
+  radius(): number;
+  color(): Vec4;
+  begin(at: Vec3): void;
+  dab(at: Vec3): void;
+  end(): void;
+}
 export type EditorView = 'scene' | 'scripts';
 /** The panels that share the dock under the viewport. */
 export type DockPanel = 'assets' | 'timeline';
@@ -205,12 +222,16 @@ export class Editor {
   screenShape = 'free';
 
   private pointerMode: PointerMode = 'none';
-  /** Painting a Foliage's density mask (its inspector's Paint): what's painted, and the brush. Null: not painting. */
-  foliagePaint: Foliage | null = null;
+  /**
+   * The brush the viewport's left button works with: painting a Foliage's density mask (its inspector's Paint) or
+   * sculpting a Terrain (its Sculpt tools). Null: neither.
+   */
+  private brush: BrushTool | null = null;
+  /** Foliage painting's brush, and terrain sculpting's. */
   readonly paintBrush = { radius: 4, strength: 0.5, erase: false };
-  /** Where the brush is over the surface (drawn as a circle), and the mask as it was when the stroke began. */
+  readonly sculptBrush: { tool: SculptTool; radius: number; strength: number } = { tool: 'raise', radius: 6, strength: 0.5 };
+  /** Where the brush is over its surface (drawn as a circle). */
   private paintAt: Vec3 | null = null;
-  private paintBefore: { mask: string; area: number[] } | null = null;
   /** What a 'drag2d' gesture moves (a HUD element, or the layout one belongs to). */
   private dragging2D: GameObject | null = null;
   private pointerStart: [number, number] = [0, 0];
@@ -360,7 +381,7 @@ export class Editor {
   private selectionChanged(): void {
     this.gizmo.hover = null;
     // Painting belongs to the Foliage that was selected.
-    if (this.foliagePaint && this.foliagePaint.gameObject !== this.selected) this.setFoliagePaint(null);
+    if (this.brush && this.brush.owner !== this.selected) this.setBrush(null);
     this.hierarchy.updateSelection();
     this.inspector.show(this.selected);
   }
@@ -803,13 +824,123 @@ export class Editor {
    * Adds a water volume to `obj`, filling its mesh's bounds (a unit box without a mesh), or removes the one it has.
    * Undoable.
    */
-  /** Starts painting `f`'s density mask with the viewport's left button, or stops (null). */
-  setFoliagePaint(f: Foliage | null): void {
-    if (this.foliagePaint === f) return;
-    this.foliagePaint = f;
+  /** The Foliage being painted, if that's what the brush does. */
+  get foliagePaint(): Foliage | null {
+    return this.brush?.foliage ?? null;
+  }
+
+  /** The Terrain being sculpted, if that's what the brush does. */
+  get terrainSculpt(): Terrain | null {
+    return this.brush?.terrain ?? null;
+  }
+
+  private setBrush(brush: BrushTool | null): void {
+    if (this.pointerMode === 'paint') this.endActiveGesture();
+    this.brush = brush;
     this.paintAt = null;
     if (this.selected) this.inspector.refresh();
   }
+
+  /** Starts painting `f`'s density mask with the viewport's left button, or stops (null). */
+  setFoliagePaint(f: Foliage | null): void {
+    if (this.foliagePaint === f) return;
+    this.setBrush(f ? this.foliageBrush(f) : null);
+  }
+
+  /** Starts sculpting `t` with the viewport's left button (with `sculptBrush`'s tool), or stops (null). */
+  setTerrainSculpt(t: Terrain | null): void {
+    if (this.terrainSculpt === t) return;
+    this.setBrush(t?.data ? this.terrainBrush(t) : null);
+  }
+
+  /** Painting a Foliage's density mask: each stroke one undo step (the mask's text before and after). */
+  private foliageBrush(f: Foliage): BrushTool {
+    let before: { mask: string; area: number[] } | null = null;
+    const b = this.paintBrush;
+    const apply = (m: { mask: string; area: number[] }) => {
+      f.mask = m.mask;
+      f.maskArea = [...m.area];
+      if (this.selected === f.gameObject) this.inspector.refresh();
+    };
+    return {
+      owner: f.gameObject,
+      foliage: f,
+      radius: () => b.radius,
+      color: () => (b.erase ? [1, 0.4, 0.3, 0.9] : [0.4, 1, 0.5, 0.9]),
+      begin: () => {
+        before = { mask: f.mask, area: [...f.maskArea] };
+      },
+      dab: (p) => f.paint(p[0], p[2], b.radius, b.strength, b.erase),
+      end: () => {
+        const was = before;
+        before = null;
+        if (!was || was.mask === f.mask) return;
+        const after = { mask: f.mask, area: [...f.maskArea] };
+        this.history.push({ label: `Paint ${f.gameObject.name}'s foliage`, undo: () => apply(was), redo: () => apply(after) });
+        if (this.selected === f.gameObject) this.inspector.refresh();
+      },
+    };
+  }
+
+  /**
+   * Sculpting a terrain: each stroke one undo step holding the heights of the rectangle it changed, before and after.
+   * The terrain's asset is written when a stroke ends (and on undo and redo).
+   */
+  private terrainBrush(t: Terrain): BrushTool {
+    const b = this.sculptBrush;
+    let before: Float32Array | null = null;
+    let touched: TerrainRegion | null = null;
+    let level = 0;
+    const local = (p: Vec3) => vec3.transformPoint(mat4.invert(t.transform.worldMatrix) ?? mat4.create(), p);
+    // The brush's radius is in world meters; the terrain's own units may be scaled.
+    const unitsPerMeter = () => {
+      const m = t.transform.worldMatrix;
+      return 1 / Math.max(1e-6, Math.hypot(m[0], m[1], m[2]));
+    };
+    return {
+      owner: t.gameObject,
+      terrain: t,
+      radius: () => b.radius,
+      color: () => (b.tool === 'lower' ? [1, 0.5, 0.3, 0.9] : b.tool === 'raise' ? [0.4, 0.8, 1, 0.9] : [0.9, 0.9, 0.5, 0.9]),
+      begin: (p) => {
+        before = t.data!.heights.slice();
+        touched = null;
+        const q = local(p);
+        level = t.heightAt(q[0], q[2]);
+      },
+      dab: (p) => {
+        const q = local(p), r = b.radius * unitsPerMeter();
+        // Raising and lowering by a share of the brush's size per dab, so big brushes build big hills about as fast.
+        const amount = b.tool === 'raise' || b.tool === 'lower' ? b.strength * r * 0.04 : b.strength * 0.5;
+        const region = t.sculpt(q[0], q[2], r, amount, b.tool, level);
+        if (!region) return;
+        touched = touched ? [Math.min(touched[0], region[0]), Math.min(touched[1], region[1]), Math.max(touched[2], region[2]), Math.max(touched[3], region[3])] : region;
+      },
+      end: () => {
+        const was = before, rect = touched, data = t.data;
+        before = touched = null;
+        if (!was || !rect || !data) return;
+        const [i0, j0, i1, j1] = rect, row = data.points, width = i1 - i0 + 1;
+        // Only the rectangle the stroke changed is kept, before and after.
+        const slice = (from: Float32Array) => {
+          const out = new Float32Array(width * (j1 - j0 + 1));
+          for (let j = j0; j <= j1; j++) out.set(from.subarray(j * row + i0, j * row + i1 + 1), (j - j0) * width);
+          return out;
+        };
+        const old = slice(was), now = slice(data.heights);
+        const apply = (heights: Float32Array) => {
+          for (let j = j0; j <= j1; j++) data.heights.set(heights.subarray((j - j0) * width, (j - j0 + 1) * width), j * row + i0);
+          data.changed(rect);
+          this.project.writeTerrain(data);
+          if (this.selected === t.gameObject) this.inspector.refresh();
+        };
+        this.project.writeTerrain(data);
+        this.history.push({ label: `Sculpt ${t.gameObject.name}`, undo: () => apply(old), redo: () => apply(now) });
+        if (this.selected === t.gameObject) this.inspector.refresh();
+      },
+    };
+  }
+
 
   /** Empties `f`'s density mask (copies everywhere again), as an undo step. */
   clearFoliageMask(f: Foliage): void {
@@ -824,38 +955,19 @@ export class Editor {
     this.history.push({ label: `Clear ${f.gameObject.name}'s foliage mask`, undo: () => apply(before), redo: () => apply({ mask: '', area: [0, 0, 0, 0] }) });
   }
 
-  /** Where the viewport point (x, y) lands on the painted Foliage's surface (its object and what's under it), or null. */
+  /** Where the viewport point (x, y) lands on the brush's surface (its owner and what's under it), or null. */
   private paintPoint(x: number, y: number): Vec3 | null {
-    const f = this.foliagePaint;
-    if (!f) return null;
-    const ray = this.rayAt(x, y);
-    const hit = raycastScene(this.scene, ray);
-    if (!hit || (hit.object !== f.gameObject && !f.gameObject.isAncestorOf(hit.object))) return null;
+    const owner = this.brush?.owner;
+    if (!owner) return null;
+    const hit = raycastScene(this.scene, this.rayAt(x, y));
+    if (!hit || (hit.object !== owner && !owner.isAncestorOf(hit.object))) return null;
     return hit.point;
   }
 
   /** One dab of the brush at the viewport point (x, y). */
   private paintDab(x: number, y: number): void {
     const p = (this.paintAt = this.paintPoint(x, y));
-    const f = this.foliagePaint;
-    if (!p || !f) return;
-    const b = this.paintBrush;
-    f.paint(p[0], p[2], b.radius, b.strength, b.erase);
-  }
-
-  /** The stroke that just ended, as an undo step (when it changed anything). */
-  private endPaintStroke(): void {
-    const f = this.foliagePaint, before = this.paintBefore;
-    this.paintBefore = null;
-    if (!f || !before || before.mask === f.mask) return;
-    const after = { mask: f.mask, area: [...f.maskArea] };
-    const apply = (m: { mask: string; area: number[] }) => {
-      f.mask = m.mask;
-      f.maskArea = [...m.area];
-      if (this.selected === f.gameObject) this.inspector.refresh();
-    };
-    this.history.push({ label: `Paint ${f.gameObject.name}'s foliage`, undo: () => apply(before), redo: () => apply(after) });
-    if (this.selected === f.gameObject) this.inspector.refresh();
+    if (p && this.brush) this.brush.dab(p);
   }
 
   setFoliage(obj: GameObject, on: boolean): void {
@@ -2001,10 +2113,10 @@ export class Editor {
     const overlay = this.engine.overlay;
     const vh = this.ui.canvas.clientHeight;
     // The foliage brush: where it paints, and how far.
-    if (this.foliagePaint && this.paintAt) {
-      const color: Vec4 = this.paintBrush.erase ? [1, 0.4, 0.3, 0.9] : [0.4, 1, 0.5, 0.9];
-      overlay.circle(this.paintAt, [0, 1, 0], this.paintBrush.radius, color, 2, true);
-      overlay.circle(this.paintAt, [0, 1, 0], this.paintBrush.radius * 0.5, [color[0], color[1], color[2], 0.4], 1, true);
+    if (this.brush && this.paintAt) {
+      const color = this.brush.color(), radius = this.brush.radius();
+      overlay.circle(this.paintAt, [0, 1, 0], radius, color, 2, true);
+      overlay.circle(this.paintAt, [0, 1, 0], radius * 0.5, [color[0], color[1], color[2], 0.4], 1, true);
     }
     if (this.showHelpers) {
       for (const o of this.visibleHelpers()) {
@@ -2225,7 +2337,7 @@ export class Editor {
       this.commitTransformEdit(this.dragging2D);
       this.dragging2D = null;
     } else if (this.pointerMode === 'paint') {
-      this.endPaintStroke();
+      this.brush?.end();
     }
     this.pointerMode = 'none';
   }
@@ -2262,11 +2374,14 @@ export class Editor {
       }
       if (this.engine.viewObject) return; // looking through a scene camera: no navigation or picking
       // Painting foliage takes the left button (Alt still orbits, Shift still pans).
-      if (e.button === 0 && !e.altKey && !e.shiftKey && this.foliagePaint && !this.engine.playing) {
-        this.pointerMode = 'paint';
-        this.paintBefore = { mask: this.foliagePaint.mask, area: [...this.foliagePaint.maskArea] };
-        this.paintDab(x, y);
-        return;
+      if (e.button === 0 && !e.altKey && !e.shiftKey && this.brush && !this.engine.playing) {
+        const p = this.paintPoint(x, y);
+        if (p) {
+          this.pointerMode = 'paint';
+          this.brush.begin(p);
+          this.paintDab(x, y);
+          return;
+        }
       }
       if (e.button === 0 && !e.altKey) {
         const handle = this.pickGizmo(x, y);
@@ -2305,7 +2420,7 @@ export class Editor {
           canvas.style.cursor = 'crosshair';
           break;
         case 'none': {
-          if (this.foliagePaint && !this.engine.viewObject && !this.view2D) {
+          if (this.brush && !this.engine.viewObject && !this.view2D) {
             this.paintAt = this.paintPoint(x, y);
             canvas.style.cursor = this.paintAt ? 'crosshair' : '';
             break;
@@ -2504,7 +2619,7 @@ export class Editor {
         case 'Backspace': this.deleteSelected(); break;
         case 'Escape':
           if (!this.ui.help.hidden) this.ui.help.hidden = true;
-          else if (this.foliagePaint) this.setFoliagePaint(null);
+          else if (this.brush) this.setBrush(null);
           else this.select(null);
           break;
         case 'Slash':

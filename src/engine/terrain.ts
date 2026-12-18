@@ -32,10 +32,21 @@ const HEADER_BYTES = 16;
 /** Settings saved with a scene (the data is saved as a ref, `data`). Keep in sync with clone(). */
 export const TERRAIN_FIELDS = ['size', 'textureScale'] as const;
 
+/** Grid points edited: the rectangle from (i0, j0) to (i1, j1), inclusive. */
+export type TerrainRegion = [i0: number, j0: number, i1: number, j1: number];
+
+/** Sculpting tools: raise or lower the ground, smooth it, or flatten it toward a height. */
+export type SculptTool = 'raise' | 'lower' | 'smooth' | 'flatten';
+export const SCULPT_TOOLS: readonly SculptTool[] = ['raise', 'lower', 'smooth', 'flatten'];
+
+/** Edits a TerrainData remembers, so a terrain that missed a few rebuilds only the chunks they touched. */
+const EDIT_LOG = 64;
+
 /** A terrain's heights: (resolution + 1)² of them in meters, row by row along x, rows along z. */
 export class TerrainData {
   /** Bumped by every edit (which callers make through `heights` and then `changed()`). */
   version = 0;
+  private readonly _edits: { version: number; region: TerrainRegion }[] = [];
   /** Set when the data comes from (or is saved as) a project asset. */
   ref?: ResourceRef;
 
@@ -59,9 +70,22 @@ export class TerrainData {
     return this.heights[Math.min(n, Math.max(0, j)) * (n + 1) + Math.min(n, Math.max(0, i))];
   }
 
-  /** Call after editing `heights`: drawing, collisions and everything else built from them update. */
-  changed(): void {
+  /**
+   * Call after editing `heights`: drawing, collisions and everything else built from them update. `region` (the grid
+   * points edited) lets the drawing rebuild only the chunks it touches; without it, everything is.
+   */
+  changed(region?: TerrainRegion): void {
     this.version++;
+    this._edits.push({ version: this.version, region: region ?? [0, 0, this.resolution, this.resolution] });
+    if (this._edits.length > EDIT_LOG) this._edits.shift();
+  }
+
+  /** The regions edited after `version`, or null when they're too long ago to know (treat it as everything). */
+  editsSince(version: number): TerrainRegion[] | null {
+    if (version === this.version) return [];
+    const first = this._edits[0];
+    if (!first || first.version > version + 1) return null;
+    return this._edits.filter((e) => e.version > version).map((e) => e.region);
   }
 
   /** The lowest and highest heights. */
@@ -102,6 +126,15 @@ export function decodeTerrain(bytes: Uint8Array, name: string): TerrainData {
   return new TerrainData(name, resolution, heights);
 }
 
+const dataIds = new WeakMap<TerrainData, number>();
+let nextDataId = 1;
+/** A small id per TerrainData object (another object is other heights, whatever its version). */
+function dataId(d: TerrainData): number {
+  let id = dataIds.get(d);
+  if (!id) dataIds.set(d, (id = nextDataId++));
+  return id;
+}
+
 /** One chunk's renderer at the detail it draws with now. */
 interface Chunk {
   holder: GameObject;
@@ -122,6 +155,8 @@ export class Terrain extends Component {
   private _surface: MeshRenderer[] = [];
   private readonly _meshes = new Map<string, Mesh>();
   private _built = '';
+  /** The data's version the cached meshes were made for. */
+  private _seen = -1;
   private _placed = -1;
   private _defaultMaterial: Material | null = null;
 
@@ -260,10 +295,64 @@ export class Terrain extends Component {
     return mesh;
   }
 
+  /**
+   * Sculpts the heights around local (x, z) with a soft round brush of `radius` meters: `raise` and `lower` move them
+   * by up to `amount` meters at the center, `smooth` and `flatten` (toward `level`) move them by up to the share
+   * `amount` (0…1) of the way. Returns the grid points changed (null: none), already reported to `data.changed()`.
+   */
+  sculpt(x: number, z: number, radius: number, amount: number, tool: SculptTool, level = 0): TerrainRegion | null {
+    const d = this.data;
+    if (!d || radius <= 0) return null;
+    const n = d.resolution, cell = this.size / n, half = this.size / 2;
+    const i0 = Math.max(0, Math.floor((x - radius + half) / cell)), i1 = Math.min(n, Math.ceil((x + radius + half) / cell));
+    const j0 = Math.max(0, Math.floor((z - radius + half) / cell)), j1 = Math.min(n, Math.ceil((z + radius + half) / cell));
+    if (i0 > i1 || j0 > j1) return null;
+    // Smoothing reads the heights as they were before this dab.
+    const before = tool === 'smooth' ? d.heights.slice() : null;
+    let changed = false;
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const r = Math.hypot(-half + i * cell - x, -half + j * cell - z) / radius;
+        if (r >= 1) continue;
+        const k = (1 - r * r) * (1 - r * r);
+        const at = j * (n + 1) + i, h = d.heights[at];
+        let next = h;
+        if (tool === 'raise') next = h + amount * k;
+        else if (tool === 'lower') next = h - amount * k;
+        else if (tool === 'flatten') next = h + (level - h) * Math.min(1, amount) * k;
+        else {
+          const b = before!, row = n + 1;
+          const avg = (b[j * row + Math.max(0, i - 1)] + b[j * row + Math.min(n, i + 1)] + b[Math.max(0, j - 1) * row + i] + b[Math.min(n, j + 1) * row + i]) / 4;
+          next = h + (avg - h) * Math.min(1, amount) * k;
+        }
+        if (next !== h) {
+          d.heights[at] = next;
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return null;
+    const region: TerrainRegion = [i0, j0, i1, j1];
+    d.changed(region);
+    return region;
+  }
+
   /** Makes the chunk objects (and drops cached meshes) when the data, size or texture scale changed; places them. */
   private sync(): void {
     const d = this.data!;
-    const built = `${d.resolution}:${d.version}:${this.size}:${this.textureScale}`;
+    const built = `${dataId(d)}:${d.resolution}:${this.size}:${this.textureScale}`;
+    if (built === this._built && d.version !== this._seen) {
+      // Only the chunks an edit touched (and their neighbours, whose edge normals read across) are made again.
+      const edits = d.editsSince(this._seen);
+      for (const [key, mesh] of this._meshes) {
+        const [cx, cz] = key.split(',').map(Number);
+        const a0 = cx * TERRAIN_CHUNK - 1, a1 = (cx + 1) * TERRAIN_CHUNK + 1, b0 = cz * TERRAIN_CHUNK - 1, b1 = (cz + 1) * TERRAIN_CHUNK + 1;
+        if (edits && !edits.some(([i0, j0, i1, j1]) => i1 >= a0 && i0 <= a1 && j1 >= b0 && j0 <= b1)) continue;
+        mesh.destroy();
+        this._meshes.delete(key);
+      }
+      this._seen = d.version;
+    }
     if (built !== this._built) {
       for (const m of this._meshes.values()) m.destroy();
       this._meshes.clear();
@@ -277,6 +366,7 @@ export class Terrain extends Component {
         this._surface = Array.from({ length: count }, make);
       }
       this._built = built;
+      this._seen = d.version;
       this._placed = -1;
     }
     // The chunk objects follow this one's world transform (they aren't in the scene, so they have no parent).

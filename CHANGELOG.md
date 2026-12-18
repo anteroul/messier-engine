@@ -15,7 +15,9 @@ Add a line under **Unreleased** with every user-visible change.
 - Terrain: **＋ Add → Terrain** makes a heightfield ground (its heights a new `.terrain` asset), colored by its object's
   material and drawn in chunks that get coarser with distance. A static Rigid Body with the new *terrain* shape makes
   it solid; clicks and ray casts hit it, navmesh bakes walk on it, and Foliage on it (or a parent) grows over it. The
-  `set_terrain` agent tool sets its size and texture scale. Sculpting and painting come next.
+  `set_terrain` agent tool sets its size and texture scale.
+- Terrain sculpting: the Terrain section's **Raise**, **Lower**, **Smooth** and **Flatten** tools shape it with a brush
+  dragged over it in the viewport, one undo step per stroke; its `.terrain` asset is saved as you go.
 
 ### Added
 
