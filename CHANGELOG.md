@@ -25,6 +25,11 @@ Add a line under **Unreleased** with every user-visible change.
 - Lanternfall's valley is a terrain now (heights and four painted layers in one `.terrain` asset, with a collider), and
   its benchmark flight passes low through the grass.
 
+### Changed
+
+- Terrain chunks changing their level of detail no longer make the renderer regroup every draw: on the Lanternfall
+  benchmark about 500–560 fps instead of 450, with the slowest 1% of frames about 20% faster.
+
 ### Added
 
 - Foliage: a **Foliage** component (**+ Add… → Foliage** on an object, or the `set_foliage` agent tool) scatters copies of a

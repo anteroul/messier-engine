@@ -78,6 +78,8 @@ export class DrawList {
   culled = 0;
   /** Times the groups were made again (the renderers or how they look changed). */
   regroups = 0;
+  /** Times a renderer's new mesh was swapped into its groups instead (a terrain chunk changing its level of detail). */
+  meshSwaps = 0;
   /** The distinct materials of the batches (the ones that need their uniforms uploaded). */
   readonly materials = new Set<Material>();
   /**
@@ -105,6 +107,10 @@ export class DrawList {
   private mainGroups: Group[] = [];
   private shadowGroups: Group[] = [];
   private blendedIndices: number[] = [];
+  /** Per renderer, its main and shadow group (null: none), and how many renderers use each mesh. */
+  private mainGroupOf: (Group | null)[] = [];
+  private shadowGroupOf: (Group | null)[] = [];
+  private readonly meshUsers = new Map<Mesh, number>();
 
   // ---- slots
   private readonly slotOf = new Map<MeshRenderer, number>();
@@ -199,9 +205,28 @@ export class DrawList {
     for (let i = 0; i < renderers.length; i++) {
       const r = renderers[i];
       const m = r.material!;
-      if (r !== this.renderers[i] || r.mesh !== this.meshes[i] || m !== this.materialsOf[i] || r.castShadows !== this.casts[i]) return false;
+      if (r !== this.renderers[i] || m !== this.materialsOf[i] || r.castShadows !== this.casts[i]) return false;
+      if (r.mesh !== this.meshes[i] && !this.swapMesh(i, r.mesh!)) return false;
     }
     for (const [m, copy] of this.snapshots) if (!materialsEqual(m, copy)) return false;
+    return true;
+  }
+
+  /**
+   * Puts renderer `i`'s new mesh into its groups in place, when nothing else changes by it: the renderer is alone in
+   * its groups and in using its old mesh, and no other renderer uses the new one (a terrain chunk changing its level
+   * of detail, every frame or two while the camera moves). Returns false when the groups must be made again.
+   */
+  private swapMesh(i: number, mesh: Mesh): boolean {
+    const old = this.meshes[i];
+    const main = this.mainGroupOf[i], shadow = this.shadowGroupOf[i];
+    if (this.meshUsers.get(old) !== 1 || this.meshUsers.has(mesh) || (main && main.members.length !== 1) || (shadow && shadow.members.length !== 1)) return false;
+    if (main) main.mesh = mesh;
+    if (shadow) shadow.mesh = mesh;
+    this.meshes[i] = mesh;
+    this.meshUsers.delete(old);
+    this.meshUsers.set(mesh, 1);
+    this.meshSwaps++;
     return true;
   }
 
@@ -233,7 +258,7 @@ export class DrawList {
     }
 
     const byKey = new Map<Mesh, Map<Material | null, Group>>();
-    const group = (list: Group[], mesh: Mesh, key: Material | null, material: Material, i: number) => {
+    const group = (list: Group[], mesh: Mesh, key: Material | null, material: Material, i: number): Group => {
       let forMesh = byKey.get(mesh);
       if (!forMesh) byKey.set(mesh, (forMesh = new Map()));
       let g = forMesh.get(key);
@@ -242,12 +267,17 @@ export class DrawList {
         list.push(g);
       }
       g.members.push(i);
+      return g;
     };
     this.mainGroups = [];
     this.blendedIndices = [];
+    this.mainGroupOf = new Array(n).fill(null);
+    this.shadowGroupOf = new Array(n).fill(null);
+    this.meshUsers.clear();
     for (let i = 0; i < n; i++) {
+      this.meshUsers.set(this.meshes[i], (this.meshUsers.get(this.meshes[i]) ?? 0) + 1);
       const m = this.canonical[i];
-      if (m.blend === 'opaque') group(this.mainGroups, this.meshes[i], m, m, i);
+      if (m.blend === 'opaque') this.mainGroupOf[i] = group(this.mainGroups, this.meshes[i], m, m, i);
       else this.blendedIndices.push(i);
     }
     byKey.clear();
@@ -255,7 +285,7 @@ export class DrawList {
     for (let i = 0; i < n; i++) {
       const m = this.canonical[i];
       if (!this.casts[i] || m.blend !== 'opaque') continue;
-      group(this.shadowGroups, this.meshes[i], m.alphaCutoff > 0 ? m : null, m, i);
+      this.shadowGroupOf[i] = group(this.shadowGroups, this.meshes[i], m.alphaCutoff > 0 ? m : null, m, i);
     }
 
     // Slots: renderers that are gone give theirs back, new ones take free ones first.

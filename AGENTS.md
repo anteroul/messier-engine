@@ -460,7 +460,9 @@ Engine.step(dt)                         src/engine/engine.ts
   point/spot layers). The *groups* (same mesh and a material that looks the same, `materialsEqual()` found through
   `materialHash()`; `MeshRenderer.clone()` copies the material, so duplicates rarely share one object; shadow groups
   ignore the material unless it's alpha tested) are kept between frames and made again only when the renderer list, a
-  mesh, a material (compared with a copy taken when they were made) or `castShadows` changes (`regroups` counts it).
+  mesh, a material (compared with a copy taken when they were made) or `castShadows` changes (`regroups` counts it),
+  except a new mesh on a renderer that was alone in its groups and with its old mesh, when no one else uses the new
+  one (a terrain chunk changing level): `swapMesh()` puts it into the groups in place (`meshSwaps`).
   Each frame a view's batches are its groups' members in view, their slots side by side in `instances`, and a batch
   is one `drawIndexed` whose first instance is its offset there: the shaders read `objects[instances[instance_index]]`.
   Batches keep the order of their groups' first renderer. `renderer.frustumCulling` turns the culling off;
