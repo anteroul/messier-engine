@@ -318,6 +318,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       f('windStrength', 'number', 'How far the wind sways a point 1 m above the mesh origin, in meters (0: still)', positive),
       f('windSpeed', 'number', 'Sways per second', positive),
       f('windDirection', 'number', 'Degrees about the vertical: 0 blows toward +X, 90 toward -Z'),
+      f('lodSource', 'string', "Path to an object with a simpler mesh drawn instead past lodDistance ('' for none)"),
+      f('lodDistance', 'number', 'Distance from the camera past which copies draw the LOD mesh', positive),
     ],
     get: (o) => o.getComponent(Foliage),
     create: () => new Foliage(),

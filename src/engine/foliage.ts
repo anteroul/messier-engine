@@ -20,11 +20,11 @@ import type { Mesh } from './mesh';
 /** Settings saved with a scene. Keep in sync with clone(). */
 export const FOLIAGE_FIELDS = [
   'source', 'density', 'seed', 'scaleMin', 'scaleMax', 'alignToNormal', 'maxSlope', 'minHeight', 'maxHeight', 'fadeStart', 'fadeEnd', 'castShadows',
-  'windStrength', 'windSpeed', 'windDirection',
+  'windStrength', 'windSpeed', 'windDirection', 'lodSource', 'lodDistance',
 ] as const;
 
 /** The settings that decide where instances go (the rest, fade, shadows and wind, apply when they're drawn). */
-const SCATTER_FIELDS = ['source', 'density', 'seed', 'scaleMin', 'scaleMax', 'alignToNormal', 'maxSlope', 'minHeight', 'maxHeight'] as const;
+const SCATTER_FIELDS = ['source', 'lodSource', 'density', 'seed', 'scaleMin', 'scaleMax', 'alignToNormal', 'maxSlope', 'minHeight', 'maxHeight'] as const;
 
 /** Floats per instance: world position, scale, then the rotation quaternion. */
 export const FOLIAGE_INSTANCE_FLOATS = 8;
@@ -80,6 +80,10 @@ export class Foliage extends Component {
   windSpeed = 0.6;
   /** Degrees about the vertical: 0 blows toward +X, 90 toward −Z. */
   windDirection = 0;
+  /** Path to an object with a simpler mesh (and its material) drawn instead past `lodDistance` ('' for none). */
+  lodSource = '';
+  /** Meters from the camera past which copies draw the LOD mesh, in every view (shadows switch with the camera's). */
+  lodDistance = 40;
 
   private _scatter: FoliageInstances | null = null;
 
@@ -99,12 +103,19 @@ export class Foliage extends Component {
     return src?.mesh && src.material && !src.mesh.skin ? { mesh: src.mesh, material: src.material } : null;
   }
 
+  /** The far level's mesh and material, or null when there's none (`lodSource` empty, missing or without a mesh). */
+  lodLook(): { mesh: Mesh; material: Material } | null {
+    const src = this.lodSource ? resolvePath(this.gameObject, this.lodSource) : null;
+    return src?.mesh && src.material && !src.mesh.skin ? { mesh: src.mesh, material: src.material } : null;
+  }
+
   /** The renderers scattered over: this object's and its descendants' that are active, outside the source's subtree. */
   surface(): MeshRenderer[] {
     const src = this.sourceObject();
+    const lod = this.lodSource ? resolvePath(this.gameObject, this.lodSource) : null;
     const out: MeshRenderer[] = [];
     this.gameObject.traverse((o) => {
-      if (o === src || !o.activeInHierarchy) return true;
+      if (o === src || o === lod || !o.activeInHierarchy) return true;
       const r = o.getComponent(MeshRenderer);
       if (r?.mesh) out.push(r);
     });
@@ -255,22 +266,34 @@ export function fadeAmount(distance: number, start: number, end: number): number
 /**
  * The CPU reference of the cull pass: the instances (`data`, `count`) whose bounding sphere is inside `planes` (24
  * floats, frustumPlanes()) and that the fade keeps at their distance from `eye`. `center` and `radius` are the mesh's
- * bounding sphere in its own space.
+ * bounding sphere in its own space. With `far`, the ones farther than `lodDistance` go there instead (the LOD level).
  */
-export function cullFoliage(data: Float32Array, count: number, planes: Float32Array, eye: Readonly<Vec3>, fadeStart: number, fadeEnd: number, center: Readonly<Vec3>, radius: number): number[] {
+export function cullFoliage(
+  data: Float32Array,
+  count: number,
+  planes: Float32Array,
+  eye: Readonly<Vec3>,
+  fadeStart: number,
+  fadeEnd: number,
+  center: Readonly<Vec3>,
+  radius: number,
+  far: number[] | null = null,
+  lodDistance = Infinity,
+): number[] {
   const out: number[] = [];
   for (let i = 0; i < count; i++) {
     const o = i * FOLIAGE_INSTANCE_FLOATS;
     const s = data[o + 3];
     const c = quat.rotateVec3([data[o + 4], data[o + 5], data[o + 6], data[o + 7]], [center[0] * s, center[1] * s, center[2] * s]);
     const x = data[o] + c[0], y = data[o + 1] + c[1], z = data[o + 2] + c[2], r = radius * s;
-    if (fadeAmount(Math.hypot(x - eye[0], y - eye[1], z - eye[2]), fadeStart, fadeEnd) > fadeThreshold(i)) continue;
+    const d = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
+    if (fadeAmount(d, fadeStart, fadeEnd) > fadeThreshold(i)) continue;
     let inside = true;
     for (let p = 0; p < 24 && inside; p += 4) {
       const a = planes[p], b = planes[p + 1], cc = planes[p + 2];
       if (a * x + b * y + cc * z + planes[p + 3] < -r * Math.hypot(a, b, cc)) inside = false;
     }
-    if (inside) out.push(i);
+    if (inside) (far && d > lodDistance ? far : out).push(i);
   }
   return out;
 }

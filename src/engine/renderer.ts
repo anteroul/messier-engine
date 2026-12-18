@@ -95,6 +95,13 @@ export interface RenderOptions {
   target?: GPUTexture | null;
 }
 
+/** One Foliage this frame: what to draw, and per view the bind groups of its near and LOD levels. */
+interface FoliageFrame {
+  draw: FoliageDraw;
+  near: GPUBindGroup[];
+  far: GPUBindGroup[] | null;
+}
+
 export interface RenderStats {
   /** Draw calls of the main and overlay passes (a batch of instances is one). */
   drawCalls: number;
@@ -240,8 +247,10 @@ export class Renderer {
   private readonly environment: EnvironmentMaps;
   private readonly particles: ParticleRenderer;
   private readonly foliage: FoliageRenderer;
-  /** This frame's foliage, with an object bind group per view (its region of the foliage's objects). */
-  private foliageDraws: { draw: FoliageDraw; groups: GPUBindGroup[] }[] = [];
+  /** This frame's foliage, with object bind groups per view (its region of the foliage's objects). */
+  private foliageDraws: FoliageFrame[] = [];
+  /** Backward instance lists by length, for LOD levels (FoliageRenderer fills them from a region's end). */
+  private readonly reversedLists = new Map<number, GPUBuffer>();
   /** 0, 1, 2…: the instance list foliage draws with (its objects are already in drawing order). */
   private identityBuffer: GPUBuffer | null = null;
   private identityCapacity = 0;
@@ -1577,10 +1586,13 @@ export class Renderer {
     }
   }
 
-  /** One Foliage's instances in view `view`: its region of objects bound as group `objectSlot`, drawn indirectly. */
+  /**
+   * One Foliage's instances in view `view`, drawn indirectly: the near level through `near[view]` (its region of
+   * objects, bound as group `objectSlot`), the LOD level through `far[view]` (the same region, read from its end).
+   */
   private drawFoliage(
     pass: GPURenderPassEncoder,
-    f: { draw: FoliageDraw; groups: GPUBindGroup[] },
+    f: FoliageFrame,
     view: number,
     kind: MeshPass,
     objectSlot: number,
@@ -1588,21 +1600,26 @@ export class Renderer {
     target: RenderTarget,
   ): void {
     const d = f.draw;
-    const key = meshVariantKey(kind, d.material, d.mesh, target);
-    pass.setPipeline(this.meshPipelines.get(key));
-    if (kind === 'main') pass.setBindGroup(1, materialGroups.get(d.material)!);
-    else if (key.alphaTest) pass.setBindGroup(2, materialGroups.get(d.material)!);
-    pass.setBindGroup(objectSlot, f.groups[view]);
-    const gpu = d.mesh.gpu!;
-    pass.setVertexBuffer(0, gpu.vertexBuffer);
-    pass.setIndexBuffer(gpu.indexBuffer, 'uint32');
-    pass.drawIndexedIndirect(d.args, view * 20);
-    this.stats.drawCalls++;
+    const level = (mesh: Mesh, material: Material, group: GPUBindGroup, offset: number) => {
+      const key = meshVariantKey(kind, material, mesh, target);
+      pass.setPipeline(this.meshPipelines.get(key));
+      if (kind === 'main') pass.setBindGroup(1, materialGroups.get(material)!);
+      else if (key.alphaTest) pass.setBindGroup(2, materialGroups.get(material)!);
+      pass.setBindGroup(objectSlot, group);
+      const gpu = mesh.gpu!;
+      pass.setVertexBuffer(0, gpu.vertexBuffer);
+      pass.setIndexBuffer(gpu.indexBuffer, 'uint32');
+      pass.drawIndexedIndirect(d.args, offset);
+      this.stats.drawCalls++;
+    };
+    level(d.mesh, d.material, f.near[view], view * 40);
+    if (d.lod && f.far) level(d.lod.mesh, d.lod.material, f.far[view], view * 40 + 20);
   }
 
   /**
-   * The frame's foliage (FoliageRenderer.prepare): culled for the camera and, for casters, the cascades; the meshes and
-   * materials it draws with, and a bind group per view over its region of objects and the identity instance list.
+   * The frame's foliage (FoliageRenderer.prepare): culled for the camera and, for casters, the shadow views; the meshes
+   * and materials it draws with, and bind groups per view over its region of objects: the near level's with the
+   * identity instance list, the LOD level's with that list backwards (its copies fill the region from the end).
    */
   private prepareFoliage(
     scene: Scene,
@@ -1622,26 +1639,53 @@ export class Renderer {
       this.identityBuffer = this.device.createBuffer({ label: 'foliage instances', size: this.identityCapacity * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       this.device.queue.writeBuffer(this.identityBuffer, 0, Uint32Array.from({ length: this.identityCapacity }, (_, i) => i));
     }
-    this.foliageDraws = draws.map((d) => {
-      this.ensureMesh(d.mesh);
-      if (!materialGroups.has(d.material)) materialGroups.set(d.material, this.prepareMaterial(d.material));
-      this.stats.foliage += d.count;
-      const groups = Array.from({ length: d.views }, (_, v) => {
-        const region = d.region(v);
-        return this.device.createBindGroup({
-          label: 'foliage objects',
-          layout: this.objectLayout,
-          entries: [
-            { binding: 0, resource: { buffer: d.objects, offset: region.first * OBJECT_SIZE, size: region.slots * OBJECT_SIZE } },
-            { binding: 1, resource: { buffer: this.jointBuffer! } },
-            { binding: 2, resource: { buffer: this.morphDeltaBuffer! } },
-            { binding: 3, resource: { buffer: this.morphWeightBuffer! } },
-            { binding: 4, resource: { buffer: this.identityBuffer!, size: region.slots * 4 } },
-          ],
-        });
+    const used = new Set<number>();
+    const group = (d: FoliageDraw, v: number, list: GPUBuffer) => {
+      const region = d.region(v);
+      return this.device.createBindGroup({
+        label: 'foliage objects',
+        layout: this.objectLayout,
+        entries: [
+          { binding: 0, resource: { buffer: d.objects, offset: region.first * OBJECT_SIZE, size: region.slots * OBJECT_SIZE } },
+          { binding: 1, resource: { buffer: this.jointBuffer! } },
+          { binding: 2, resource: { buffer: this.morphDeltaBuffer! } },
+          { binding: 3, resource: { buffer: this.morphWeightBuffer! } },
+          { binding: 4, resource: { buffer: list, size: region.slots * 4 } },
+        ],
       });
-      return { draw: d, groups };
+    };
+    this.foliageDraws = draws.map((d) => {
+      this.stats.foliage += d.count;
+      for (const level of [d, d.lod]) {
+        if (!level) continue;
+        this.ensureMesh(level.mesh);
+        if (!materialGroups.has(level.material)) materialGroups.set(level.material, this.prepareMaterial(level.material));
+      }
+      const near = Array.from({ length: d.views }, (_, v) => group(d, v, this.identityBuffer!));
+      const far = d.lod ? Array.from({ length: d.views }, (_, v) => {
+        const n = d.region(v).slots;
+        used.add(n);
+        return group(d, v, this.reversedList(n));
+      }) : null;
+      return { draw: d, near, far };
     });
+    // Backward lists of sizes no region has any more go.
+    for (const [n, buffer] of this.reversedLists) {
+      if (used.has(n)) continue;
+      buffer.destroy();
+      this.reversedLists.delete(n);
+    }
+  }
+
+  /** n − 1, n − 2, … 0: the instance list of a LOD level that fills an n-slot region from its end. */
+  private reversedList(n: number): GPUBuffer {
+    let buffer = this.reversedLists.get(n);
+    if (!buffer) {
+      buffer = this.device.createBuffer({ label: 'foliage far instances', size: n * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      this.device.queue.writeBuffer(buffer, 0, Uint32Array.from({ length: n }, (_, i) => n - 1 - i));
+      this.reversedLists.set(n, buffer);
+    }
+    return buffer;
   }
 
   /** The main pass, as linear radiance: opaque meshes, the sky behind them, then blended meshes back to front. */

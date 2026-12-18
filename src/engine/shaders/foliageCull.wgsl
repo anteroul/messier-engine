@@ -2,7 +2,8 @@
 // views (the camera, then, when it casts shadows, the cascades and the point/spot shadow layers) and writes each view's
 // survivors as Objects, the mesh pipelines' instance data, into that view's region, counting them in its indirect draw
 // arguments. The camera's and the cascades' regions hold `counts.z` slots each, the point/spot layers' (which only reach
-// as far as their light) `counts.w`, starting at `locals.y`. Standalone:
+// as far as their light) `counts.w`, starting at `locals.y`. Copies farther from the camera than `fade.z` are the LOD
+// level's: a region fills with the near ones from its start and the far ones from its end, each with its own arguments. Standalone:
 // `Object` mirrors meshData.wgsl's.
 
 struct Object {
@@ -17,7 +18,7 @@ struct Params {
   planes: array<vec4f, 102>,
   // xyz = the camera, whose distance the fade goes by in every view.
   eye: vec4f,
-  // x = fade start, y = fade end.
+  // x = fade start, y = fade end, z = the LOD distance (huge without a LOD level).
   fade: vec4f,
   // The mesh's bounding sphere in its own space: xyz = center, w = radius.
   bounds: vec4f,
@@ -41,8 +42,11 @@ fn region(v: u32) -> vec2u {
 // Two vec4s per instance: world position and scale, then the rotation quaternion.
 @group(0) @binding(1) var<storage, read> instances: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> objects: array<Object>;
-// Five per view: drawIndexedIndirect's index count, instance count, first index, base vertex, first instance.
+// Per view, two drawIndexedIndirect arguments of five (index count, instance count, first index, base vertex, first
+// instance): the near level's, then the far level's. After all the views' (at 10 × MAX_VIEWS), a count per view of the
+// slots taken, which keeps near + far within the region.
 @group(0) @binding(3) var<storage, read_write> args: array<atomic<u32>>;
+const MAX_VIEWS = 17u;
 
 // foliage.ts's hash2() and fadeThreshold().
 fn hash2(a: u32, b: u32) -> u32 {
@@ -98,19 +102,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (!inside) {
       continue;
     }
-    let slot = atomicAdd(&args[v * 5u + 1u], 1u);
     let r = region(v);
-    if (slot < r.y) {
+    // A slot in the region first, then a place in this level's list: near from the start, far from the end.
+    if (atomicAdd(&args[MAX_VIEWS * 10u + v], 1u) >= r.y) {
+      continue;
+    }
+    if (d > params.fade.z) {
+      let slot = atomicAdd(&args[v * 10u + 6u], 1u);
+      objects[r.x + r.y - 1u - slot] = o;
+    } else {
+      let slot = atomicAdd(&args[v * 10u + 1u], 1u);
       objects[r.x + slot] = o;
     }
-  }
-}
-
-// After main: a view whose region filled up draws only what's in it.
-@compute @workgroup_size(1)
-fn clampCounts() {
-  for (var v = 0u; v < params.counts.y; v++) {
-    let n = atomicLoad(&args[v * 5u + 1u]);
-    atomicStore(&args[v * 5u + 1u], min(n, region(v).y));
   }
 }

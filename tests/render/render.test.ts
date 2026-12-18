@@ -2203,6 +2203,30 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   foliage.windStrength = 0;
   check('wind sways foliage over time; still foliage stays put', !windErr && still === 0 && windy > 1000, windErr?.message ?? `${still} / ${windy} bytes changed`);
 
+  // LOD: past lodDistance the copies draw a second, red mesh, from the end of the camera's region.
+  const low = ground.add(new GameObject('Tuft Low'));
+  low.mesh = createCube(0.25);
+  low.material = new Material('tuft low', { baseColor: [0.9, 0.05, 0.05, 1], roughness: 1 });
+  low.setActive(false);
+  foliage.lodSource = 'Tuft Low';
+  foliage.lodDistance = 13;
+  device.pushErrorScope('validation');
+  renderer.render(s, cam, { time: 0 });
+  const lodArgs = device.createBuffer({ size: 40, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const le = device.createCommandEncoder();
+  le.copyBufferToBuffer((renderer as any).foliageDraws[0].draw.args, 0, lodArgs, 0, 40);
+  device.queue.submit([le.finish()]);
+  await lodArgs.mapAsync(GPUMapMode.READ);
+  const la = new Uint32Array(lodArgs.getMappedRange()).slice();
+  lodArgs.destroy();
+  const lodErr = await device.popErrorScope();
+  const farCpu: number[] = [];
+  const nearCpu = cullFoliage(scatter.data, scatter.count, frustumPlanes(cam.viewProjection()), cam.position, 12, 20, center, radius, farCpu, 13);
+  const close = (x: number, y: number) => Math.abs(x - y) <= Math.max(2, y * 0.002);
+  check('a LOD level draws the copies past lodDistance with its own mesh', !lodErr && la[5] === low.mesh.indices.length && close(la[1], nearCpu.length) && close(la[6], farCpu.length) && farCpu.length > 50,
+    lodErr?.message ?? `near ${la[1]} / ${nearCpu.length}, far ${la[6]} / ${farCpu.length}`);
+  foliage.lodSource = '';
+
   // Casting shadows: the same instances go into the cascades too.
   foliage.castShadows = true;
   device.pushErrorScope('validation');

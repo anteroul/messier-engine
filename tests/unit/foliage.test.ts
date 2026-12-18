@@ -133,5 +133,19 @@ const faded = cullFoliage(first.data, first.count, planes, cam.position, 10, 20,
 check('the fade thins them out with distance', faded.length < all.length * 0.8 && faded.length > all.length * 0.1, `${faded.length} of ${all.length}`);
 const near = cullFoliage(first.data, first.count, planes, cam.position, 0, 0.001, [0, 0, 0], 0.2);
 eq('a fade that ends at the camera leaves none', near.length, 0);
+const farList: number[] = [];
+const nearList = cullFoliage(first.data, first.count, planes, cam.position, 1000, 2000, [0, 0, 0], 0.2, farList, 12);
+check('with a LOD distance, the ones past it are the far level\'s, the rest near', nearList.length + farList.length === all.length && nearList.length > 50 && farList.length > 50, `${nearList.length} near, ${farList.length} far`);
+
+// ---- the LOD level
+const low = ground.add(new GameObject('Tuft Low'));
+low.mesh = createCube(0.1);
+low.material = new Material('tuft low');
+low.setActive(false);
+foliage.lodSource = 'Tuft Low';
+eq('a LOD source gives the far level its mesh, and isn\'t scattered over', [foliage.lodLook()?.mesh === low.mesh, foliage.surface().map((r) => r.gameObject.name)], [true, ['Ground']]);
+foliage.lodSource = 'nothing';
+eq('a missing LOD source means no far level', foliage.lodLook(), null);
+foliage.lodSource = '';
 void vec3;
 void mat4;

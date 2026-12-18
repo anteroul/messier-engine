@@ -32,8 +32,10 @@ export interface FoliageDraw {
   /** View v's region of `objects`: its first slot and its size, multiples of 16 (so it starts on 256 bytes). */
   region(v: number): { first: number; slots: number };
   objects: GPUBuffer;
-  /** Five u32 per view, the drawIndexedIndirect arguments. */
+  /** Per view, the near level's drawIndexedIndirect arguments, then the far level's (five u32 each). */
   args: GPUBuffer;
+  /** The far level (drawn from the end of each view's region), or null. */
+  lod: { mesh: Mesh; material: Material } | null;
   /** Instances scattered (the upper bound of what the views draw). */
   count: number;
 }
@@ -56,7 +58,6 @@ interface FoliageGPU {
  */
 export class FoliageRenderer {
   private readonly pipeline: GPUComputePipeline;
-  private readonly clampPipeline: GPUComputePipeline;
   private readonly layout: GPUBindGroupLayout;
   private readonly gpus = new Map<Foliage, FoliageGPU>();
   private readonly paramData = new ArrayBuffer(PARAMS_BYTES);
@@ -85,7 +86,6 @@ export class FoliageRenderer {
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     const module = device.createShaderModule({ label: 'foliage cull', code: foliageCullWGSL });
     this.pipeline = device.createComputePipeline({ label: 'foliage cull', layout, compute: { module, entryPoint: 'main' } });
-    this.clampPipeline = device.createComputePipeline({ label: 'foliage clamp', layout, compute: { module, entryPoint: 'clampCounts' } });
   }
 
   /**
@@ -106,7 +106,7 @@ export class FoliageRenderer {
       if (!gpu) {
         gpu = {
           key: '', count: 0, instances: null, objects: null, objectSlots: 0, group: null, lastFrame: 0,
-          args: device.createBuffer({ label: 'foliage args', size: MAX_FOLIAGE_VIEWS * 20, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
+          args: device.createBuffer({ label: 'foliage args', size: MAX_FOLIAGE_VIEWS * 44, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
           params: device.createBuffer({ label: 'foliage params', size: PARAMS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
         };
         this.gpus.set(f, gpu);
@@ -149,24 +149,31 @@ export class FoliageRenderer {
       const fu = new Uint32Array(this.paramData);
       for (let v = 0; v < viewCount; v++) fv.set(views[v], v * 24);
       fv.set([eye[0], eye[1], eye[2], 0], 408);
-      fv.set([f.fadeStart, f.fadeEnd, 0, 0], 412);
+      const lod = f.lodLook();
+      fv.set([f.fadeStart, f.fadeEnd, lod ? f.lodDistance : 3e38, 0], 412);
       const m = look.mesh;
-      const c: Vec3 = [(m.boundsMin[0] + m.boundsMax[0]) / 2, (m.boundsMin[1] + m.boundsMax[1]) / 2, (m.boundsMin[2] + m.boundsMax[2]) / 2];
-      const radius = Math.hypot(m.boundsMax[0] - c[0], m.boundsMax[1] - c[1], m.boundsMax[2] - c[2]);
+      // A sphere around both levels' bounds.
+      const lo = lod ? lod.mesh.boundsMin.map((v, k) => Math.min(v, m.boundsMin[k])) : m.boundsMin;
+      const hi = lod ? lod.mesh.boundsMax.map((v, k) => Math.max(v, m.boundsMax[k])) : m.boundsMax;
+      const c: Vec3 = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+      const radius = Math.hypot(hi[0] - c[0], hi[1] - c[1], hi[2] - c[2]);
       fv.set([c[0], c[1], c[2], radius], 416);
       fu.set([scatter.count, viewCount, regionSlots, localSlots], 420);
       const toward = (f.windDirection * Math.PI) / 180;
       fv.set([Math.cos(toward) * f.windStrength, -Math.sin(toward) * f.windStrength, f.windSpeed, 0], 424);
       fu.set([firstLocal, localBase, 0, 0], 428);
       device.queue.writeBuffer(gpu.params, 0, this.paramData);
-      // Every view starts the frame with no instances.
-      const args = new Uint32Array(MAX_FOLIAGE_VIEWS * 5);
-      for (let v = 0; v < MAX_FOLIAGE_VIEWS; v++) args[v * 5] = m.indices.length;
+      // Every view starts the frame with no instances (and no slots taken).
+      const args = new Uint32Array(MAX_FOLIAGE_VIEWS * 11);
+      for (let v = 0; v < MAX_FOLIAGE_VIEWS; v++) {
+        args[v * 10] = m.indices.length;
+        args[v * 10 + 5] = lod?.mesh.indices.length ?? 0;
+      }
       device.queue.writeBuffer(gpu.args, 0, args);
 
       this.culled.push({ gpu, groups: Math.ceil(scatter.count / WORKGROUP), views: viewCount });
       const region = (v: number) => (v < firstLocal ? { first: v * regionSlots, slots: regionSlots } : { first: localBase + (v - firstLocal) * localSlots, slots: localSlots });
-      draws.push({ mesh: m, material: look.material, views: viewCount, firstLocal, region, objects: gpu.objects, args: gpu.args, count: scatter.count });
+      draws.push({ mesh: m, material: look.material, lod, views: viewCount, firstLocal, region, objects: gpu.objects, args: gpu.args, count: scatter.count });
     }
     // Foliage that's gone (or wasn't drawn for a while) frees its buffers.
     for (const [f, gpu] of this.gpus) {
@@ -190,7 +197,7 @@ export class FoliageRenderer {
       this.drawn = this.drawnShadows = 0;
       return;
     }
-    const size = culled.length * MAX_FOLIAGE_VIEWS * 20;
+    const size = culled.length * MAX_FOLIAGE_VIEWS * 40;
     let rb = this.readbacks.find((b) => !b.busy && b.buffer.size >= size);
     if (!rb && this.readbacks.length < 3) {
       rb = { buffer: this.device.createBuffer({ label: 'foliage counts', size: Math.max(size, 256), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false };
@@ -204,7 +211,7 @@ export class FoliageRenderer {
     }
     const target = rb;
     const encoder = this.device.createCommandEncoder({ label: 'foliage counts' });
-    culled.forEach(({ gpu }, i) => encoder.copyBufferToBuffer(gpu.args, 0, target.buffer, i * MAX_FOLIAGE_VIEWS * 20, MAX_FOLIAGE_VIEWS * 20));
+    culled.forEach(({ gpu }, i) => encoder.copyBufferToBuffer(gpu.args, 0, target.buffer, i * MAX_FOLIAGE_VIEWS * 40, MAX_FOLIAGE_VIEWS * 40));
     this.device.queue.submit([encoder.finish()]);
     target.busy = true;
     const views = culled.map((c) => c.views);
@@ -214,7 +221,7 @@ export class FoliageRenderer {
         let camera = 0, shadows = 0;
         views.forEach((n, i) => {
           for (let v = 0; v < n; v++) {
-            const c = counts[(i * MAX_FOLIAGE_VIEWS + v) * 5 + 1];
+            const c = counts[(i * MAX_FOLIAGE_VIEWS + v) * 10 + 1] + counts[(i * MAX_FOLIAGE_VIEWS + v) * 10 + 6];
             if (v === 0) camera += c;
             else shadows += c;
           }
@@ -236,12 +243,10 @@ export class FoliageRenderer {
     graph.addComputePass('foliage', (pass) => {
       pass.sideEffect();
       return (pe) => {
+        pe.setPipeline(this.pipeline);
         for (const { gpu, groups } of culled) {
           pe.setBindGroup(0, gpu.group!);
-          pe.setPipeline(this.pipeline);
           pe.dispatchWorkgroups(groups);
-          pe.setPipeline(this.clampPipeline);
-          pe.dispatchWorkgroups(1);
         }
       };
     });
