@@ -10,6 +10,8 @@ struct ShadowFrame {
 @group(1) @binding(1) var<storage, read> jointMatrices: array<mat4x4f>;
 @group(1) @binding(2) var<storage, read> morphDeltas: array<vec4f>;
 @group(1) @binding(3) var<storage, read> morphWeights: array<f32>;
+// The slots this frame draws (DrawList.instances): an instance's Object is objects[instances[instance_index]].
+@group(1) @binding(4) var<storage, read> instances: array<u32>;
 
 // The vertex's position with the instance's morph targets blended in.
 fn morphed(object: Object, vertex: u32, position: vec3f) -> vec4f {
@@ -24,7 +26,7 @@ fn skinMatrix(first: u32, skin: SkinIn) -> mat4x4f {
 
 @vertex
 fn vs_main(@location(0) position: vec3f, @builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
-  let object = objects[instance];
+  let object = objects[instances[instance]];
   return shadow.lightViewProj * object.model * morphed(object, vertex, position);
 }
 
@@ -37,7 +39,7 @@ fn vs_skinned(
   @builtin(vertex_index) vertex: u32,
   @builtin(instance_index) instance: u32,
 ) -> @builtin(position) vec4f {
-  let object = objects[instance];
+  let object = objects[instances[instance]];
   return shadow.lightViewProj * object.model * skinMatrix(object.skin.x, SkinIn(joints, weights)) * morphed(object, vertex, position);
 }
 
@@ -57,7 +59,7 @@ struct AlphaOut {
 @vertex
 fn vs_alpha(@location(0) position: vec3f, @location(1) uv: vec2f, @builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> AlphaOut {
   var out: AlphaOut;
-  let object = objects[instance];
+  let object = objects[instances[instance]];
   out.clip = shadow.lightViewProj * object.model * morphed(object, vertex, position);
   out.uv = uv;
   return out;
@@ -73,7 +75,7 @@ fn vs_alpha_skinned(
   @builtin(instance_index) instance: u32,
 ) -> AlphaOut {
   var out: AlphaOut;
-  let object = objects[instance];
+  let object = objects[instances[instance]];
   out.clip = shadow.lightViewProj * object.model * skinMatrix(object.skin.x, SkinIn(joints, weights)) * morphed(object, vertex, position);
   out.uv = uv;
   return out;

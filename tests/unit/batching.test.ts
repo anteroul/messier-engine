@@ -111,10 +111,12 @@ const at = (x: number, y: number, z: number, scale = 1, rotation = quat.identity
   scene.updateMatrices();
   const renderers = scene.query(MeshRenderer);
   const lightViewProj = mat4.multiply(mat4.ortho(-8, 8, -8, 8, 0.1, 40), mat4.lookAt([0, 20, 0], [0, 0, 0], [0, 0, -1]));
+  // An instance's Object: its renderer's slot.
+  const objectOf = (list: DrawList, instance: number) => list.objects.subarray(list.instances[instance] * OBJECT_FLOATS, (list.instances[instance] + 1) * OBJECT_FLOATS);
   const names = (first: number, count: number, list: DrawList) => {
     const out: string[] = [];
     for (let i = first; i < first + count; i++) {
-      const x = list.objects[i * OBJECT_FLOATS + 12];
+      const x = objectOf(list, i)[12];
       out.push(renderers.find((r) => r.transform.worldMatrix[12] === x)!.gameObject.name);
     }
     return out;
@@ -137,30 +139,70 @@ const at = (x: number, y: number, z: number, scale = 1, rotation = quat.identity
     'cube/red@10: leaf',
   ]);
   check('the alpha-tested shadow batch keeps its material', list.shadows[0][2].material === leaf);
-  eq('counts', [list.mainInstances, list.shadowInstances, list.objectCount, list.culled], [6, 5, 11, 1]);
+  eq('counts', [list.mainInstances, list.shadowInstances, list.instanceCount, list.culled], [6, 5, 11, 1]);
+  eq('every renderer has a slot of its own, culled or not', [list.objectCount, new Set(list.instances.subarray(0, list.instanceCount)).size], [7, 6]);
   check('look-alikes share one material', list.materials.size === 3 && list.materials.has(red) && list.materials.has(leaf));
   const cube1 = renderers.find((r) => r.gameObject.name === 'cube 1')!;
-  eq('an instance holds its model and normal matrix',
-    [[...list.objects.subarray(OBJECT_FLOATS, OBJECT_FLOATS + 16)], [...list.objects.subarray(OBJECT_FLOATS + 16, OBJECT_FLOATS + 32)]],
-    [[...cube1.transform.worldMatrix], [...cube1.transform.normalMatrix]]);
-  eq('without a previous pose, it didn\'t move', [...list.objects.subarray(OBJECT_FLOATS + 32, OBJECT_FLOATS + 48)], [...cube1.transform.worldMatrix]);
-  eq('a rigid instance has no joint matrices', [...new Uint32Array(list.objects.buffer, (OBJECT_FLOATS + 48) * 4, 4)], [0, 0, 0, 0]);
+  const obj = objectOf(list, 1);
+  eq('an instance holds its model and normal matrix', [[...obj.subarray(0, 16)], [...obj.subarray(16, 32)]], [[...cube1.transform.worldMatrix], [...cube1.transform.normalMatrix]]);
+  eq('without a previous pose, it didn\'t move', [...obj.subarray(32, 48)], [...cube1.transform.worldMatrix]);
+  eq('a rigid instance has no joint matrices', [...new Uint32Array(obj.buffer, obj.byteOffset + 48 * 4, 4)], [0, 0, 0, 0]);
+  eq('the first frame writes every slot', list.uploads, [[0, 7]]);
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  eq('a frame where nothing moved writes none, and keeps the groups', [list.uploads.length, list.regroups], [0, 1]);
   const before = at(0, 3, 0);
   list.previousWorld = (r) => (r === cube1 ? before : null);
   list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
-  eq('…and with one, the previous model matrix follows', [...list.objects.subarray(OBJECT_FLOATS + 32, OBJECT_FLOATS + 48)], [...before]);
+  eq('…and with one, the previous model matrix follows', [...objectOf(list, 1).subarray(32, 48)], [...before]);
+  eq('turning motion vectors on writes every slot', list.uploads, [[0, 7]]);
   list.previousWorld = null;
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  const slot1 = list.instances[1];
+  cube1.transform.position = [2, 1, 0];
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  eq('moving a renderer writes its slot only', [list.uploads, list.regroups], [[[slot1, 1]], 1]);
+  eq('…with its new matrix', objectOf(list, 1)[13], 1);
+  list.previousWorld = () => null;
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  cube1.transform.position = [2, 0, 0];
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  eq('with motion vectors, a renderer that moved is written once more, so its previous matrix catches up', list.uploads, [[slot1, 1]]);
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  eq('…then not again', list.uploads, []);
+  list.previousWorld = null;
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  const box: [Vec3, Vec3] = [[...cubeMesh.boundsMin] as Vec3, [...cubeMesh.boundsMax] as Vec3];
+  cubeMesh.boundsMax = [0.5, 3, 0.5];
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  eq('a mesh whose bounds changed in place gets its slots written again (their world boxes)', list.uploads.reduce((n, [, c]) => n + c, 0), 6);
+  [cubeMesh.boundsMin, cubeMesh.boundsMax] = box;
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+
+  // The groups follow the renderers and their looks.
+  const blue = renderers.find((r) => r.gameObject.name === 'blue cube')!;
+  blue.material!.baseColor[0] = 1;
+  blue.material!.baseColor[2] = 0;
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  eq('a material edited in place joins its new look-alikes', [list.regroups, describe(list, list.main)[0]], [2, 'cube/red@0: cube 0, cube 1, blue cube, cube 2']);
+  blue.material!.baseColor[0] = 0;
+  blue.material!.baseColor[2] = 1;
+  blue.castShadows = true;
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  eq('casting shadows makes it a caster', [list.regroups, describe(list, list.shadows[0])[0]], [3, 'cube/red@6: cube 0, cube 1, blue cube, cube 2']);
+  blue.castShadows = false;
+  list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
 
   list.build(renderers, camera().viewProjection(), eye, [lightViewProj], false);
   eq('with culling off everything is drawn', [list.mainInstances, list.shadowInstances, list.culled, list.main[0].count], [7, 6, 0, 4]);
   list.build(renderers, camera().viewProjection(), eye);
-  eq('no shadow views, no shadow batches', [list.shadows.length, list.shadowInstances, list.objectCount], [0, 0, 6]);
+  eq('no shadow views, no shadow batches', [list.shadows.length, list.shadowInstances, list.instanceCount], [0, 0, 6]);
   // A second view that only sees x > 1: cube 1, the leaf (its edge), not the blue cube (it casts no shadow).
   const narrow = mat4.multiply(mat4.ortho(1.6, 8, -8, 8, 0.1, 40), mat4.lookAt([0, 20, 0], [0, 0, 0], [0, 0, -1]));
   list.build(renderers, camera().viewProjection(), eye, [lightViewProj, narrow]);
   eq('every shadow view gets its own casters, after the previous view\'s', [list.shadows.length, ...describe(list, list.shadows[1])],
     [2, 'cube/red@11: cube 1']);
-  eq('and they all count', [list.shadowInstances, list.objectCount], [6, 12]);
+  eq('and they all count', [list.shadowInstances, list.instanceCount], [6, 12]);
 
   // Blended materials: out of the opaque batches, back to front, no shadows.
   const glass = new Material('glass', { baseColor: [0.5, 0.8, 1, 0.4], blend: 'alpha' });
@@ -176,7 +218,7 @@ const at = (x: number, y: number, z: number, scale = 1, rotation = quat.identity
   const paneNames = (l: DrawList) => l.transparent.map((b) => {
     const out: string[] = [];
     for (let i = b.first; i < b.first + b.count; i++) {
-      const z = l.objects[i * OBJECT_FLOATS + 14];
+      const z = objectOf(l, i)[14];
       out.push(panes.find((p) => p.transform.position[2] === z)!.name);
     }
     return `${b.material.name}@${b.first}: ${out.join(', ')}`;
@@ -198,7 +240,11 @@ const at = (x: number, y: number, z: number, scale = 1, rotation = quat.identity
   scene.updateMatrices();
   const many = scene.query(MeshRenderer);
   list.build(many, camera().viewProjection(), eye, [lightViewProj]);
-  eq('the object array grows', [list.main[0].count, list.objectCount, list.objects.length >= list.objectCount * OBJECT_FLOATS], [203, 411, true]);
+  eq('the arrays grow', [list.main[0].count, list.instanceCount, list.objectCount, list.objects.length >= list.objectCount * OBJECT_FLOATS], [203, 411, 207, true]);
+  const fewer = many.filter((r) => !r.gameObject.name.startsWith('extra'));
+  list.build(fewer, camera().viewProjection(), eye, [lightViewProj]);
+  list.build(many, camera().viewProjection(), eye, [lightViewProj]);
+  eq('slots of renderers that are gone are given to new ones', list.objectCount, 207);
   list.build([], camera().viewProjection(), eye, [lightViewProj]);
-  eq('an empty scene has no batches', [list.main.length, list.transparent.length, list.shadows[0].length, list.objectCount], [0, 0, 0, 0]);
+  eq('an empty scene has no batches', [list.main.length, list.transparent.length, list.shadows[0].length, list.instanceCount], [0, 0, 0, 0]);
 }

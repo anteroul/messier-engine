@@ -1,6 +1,7 @@
 # Phase 5: Scale
 
-**Status:** steps 0 (the Lanternfall greybox and its baseline row) and 1 (clustered forward lighting) done; step 2 next. Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
+**Status:** steps 0 (the Lanternfall greybox and its baseline row) and 1 (clustered forward lighting) done; step 2 in
+progress (its CPU half, sub-steps 1 and 2, done). Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
 occlusion culling; terrain + foliage), plus two proposed additions (fog, HDR skies). The measuring stick is
 [Lanternfall](lanternfall.md).
 
@@ -146,6 +147,22 @@ whole `Object` storage buffer (`emit()`). One `drawIndexed` per batch.
 4. The depth pyramid and occlusion, two-phase; a render test where a wall hides a row of boxes and the culled count
    rises while the frame stays the same.
 5. Shadow views through the same pass. Lanternfall benchmark row.
+
+**Done so far (sub-steps 1 and 2, the CPU path):** slots in the object buffer that are written only when they change
+(`DrawList.uploads`), a per-frame instance list the vertex stages read their `Object` through
+(`objects[instances[instance_index]]`, which is also what the cull pass will write), and groups kept until the
+renderers, their meshes, their materials (checked against copies with `materialsEqual()`: `materialHash()` doesn't
+tell textures apart) or `castShadows` change. Two changes from the design above: no registry or material version
+counters (comparing the renderer list and the material copies each frame is exact and cheap enough, and in-place edits
+like `baseColor[0] = …` would slip past a version), and each slot also keeps its world-space box, which made the
+per-view frustum tests about three times cheaper. The demo frame is pixel-identical (the render test now seeds
+`Math.random`).
+
+Lanternfall's benchmark, two runs each, same flight: `cull + batch` 3.9 ms → 1.4 ms, CPU 5.1 → 2.5 ms, 190 → 370 fps
+on average, 114 → 164 fps in the slowest 1%. The GPU's time also fell, 3.2 → 1.8 ms, with the same work: the GPU no
+longer waits on the CPU and clocks up, so GPU times are only comparable between runs with the same CPU load. What's
+left of `cull + batch` is the per-view tests (about 5,500 renderers against 17 views) and the per-frame checks of the
+groups, which sub-step 3 moves to the GPU.
 
 **Risks:** TAA and occlusion both reproject; a fast camera cut needs `resetHistory()` to also reset the pyramid.
 Skinned and morphing instances cull by their posed bounds (`SkinPalettes`, `MorphBuffers`), which must reach the GPU
