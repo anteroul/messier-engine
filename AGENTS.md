@@ -399,18 +399,24 @@ Engine.step(dt)                         src/engine/engine.ts
   `tests/render` compares the GPU's lists with it. The `CLUSTER_*` constants reach WGSL through `CLUSTER_WGSL`, prepended
   to the mesh and clustering shaders, so they aren't mirrored by hand.
 - **Culling and instancing** (`culling.ts`, `batching.ts`): each frame `Renderer.render()` hands the live
-  `MeshRenderer`s to its `DrawList`, which tests every mesh's bounds (as a box under the world matrix) against the
-  camera's frustum and, for casters, each shadow cascade's (`frustumPlanes()` works on any view-projection here), then
-  groups what's left into `MeshBatch`es: same mesh and a material that looks the same (`materialsEqual()`, found
-  through `materialHash()`; `MeshRenderer.clone()` copies the material, so duplicates rarely share one object). Shadow
-  batches ignore the material unless it's alpha tested. Every instance's `Object` goes into one storage buffer, a
-  batch's instances side by side, and a batch is one `drawIndexed` whose first instance is its offset there: the
-  shaders read `objects[instance_index]`. Batches keep the order of first appearance. `renderer.frustumCulling`
-  turns the culling off; `RenderStats` counts `instances` and `culled`. Neither file touches the GPU
-  (`tests/unit/batching.test.ts`). A new `Material` field that changes the look must go into both `materialHash()`
-  and `materialsEqual()`, or look-alikes that aren't get merged. Blended materials (`material.blend` not `opaque`)
-  go into `DrawList.transparent` instead, sorted back to front by their bounds' center, merged only with look-alike
-  neighbours in that order, drawn after the sky without depth writes, and cast no shadows.
+  `MeshRenderer`s to its `DrawList`. Every renderer keeps a *slot* in the `objects` storage buffer (its `Object`)
+  for as long as it's drawn; a slot is rewritten only when its transform (`Transform._worldVersion`), its mesh's
+  bounds, its skin or morph offsets or the motion-vector mode change (with TAA, once more after a move, so the previous
+  matrix catches up), and `DrawList.uploads` lists the slot ranges the renderer sends. A slot also holds the
+  renderer's world-space box (axis-aligned, so a little loose for turned objects but never too small), which every
+  view tests against its frustum (`frustumPlanes()` works on any view-projection: the camera, the cascades, the
+  point/spot layers). The *groups* (same mesh and a material that looks the same, `materialsEqual()` found through
+  `materialHash()`; `MeshRenderer.clone()` copies the material, so duplicates rarely share one object; shadow groups
+  ignore the material unless it's alpha tested) are kept between frames and made again only when the renderer list, a
+  mesh, a material (compared with a copy taken when they were made) or `castShadows` changes (`regroups` counts it).
+  Each frame a view's batches are its groups' members in view, their slots side by side in `instances`, and a batch
+  is one `drawIndexed` whose first instance is its offset there: the shaders read `objects[instances[instance_index]]`.
+  Batches keep the order of their groups' first renderer. `renderer.frustumCulling` turns the culling off;
+  `RenderStats` counts `instances` and `culled`. Neither file touches the GPU (`tests/unit/batching.test.ts`). A new
+  `Material` field that changes the look must go into both `materialHash()` and `materialsEqual()` (and `clone()`, which
+  the groups' copies come from), or look-alikes that aren't get merged. Blended materials (`material.blend` not
+  `opaque`) go into `DrawList.transparent` instead, sorted back to front by their bounds' center every frame, merged
+  only with look-alike neighbours in that order, drawn after the sky without depth writes, and cast no shadows.
 - **Shadows** (`shadows.ts`): the first shadow-casting directional light gets cascaded shadow maps.
   `computeCascades()` splits the camera's view from its near plane to `scene.shadowDistance` into
   `scene.shadowCascades` (1–4) slices (between uniform and logarithmic spacing) and fits each an ortho box around the
@@ -549,8 +555,8 @@ Engine.step(dt)                         src/engine/engine.ts
     `VERTEX2D_FLOATS` / `Batch2D.vertex()` and the 2D pipeline's attributes.
   - `Object` (model, normal matrix, previous model, then `vec4u` of the skin's joint offsets now and before and the morph
     delta and weight offsets, 208 B, `OBJECT_FLOATS`):
-    one per drawn instance in a storage buffer (`array<Object>`, indexed by the instance index), shared by the mesh and
-    shadow pipelines (declared in `meshData.wgsl`) ↔ `DrawList.emit()` (the offsets through a `Uint32Array` view).
+    one per renderer (its slot) in a storage buffer (`array<Object>`, looked up through `instances[instance_index]`), shared by the mesh and
+    shadow pipelines (declared in `meshData.wgsl`) ↔ `DrawList.writeSlots()` (the offsets through a `Uint32Array` view).
   - Skin vertex (24 B: joint indices `uint16x4`, weights `float32x4`): `SkinIn` in `meshData.wgsl` and the skinned
     variants' second vertex buffer in `pipelines.ts` ↔ `Skin.vertexData()`.
 - **Post-processing** (`postProcessing.ts`, `shaders/taa.wgsl`, `shaders/bloom.wgsl`): `scene.post` holds the
@@ -576,7 +582,7 @@ Engine.step(dt)                         src/engine/engine.ts
   before `common`.
 - **Bind groups:** group 0 = frame (uniform, lights storage, shadow map,
   comparison sampler, sky texture, sky sampler, point/spot shadow map, its matrices storage, irradiance cube,
-  specular cube, BRDF table, their sampler, the cluster light lists), group 1 = material, group 2 = objects (the instance array, the joint matrices, the morph deltas and the morph weights, read-only storage). The frame
+  specular cube, BRDF table, their sampler, the cluster light lists), group 1 = material, group 2 = objects (the slots, the joint matrices, the morph deltas, the morph weights and the frame's instance list, read-only storage). The frame
   group is rebuilt when the sky image changes (a 1×1 white placeholder otherwise).
   The shadow passes never bind the frame group (the shadow map would be in a usage conflict): their group 0 is their
   own (the view's matrix: one bind group per shadow view, cascades then point/spot layers, over 256-byte slots of
@@ -663,7 +669,7 @@ form's fixed order), derive it in `meshVariantKey()` from the material, the mesh
 (like the shadow pass's `vs_alpha` / `fs_alpha`) or another WGSL piece in `module()`, with a new pipeline layout in
 `pipelineLayout()` if the groups change. Make `allMeshVariantKeys()` produce the new values, so `test:render` builds
 them, and extend `tests/unit/pipelines.test.ts`. Bind what the variant needs in the draw loops when its key says so
-(`drawShadowCasters` binds the material only for `alphaTest`). A variant's vertex stage must keep indexing `objects` by the instance index.
+(`drawShadowCasters` binds the material only for `alphaTest`). A variant's vertex stage must keep reading its `Object` as `objects[instances[instance_index]]`.
 
 **Add a render pass.** Declare it in `Renderer.render()` on `this.graph`, with its draw code in a private method.
 Declare every texture it samples or writes, since that's what orders and culls passes and sets usage flags; textures
