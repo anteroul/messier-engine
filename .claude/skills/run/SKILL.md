@@ -25,7 +25,7 @@ warnings.
 
 ```sh
 nix develop .#tests -c node .claude/skills/run/shot.mjs \
-  [--eval '<js>']... [--out tests/.out/run-<name>.png] [--wait 500] [--size 1400x820] [--url URL]
+  [--eval '<js>']... [--out tests/.out/run-<name>.png] [--wait 500] [--size 1400x820] [--scale 1] [--url URL]
 ```
 
 - Each `--eval` is an async function body with `engine` and `editor` in
@@ -39,6 +39,7 @@ nix develop .#tests -c node .claude/skills/run/shot.mjs \
 - To check the **production build** (minified, with `_` properties mangled), run `npm run build`, start
   `node node_modules/vite/bin/vite.js preview --port 4173` in the background (inside `nix shell nixpkgs#nodejs_22`),
   and pass `--url http://localhost:4173/`. Stop the preview server afterwards.
+- `--scale` is the device pixel ratio: a sharper screenshot of the same layout.
 - Use a descriptive `--out` name when you take several shots. `tests/.out/`
   is scratch output.
 

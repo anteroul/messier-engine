@@ -1,7 +1,7 @@
 // Boots the editor in headless Chromium (WebGPU on Vulkan), optionally runs JS in the page, takes a screenshot
 // and reports console errors. Run inside `nix develop .#tests` from the repo root; see SKILL.md.
 //
-//   node .claude/skills/run/shot.mjs [--url URL] [--out PATH] [--eval JS]... [--wait MS] [--size WxH]
+//   node .claude/skills/run/shot.mjs [--url URL] [--out PATH] [--eval JS]... [--wait MS] [--size WxH] [--scale N]
 //
 // Without --url it starts its own Vite dev server. Each --eval is an async function body with `engine` and
 // `editor` in scope; its return value is printed as JSON. Every run uses a fresh profile, so the demo scene loads
@@ -16,7 +16,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 // puppeteer-core is a dependency of the tests/ package, not of the app.
 const puppeteer = createRequire(resolve(root, 'tests/package.json'))('puppeteer-core');
 
-const opts = { url: null, out: resolve(root, 'tests/.out/run.png'), evals: [], wait: 500, size: [1400, 820] };
+const opts = { url: null, out: resolve(root, 'tests/.out/run.png'), evals: [], wait: 500, size: [1400, 820], scale: 1 };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -29,6 +29,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--eval') opts.evals.push(val());
   else if (a === '--wait') opts.wait = Number(val());
   else if (a === '--size') opts.size = val().split('x').map(Number);
+  else if (a === '--scale') opts.scale = Number(val());
   else throw new Error(`unknown argument ${a}`);
 }
 
@@ -78,7 +79,8 @@ const browser = await puppeteer.launch({
   executablePath: chromium,
   headless: 'new',
   args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,WebGPU', '--use-angle=vulkan', '--ignore-gpu-blocklist', `--window-size=${w},${h}`],
-  defaultViewport: { width: w, height: h },
+  // --scale is the device pixel ratio: the page lays out at --size and the screenshot is that many times larger.
+  defaultViewport: { width: w, height: h, deviceScaleFactor: opts.scale },
 });
 const messages = [];
 let status = 0;
