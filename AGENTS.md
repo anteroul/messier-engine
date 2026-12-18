@@ -308,20 +308,29 @@ Engine.step(dt)                         src/engine/engine.ts
   frames are freed. Simulation is visual only and isn't deterministic across GPUs; nothing reads it back. The editor
   draws an icon per system (picking like a light's) and the selected one's emission shape.
 - **Foliage** (`foliage.ts`, `foliageRenderer.ts`, `shaders/foliageCull.wgsl`): a `Foliage` component scatters copies of
-  its `source` object's mesh and material (a path from its object, usually an inactive child) over the meshes of its
-  object and its active descendants (`surface()`, the source's subtree aside): `density` per m² per triangle, seeded by
-  the Foliage's seed and the renderer's and triangle's places, so the same settings and surface give the same instances
-  and only the settings are saved (`FOLIAGE_FIELDS`, `foliage` in scenes). `instances()` scatters again when its key
-  changes (the settings, the source's mesh, each surface renderer's mesh and `_worldVersion`). The copies never become
-  objects: `FoliageRenderer` uploads them (position and scale, rotation; 32 B each) when the scatter changes, and each
-  frame the `foliage` compute pass (a `sideEffect` declared before the shadow and main passes) culls each Foliage for the
-  camera and, with `castShadows`, the cascades (bounding sphere against the planes; thinned between `fadeStart` and
-  `fadeEnd` by the camera's distance and a per-instance hash), writing the survivors as `Object`s into a region per view
-  and counting them in that view's `drawIndexedIndirect` arguments (`clampCounts` keeps a count inside its region). The
-  main and cascade passes draw them with the ordinary mesh and shadow pipelines through an object bind group per view:
-  the region at a 256-byte-aligned offset and an identity instance list, so no `indirect-first-instance` is needed.
-  `cullFoliage()` is the pass's CPU reference (`tests/render` compares them); `RenderStats.foliage` counts scattered
-  instances, since how many are drawn isn't read back. Not yet: point/spot light shadows, wind, LOD.
+  its `source` object's mesh and material (a path from its object, usually an inactive child; not a skinned mesh) over
+  the meshes of its object and its active descendants (`surface()`, the source's and `lodSource`'s subtrees aside):
+  `density` per m² per triangle, seeded by the Foliage's seed and the renderer's and triangle's places, so the same
+  settings and surface give the same instances and only the settings are saved (`FOLIAGE_FIELDS`, `foliage` in scenes).
+  `instances()` scatters again when its key changes (`SCATTER_FIELDS`, the source's mesh, the mask's version, each
+  surface renderer's mesh and `_worldVersion`); the fade, shadows and wind apply when drawn and don't rescatter. A
+  painted density mask (`mask`: a grid of 0…255 run-length encoded by `encodeMask()`, over `maskArea`) keeps each copy
+  with its factor, by a hash of the copy's own, so copies where it's full stay where they were; `paint()` makes and edits
+  it (the editor's Paint mode: `Editor.foliagePaint`, pointer mode `paint`, a stroke per undo step). The copies never
+  become objects: `FoliageRenderer` uploads them (position and scale, rotation; 32 B each) when the scatter changes, and
+  each frame the `foliage` compute pass (a `sideEffect` declared before the shadow and main passes) culls each Foliage for
+  the camera and, with `castShadows`, the cascades and the point/spot layers (up to 17 views; bounding sphere against
+  the planes; thinned between `fadeStart` and `fadeEnd` by the camera's distance and a per-instance hash). Survivors are
+  written as `Object`s into the view's region (the camera's and cascades' 65,536 slots, a point/spot layer's 8,192), the
+  near ones from its start and, past `lodDistance`, the LOD level's from its end, each counted in its own
+  `drawIndexedIndirect` arguments (a per-view count of slots taken keeps them apart). The main and shadow passes draw
+  them with the ordinary pipelines through object bind groups per view: the region at a 256-byte-aligned offset with
+  an identity instance list (near) or a backward one (far), so no `indirect-first-instance` is needed. Wind
+  (`windStrength`, `windSpeed`, `windDirection`) rides in the instance `Object`'s `skin.x`/`skin.y`, which only the skinned
+  stages read: `windOffset()` (`meshData.wgsl`) sways the plain mesh and shadow vertex stages (the shadow views' uniform
+  carries the time). `cullFoliage()` is the pass's CPU reference (`tests/render` compares near and far sets);
+  `RenderStats.foliage` counts scattered instances and `foliageDrawn`/`foliageShadows` the drawn ones, read back a few
+  frames late.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
   context (master gain → compressor). Browsers only start audio after a user gesture and the engine never listens
   to the page, so the editor and `src/player.ts` call `audio.resume()` from their pointer/key handlers; before that

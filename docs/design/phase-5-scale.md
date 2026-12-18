@@ -251,8 +251,13 @@ shadow pipelines draw them unchanged; one object bind group per view (its region
 instance list) avoids needing `indirect-first-instance`. `cullFoliage()` is its CPU reference, and the render test's
 GPU and CPU sets matched exactly. In Lanternfall the 4,000 grass prefab instances became one Foliage of 49,920 tufts:
 559 fps (was about 370 with the CPU half), CPU 1.5 ms (was 2.5), `cull + batch` 0.57 ms (was 1.4), foliage 0.04 ms of
-CPU and 0.02 ms of GPU culling, and the scene file 404 KB (was 2.4 MB). Still to do: density maps and painting (with
-terrain), wind in the vertex stage, LOD for bigger plants, point/spot shadows, and reading back how many are drawn.
+CPU and 0.02 ms of GPU culling, and the scene file 404 KB (was 2.4 MB).
+
+Then the rest of foliage: a painted density mask (a grid over the surface's bounds, run-length encoded in the scene;
+the editor's Paint mode, a stroke per undo step), wind in the plain vertex stages (carried in the instance `Object`'s
+`skin.xy`, so no variant), point/spot shadows (smaller regions per layer), an authored LOD level (near copies fill a
+view's region from its start, far ones from its end, drawn through a backward instance list), and the drawn counts read
+back. Still to do: LOD chains from a simplifier (step 3), and the terrain itself, whose splat maps the mask could become.
 
 **Risks:** editing large heightmaps in the browser costs memory; chunked storage keeps undo regions small.
 
