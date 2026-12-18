@@ -2161,6 +2161,13 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   check('the GPU draws the instances the CPU reference keeps', a[0] === m.indices.length && Math.abs(a[1] - cpu.length) <= Math.max(2, cpu.length * 0.002) && missing <= Math.max(2, cpu.length * 0.002) && cpu.length > 300,
     `${a[1]} drawn, ${cpu.length} by the CPU, ${missing} missing, of ${scatter.count}`);
   check('…fewer than scattered: the fade and the frustum leave some out', a[1] < scatter.count * 0.9, `${a[1]} of ${scatter.count}`);
+  // The count the renderer reads back arrives a frame or more later.
+  for (let i = 0; i < 20 && renderer.stats.foliageDrawn !== a[1]; i++) {
+    await device.queue.onSubmittedWorkDone();
+    await new Promise((r) => setTimeout(r, 10));
+    renderer.render(s, cam, { time: 0 });
+  }
+  check('the renderer reads back how many it drew', renderer.stats.foliageDrawn === a[1] && renderer.stats.foliageShadows === 0, `${renderer.stats.foliageDrawn} / ${a[1]}`);
 
   const bgra = (fakeContext as any).format === 'bgra8unorm';
   const lum = (p: [number, number, number]) => {

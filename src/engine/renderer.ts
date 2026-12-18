@@ -112,8 +112,14 @@ export interface RenderStats {
   elements2D: number;
   /** Particle systems drawn (each one draw call). */
   particleSystems: number;
-  /** Foliage instances scattered (the GPU culls them: how many it draws isn't read back). */
+  /** Foliage instances scattered. */
   foliage: number;
+  /**
+   * Foliage instances the GPU drew for the camera, and into shadow maps. Read back asynchronously, so they describe a
+   * frame a few frames back; -1 before the first arrives.
+   */
+  foliageDrawn: number;
+  foliageShadows: number;
   /** Mesh pipelines built during the frame because they weren't prewarmed (each one a hitch). */
   pipelineBuilds: number;
 }
@@ -156,7 +162,7 @@ export class Renderer {
   readonly sampleCount = 4;
   width = 0;
   height = 0;
-  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, lightsDropped: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, foliage: 0, pipelineBuilds: 0 };
+  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, lightsDropped: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, foliage: 0, foliageDrawn: -1, foliageShadows: -1, pipelineBuilds: 0 };
   /** Skip meshes outside the camera's view (and, in the shadow passes, outside their cascade). */
   frustumCulling = true;
 
@@ -1336,6 +1342,10 @@ export class Renderer {
     g.timer = profiler.enabled ? this.gpuTimer : null;
     profiler.begin('passes');
     g.execute();
+    // The canvas's frames only: a thumbnail's counts would describe another view.
+    if (!target) this.foliage.readBack();
+    stats.foliageDrawn = this.foliage.drawn;
+    stats.foliageShadows = this.foliage.drawnShadows;
     profiler.end();
     stats.pipelineBuilds = this.meshPipelines.builds - builds;
     // An offscreen frame isn't part of the canvas's sequence: the next one's motion vectors start from the last.

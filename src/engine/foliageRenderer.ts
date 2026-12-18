@@ -57,7 +57,15 @@ export class FoliageRenderer {
   private readonly gpus = new Map<Foliage, FoliageGPU>();
   private readonly paramData = new ArrayBuffer(PARAMS_BYTES);
   private frame = 0;
-  private culled: { gpu: FoliageGPU; groups: number }[] = [];
+  private culled: { gpu: FoliageGPU; groups: number; views: number }[] = [];
+  /** Mappable buffers the views' counts are copied into after a frame; one is reused once its map resolved. */
+  private readonly readbacks: { buffer: GPUBuffer; busy: boolean }[] = [];
+  /**
+   * Instances the last read back frame drew for the camera, and into shadow maps (all views but the camera's), over
+   * every Foliage. Read back asynchronously, so they're a few frames behind; -1 until the first arrives.
+   */
+  drawn = -1;
+  drawnShadows = -1;
 
   constructor(private readonly device: GPUDevice) {
     const storage = (type: GPUBufferBindingType): GPUBindGroupLayoutEntry['buffer'] => ({ type });
@@ -145,7 +153,7 @@ export class FoliageRenderer {
       for (let v = 0; v < MAX_FOLIAGE_VIEWS; v++) args[v * 5] = m.indices.length;
       device.queue.writeBuffer(gpu.args, 0, args);
 
-      this.culled.push({ gpu, groups: Math.ceil(scatter.count / WORKGROUP) });
+      this.culled.push({ gpu, groups: Math.ceil(scatter.count / WORKGROUP), views: viewCount });
       draws.push({ mesh: m, material: look.material, views: viewCount, regionSlots, objects: gpu.objects, args: gpu.args, count: scatter.count });
     }
     // Foliage that's gone (or wasn't drawn for a while) frees its buffers.
@@ -158,6 +166,55 @@ export class FoliageRenderer {
       this.gpus.delete(f);
     }
     return draws;
+  }
+
+  /**
+   * After the frame is submitted: copies the views' counts out of the frame's indirect arguments and reads them back,
+   * into `drawn` and `drawnShadows` when they arrive. Skipped while every readback buffer is still waiting.
+   */
+  readBack(): void {
+    const culled = this.culled;
+    if (!culled.length) {
+      this.drawn = this.drawnShadows = 0;
+      return;
+    }
+    const size = culled.length * MAX_FOLIAGE_VIEWS * 20;
+    let rb = this.readbacks.find((b) => !b.busy && b.buffer.size >= size);
+    if (!rb && this.readbacks.length < 3) {
+      rb = { buffer: this.device.createBuffer({ label: 'foliage counts', size: Math.max(size, 256), usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false };
+      this.readbacks.push(rb);
+    } else if (!rb) {
+      // A small buffer that's free is swapped for a bigger one.
+      const small = this.readbacks.findIndex((b) => !b.busy);
+      if (small < 0) return;
+      this.readbacks[small].buffer.destroy();
+      rb = this.readbacks[small] = { buffer: this.device.createBuffer({ label: 'foliage counts', size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false };
+    }
+    const target = rb;
+    const encoder = this.device.createCommandEncoder({ label: 'foliage counts' });
+    culled.forEach(({ gpu }, i) => encoder.copyBufferToBuffer(gpu.args, 0, target.buffer, i * MAX_FOLIAGE_VIEWS * 20, MAX_FOLIAGE_VIEWS * 20));
+    this.device.queue.submit([encoder.finish()]);
+    target.busy = true;
+    const views = culled.map((c) => c.views);
+    target.buffer.mapAsync(GPUMapMode.READ, 0, size).then(
+      () => {
+        const counts = new Uint32Array(target.buffer.getMappedRange(0, size));
+        let camera = 0, shadows = 0;
+        views.forEach((n, i) => {
+          for (let v = 0; v < n; v++) {
+            const c = counts[(i * MAX_FOLIAGE_VIEWS + v) * 5 + 1];
+            if (v === 0) camera += c;
+            else shadows += c;
+          }
+        });
+        target.buffer.unmap();
+        target.busy = false;
+        this.drawn = camera;
+        this.drawnShadows = shadows;
+      },
+      // A lost device or a destroyed buffer: this readback is simply dropped.
+      () => (target.busy = false),
+    );
   }
 
   /** Declares the pass. It writes buffers, which the graph doesn't track: declare it before the passes that draw them. */
