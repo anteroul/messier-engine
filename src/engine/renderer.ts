@@ -37,8 +37,11 @@ import { EnvironmentMaps, type EnvironmentHandles } from './environment';
 import { describeAdapter, isSoftwareAdapter, type AdapterDescription } from './gpuAdapter';
 import { MeshPipelines, allMeshVariantKeys, meshVariantKey, type MeshPass, type MeshVariantKey } from './pipelines';
 import type { Antialiasing, PostProcessing } from './postProcessing';
+import { CLUSTER_WGSL } from './clusters';
+import { LightClustering } from './lightClustering';
 
-export const MAX_LIGHTS = 128;
+/** Lights a frame draws at most. Each pixel only loops over the ones its cluster lists (clusters.ts). */
+export const MAX_LIGHTS = 4096;
 /** Texels across each cascade's layer of the shadow map. */
 const SHADOW_MAP_SIZE = 2048;
 /** Texels across each layer of the point and spot light shadow map. */
@@ -51,7 +54,7 @@ const SHADOW_SLOT_SIZE = 256;
 const SHADOW_SLOTS = MAX_SHADOW_CASCADES + MAX_LOCAL_SHADOW_LAYERS;
 /** One instance in the object storage buffer (model, normal matrix, previous model, skin offsets). */
 const OBJECT_SIZE = OBJECT_FLOATS * 4;
-const FRAME_UNIFORM_SIZE = 672;
+const FRAME_UNIFORM_SIZE = 704;
 const MATERIAL_UNIFORM_SIZE = 64;
 const LIGHT_FLOATS = 16;
 /** Main pass uses reversed-Z: clear to 0, 'greater' passes nearer fragments. */
@@ -206,6 +209,8 @@ export class Renderer {
 
   private readonly frameBuffer: GPUBuffer;
   private readonly lightBuffer: GPUBuffer;
+  /** Clustered lighting: the per-cluster light lists the main pass reads, and the pass that fills them. */
+  readonly clusters: LightClustering;
   private readonly shadowFrameBuffer: GPUBuffer;
   private readonly shadowMap: GPUTexture;
   private readonly shadowMapView: GPUTextureView;
@@ -320,6 +325,7 @@ export class Renderer {
         { binding: 9, visibility: FS, texture: { sampleType: 'float', viewDimension: 'cube' } },
         { binding: 10, visibility: FS, texture: { sampleType: 'float' } },
         { binding: 11, visibility: FS, sampler: { type: 'filtering' } },
+        { binding: 12, visibility: FS, buffer: { type: 'read-only-storage' } },
       ],
     });
     this.materialLayout = device.createBindGroupLayout({
@@ -351,7 +357,8 @@ export class Renderer {
     // --- Pipelines ----------------------------------------------------------
     const multisample: GPUMultisampleState = { count: this.sampleCount };
     this.meshPipelines = new MeshPipelines(device, {
-      common: commonWGSL,
+      // The mesh shader finds its pixel's cluster with the grid's constants.
+      common: CLUSTER_WGSL + commonWGSL,
       meshData: meshDataWGSL,
       mesh: meshWGSL,
       shadow: shadowWGSL,
@@ -503,6 +510,7 @@ export class Renderer {
     // --- Static resources ---------------------------------------------------
     this.frameBuffer = device.createBuffer({ label: 'frame', size: FRAME_UNIFORM_SIZE, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.lightBuffer = device.createBuffer({ label: 'lights', size: MAX_LIGHTS * LIGHT_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.clusters = new LightClustering(device, this.lightBuffer);
     this.shadowFrameBuffer = device.createBuffer({
       label: 'shadow-frame',
       size: SHADOW_SLOTS * SHADOW_SLOT_SIZE,
@@ -621,6 +629,7 @@ export class Renderer {
         { binding: 9, resource: env.specularView },
         { binding: 10, resource: env.brdfView },
         { binding: 11, resource: env.sampler },
+        { binding: 12, resource: { buffer: this.clusters.lists } },
       ],
     });
   }
@@ -1130,6 +1139,14 @@ export class Renderer {
     }
     fv.set(prevViewProj, 148);
     fv.set([jitterX, jitterY, 0, 0], 164);
+    // Clustered lighting: the grid for this view and target, and how many lights (all directional) come before the
+    // clustered ones.
+    let firstLocal = 0;
+    while (firstLocal < lightObjects.length && lightObjects[firstLocal].type === 'directional') firstLocal++;
+    const grid = this.clusters.prepare(camera, camera.view(), this.width, this.height, lightObjects.length, firstLocal);
+    fv.set([grid.tileWidth, grid.tileHeight, grid.sliceScale, grid.sliceBias], 168);
+    fu[172] = firstLocal;
+    fu[173] = fu[174] = fu[175] = 0;
     device.queue.writeBuffer(this.frameBuffer, 0, this.frameData);
 
     // Cull against the view and the shadow map, batch what's left into instanced draws, and upload every instance's
@@ -1219,6 +1236,7 @@ export class Renderer {
     const depth = g.createTexture('main depth', { format: DEPTH_FORMAT, sampleCount: mainSamples });
     const display = g.createTexture('display color', { format: this.format, sampleCount: this.sampleCount });
     this.particles.addSimulation(g);
+    this.clusters.addPass(g);
     g.addRenderPass('main', (pass) => {
       pass.read(shadowMap); // through the frame bind group
       if (localShadowMap) pass.read(localShadowMap);

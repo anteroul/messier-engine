@@ -16,6 +16,9 @@
 @group(0) @binding(10) var brdfLut: texture_2d<f32>;
 @group(0) @binding(11) var envSampler: sampler;
 const SPECULAR_LEVELS = 6.0;
+// Clustered lighting (clusters.ts): per cluster of the view, an offset and a count of the point and spot lights that
+// reach it, then the shared list of their indices into `lights`. The CLUSTER_* constants are prepended.
+@group(0) @binding(12) var<storage, read> clusterLights: array<u32>;
 
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var baseColorTex: texture_2d<f32>;
@@ -211,6 +214,68 @@ fn perturbNormal(N: vec3f, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, n: 
   return normalize(T * (s * n.x) - B * (s * n.y) + N * n.z);
 }
 
+// What a surface's shading needs from fs_main, for lightContribution().
+struct Surface {
+  worldPos: vec3f,
+  N: vec3f,
+  V: vec3f,
+  albedo: vec3f,
+  metallic: f32,
+  roughness: f32,
+  F0: vec3f,
+  NdotV: f32,
+};
+
+// The cluster of the pixel at `pixel` (framebuffer coordinates) showing `worldPos` (clusters.ts's clusterAt()).
+fn clusterOf(pixel: vec2f, worldPos: vec3f) -> u32 {
+  let depth = max(dot(worldPos - frame.cameraPos.xyz, frame.cameraForward.xyz), 1e-6);
+  let x = min(u32(pixel.x / frame.clusterTile.x), CLUSTER_X - 1u);
+  let y = min(u32(pixel.y / frame.clusterTile.y), CLUSTER_Y - 1u);
+  let z = u32(clamp(floor(log(depth) * frame.clusterTile.z + frame.clusterTile.w), 0.0, f32(CLUSTER_Z - 1u)));
+  return (z * CLUSTER_Y + y) * CLUSTER_X + x;
+}
+
+// Light i's reflected radiance off the surface (GGX specular, Lambert diffuse), shadowed.
+fn lightContribution(i: u32, s: Surface) -> vec3f {
+  let light = lights[i];
+  let kind = light.position.w;
+  var L: vec3f;
+  var dist = 0.0;
+  var radiance = light.color.rgb * light.color.a;
+  if (kind < 0.5) {
+    L = normalize(-light.direction.xyz);
+  } else {
+    let toLight = light.position.xyz - s.worldPos;
+    dist = length(toLight);
+    L = toLight / max(dist, 1e-4);
+    let range = max(light.direction.w, 1e-3);
+    let falloff = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);
+    radiance *= falloff * falloff / (dist * dist + 1.0);
+    if (kind > 1.5) {
+      let cd = dot(-L, normalize(light.direction.xyz));
+      radiance *= smoothstep(light.params.y, light.params.x, cd);
+    }
+  }
+  let NdotL = dot(s.N, L);
+  if (NdotL <= 0.0) {
+    return vec3f(0.0);
+  }
+  if (i32(i) == frame.shadowIndex) {
+    radiance *= shadowFactor(s.worldPos, s.N, L);
+  } else if (light.params.z >= 0.0) {
+    radiance *= localShadow(light, s.worldPos, s.N, L, dist);
+  }
+  let H = normalize(s.V + L);
+  let NdotH = max(dot(s.N, H), 0.0);
+  let HdotV = max(dot(H, s.V), 0.0);
+  let D = distributionGGX(NdotH, s.roughness * s.roughness);
+  let G = geometrySmith(s.NdotV, NdotL, s.roughness);
+  let F = fresnelSchlick(HdotV, s.F0);
+  let specular = D * G * F / (4.0 * s.NdotV * NdotL + 1e-4);
+  let kd = (vec3f(1.0) - F) * (1.0 - s.metallic);
+  return (kd * s.albedo / PI + specular) * radiance * NdotL;
+}
+
 @fragment
 fn fs_main(in: VSOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
   return shade(in, frontFacing);
@@ -272,45 +337,21 @@ fn shade(in: VSOut, frontFacing: bool) -> vec4f {
   let NdotV = max(dot(N, V), 1e-4);
 
   var Lo = vec3f(0.0);
+  let surface = Surface(in.worldPos, N, V, base.rgb, metallic, roughness, F0, NdotV);
   let count = min(frame.lightCount, arrayLength(&lights));
-  for (var i = 0u; i < count; i++) {
-    let light = lights[i];
-    let kind = light.position.w;
-    var L: vec3f;
-    var dist = 0.0;
-    var radiance = light.color.rgb * light.color.a;
-    if (kind < 0.5) {
-      L = normalize(-light.direction.xyz);
-    } else {
-      let toLight = light.position.xyz - in.worldPos;
-      dist = length(toLight);
-      L = toLight / max(dist, 1e-4);
-      let range = max(light.direction.w, 1e-3);
-      let falloff = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);
-      radiance *= falloff * falloff / (dist * dist + 1.0);
-      if (kind > 1.5) {
-        let cd = dot(-L, normalize(light.direction.xyz));
-        radiance *= smoothstep(light.params.y, light.params.x, cd);
-      }
+  // Directional lights light every pixel; the rest only where their cluster lists them.
+  let directional = min(frame.clusterInfo.x, count);
+  for (var i = 0u; i < directional; i++) {
+    Lo += lightContribution(i, surface);
+  }
+  let cluster = clusterOf(in.clip.xy, in.worldPos);
+  let first = CLUSTER_HEADER + clusterLights[cluster * 2u];
+  let listed = clusterLights[cluster * 2u + 1u];
+  for (var k = 0u; k < listed; k++) {
+    let i = clusterLights[first + k];
+    if (i < count) {
+      Lo += lightContribution(i, surface);
     }
-    let NdotL = dot(N, L);
-    if (NdotL <= 0.0) {
-      continue;
-    }
-    if (i32(i) == frame.shadowIndex) {
-      radiance *= shadowFactor(in.worldPos, N, L);
-    } else if (light.params.z >= 0.0) {
-      radiance *= localShadow(light, in.worldPos, N, L, dist);
-    }
-    let H = normalize(V + L);
-    let NdotH = max(dot(N, H), 0.0);
-    let HdotV = max(dot(H, V), 0.0);
-    let D = distributionGGX(NdotH, roughness * roughness);
-    let G = geometrySmith(NdotV, NdotL, roughness);
-    let F = fresnelSchlick(HdotV, F0);
-    let specular = D * G * F / (4.0 * NdotV * NdotL + 1e-4);
-    let kd = (vec3f(1.0) - F) * (1.0 - metallic);
-    Lo += (kd * base.rgb / PI + specular) * radiance * NdotL;
   }
 
   let Fa = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);

@@ -35,6 +35,11 @@ struct Frame {
   // xy = this frame's subpixel offset in NDC, added to mesh clip positions (0 without temporal antialiasing). viewProj
   // itself isn't jittered, so the overlay pass's helpers drawn after the resolve stay put.
   jitter: vec4f,
+  // Clustered lighting (clusters.ts): x, y = a tile's size in pixels; a view depth d is in slice
+  // floor(log(d) · z + w).
+  clusterTile: vec4f,
+  // x = lights before the clustered ones (the directional lights, which light every pixel).
+  clusterInfo: vec4u,
 };
 
 // 64 bytes per light, see Renderer.writeLights().

@@ -52,7 +52,7 @@ Engine.step(dt)                         src/engine/engine.ts
   updateParticles(scene, dt)            emitters queue their steps (game time in Play, real time in the editor)
   input.endFrame(); scene.updateMatrices()
   overlay.begin(); beforeRender hooks   editor builds gizmo/icons into OverlayBuilder
-  renderer.render(scene, camera, …)     uploads, then a frame graph: shadow cascades, light shadows, particles → main (meshes, sky, particles; HDR MSAA) → tonemap →
+  renderer.render(scene, camera, …)     uploads, then a frame graph: shadow cascades, light shadows, particles, light clustering → main (meshes, sky, particles; HDR MSAA) → tonemap →
                                         overlay (grid, world 2D, overlay, HUD), compiled and executed in one encoder
   afterRender hooks                     editor reads RenderStats
   draw2d.clear(); scene.processDestroyed()  immediate 2D layer reset; deferred destroys (onDisable → onDestroy → detach)
@@ -352,7 +352,8 @@ Engine.step(dt)                         src/engine/engine.ts
   (`createTexture`, sized from the output size that `resizeIfNeeded()` sets). The passes: `shadow 0`… (one per cascade, each attaching its `layer`), `light shadow 0`… (one per point/spot layer,
   into `local shadow map`), `environment capture` and `environment filter` (compute, only in frames whose sky
   changed); `particles` (compute, when a particle system has steps to run: it writes buffers, which the graph doesn't
-  track, so it's a `sideEffect` declared before `main`); `main` (meshes
+  track, so it's a `sideEffect` declared before `main`); `light clustering` (compute, every frame, a `sideEffect`
+  declared before `main` for the same reason: fills the cluster light lists, see **Lights**); `main` (meshes
   and sky as linear radiance into `hdr color`, cleared to alpha 0 so the tonemap knows where nothing was drawn; with
   TAA also `velocity`, `rg16float`); `taa` (TAA only: resolves `hdr color` into one of two persistent, imported
   history textures, reading the other); `bloom prefilter`, `bloom down 1`…, `bloom up …0` (only while
@@ -382,11 +383,21 @@ Engine.step(dt)                         src/engine/engine.ts
   placed). `allMeshVariantKeys()` lists every valid key; `test:render` builds them all. Material features a uniform
   or a placeholder texture can express (unlit, the main pass's alpha cutoff, the material maps) stay runtime
   branches in `mesh.wgsl`, not variants. The grid, overlay, sky, tonemap, mipmap and 2D pipelines are hand-built.
-- **Lights** (`selectLights()` in `culling.ts`): each frame draws at most `MAX_LIGHTS` (128): every directional light
-  first, in scene order (so the first shadow-casting one stays the sun and the cascades' light), then the point and spot
-  lights whose range sphere reaches into the view, ranked by intensity × range² / (distance² + 1) once they don't fit.
-  Lights out of view or at intensity 0 are skipped, since they light nothing visible; `RenderStats.lightsDropped` counts
-  in-view ones over the cap. Every lit pixel still loops over all the frame's lights (clustered lighting is Phase 5).
+- **Lights** (`selectLights()` in `culling.ts`, clustered lighting in `clusters.ts`, `lightClustering.ts`,
+  `shaders/clusters.wgsl`): each frame draws at most `MAX_LIGHTS` (4096): every directional light first, in scene order
+  (so the first shadow-casting one stays the sun and the cascades' light), then the point and spot lights whose range
+  sphere reaches into the view, ranked by intensity × range² / (distance² + 1) once they don't fit. Lights out of view
+  or at intensity 0 are skipped, since they light nothing visible; `RenderStats.lightsDropped` counts in-view ones over
+  the cap. The view is cut into clusters (16 × 9 screen tiles × 24 depth slices, logarithmic from the camera's near to
+  its far plane); the `light clustering` pass tests each point and spot light's range sphere against each cluster's
+  view-space box (boxes rebuilt only when the projection or target size changes) and lists the ones that reach it. The
+  lists' buffer is an offset and a count per cluster, then one shared list of light indices (`CLUSTER_ENTRIES`) that
+  clusters take room in with an atomic counter, so a crowded cluster loses nothing until the whole list runs out; each
+  cluster's indices stay in light order. The mesh shader loops over the directional lights (`frame.clusterInfo.x` of
+  them), then only its pixel's cluster (`clusterOf()`: tile from the fragment's position, slice from its view depth).
+  `assignLights()` is the pass's CPU reference: `tests/unit/clusters.test.ts` checks it never misses a light, and
+  `tests/render` compares the GPU's lists with it. The `CLUSTER_*` constants reach WGSL through `CLUSTER_WGSL`, prepended
+  to the mesh and clustering shaders, so they aren't mirrored by hand.
 - **Culling and instancing** (`culling.ts`, `batching.ts`): each frame `Renderer.render()` hands the live
   `MeshRenderer`s to its `DrawList`, which tests every mesh's bounds (as a box under the world matrix) against the
   camera's frustum and, for casters, each shadow cascade's (`frustumPlanes()` works on any view-projection here), then
@@ -525,8 +536,8 @@ Engine.step(dt)                         src/engine/engine.ts
 - **Lights shine along local −Z.** Use `quat.lookRotation(dir)` to aim one.
 - **Uniform layouts are mirrored by hand** between TS and WGSL. When you
   change one side, change the other:
-  - `Frame` (672 B, with the inverse view-projection, the sky, the shadow cascades, the previous view-projection and
-    the TAA jitter): `shaders/common.wgsl` ↔
+  - `Frame` (704 B, with the inverse view-projection, the sky, the shadow cascades, the previous view-projection, the
+    TAA jitter and the cluster grid): `shaders/common.wgsl` ↔
     `Renderer.render()` (the `fv`/`fu`/`fi` offsets). Sky mode codes come from `SKY_MODE_INDEX`.
   - `Light` (64 B, 16 floats): `common.wgsl` ↔ the light packing loop in
     `Renderer.render()` (and the local shadow assignment after it, which fills `params.zw`). Type codes come from
@@ -560,10 +571,12 @@ Engine.step(dt)                         src/engine/engine.ts
   `layout: 'auto'`, a binding number per entry point's own inputs); `environment.wgsl` gets only `cube.wgsl`. The
   environment compute pipelines use `layout: 'auto'`, one entry point per group-0 binding set. Shaders load with Vite
   `?raw` imports, and `tests/render/run.mjs` emulates that with an esbuild plugin. `particleSim.wgsl` is standalone, with
-  an explicit layout (its uniform takes a dynamic offset per step).
+  an explicit layout (its uniform takes a dynamic offset per step). `clusters.wgsl` is standalone with an explicit
+  layout and mirrors the `Light` struct; it and `mesh` get `CLUSTER_WGSL` (the grid's constants) prepended, `mesh`
+  before `common`.
 - **Bind groups:** group 0 = frame (uniform, lights storage, shadow map,
   comparison sampler, sky texture, sky sampler, point/spot shadow map, its matrices storage, irradiance cube,
-  specular cube, BRDF table, their sampler), group 1 = material, group 2 = objects (the instance array, the joint matrices, the morph deltas and the morph weights, read-only storage). The frame
+  specular cube, BRDF table, their sampler, the cluster light lists), group 1 = material, group 2 = objects (the instance array, the joint matrices, the morph deltas and the morph weights, read-only storage). The frame
   group is rebuilt when the sky image changes (a 1×1 white placeholder otherwise).
   The shadow passes never bind the frame group (the shadow map would be in a usage conflict): their group 0 is their
   own (the view's matrix: one bind group per shadow view, cascades then point/spot layers, over 256-byte slots of
