@@ -18,6 +18,7 @@ import {
 import { SKY_MODES } from '../engine/sky';
 import { WATER_FIELDS, WaterVolume } from '../engine/water';
 import { FOLIAGE_FIELDS, Foliage } from '../engine/foliage';
+import { TERRAIN_FIELDS, Terrain } from '../engine/terrain';
 import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
 import { STREAMER_FIELDS, SceneStreamer } from '../engine/streaming';
 import {
@@ -292,6 +293,21 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       }
       return water;
     },
+  },
+  {
+    key: 'terrain',
+    tool: 'set_terrain',
+    title: 'Terrain',
+    description:
+      "A heightfield ground: its heights are a .terrain asset, spread over size × size meters centered on the object, colored by the object's " +
+      "material. A static rigid body with shape 'terrain' makes it solid; Foliage on it (or a parent) scatters over it.",
+    saved: TERRAIN_FIELDS,
+    fields: [
+      f('size', 'number', 'Width and depth in meters, centered on the object', positive),
+      f('textureScale', 'number', 'Meters per repeat of the material\'s textures', positive),
+    ],
+    get: (o) => o.getComponent(Terrain),
+    create: () => new Terrain(),
   },
   {
     key: 'foliage',

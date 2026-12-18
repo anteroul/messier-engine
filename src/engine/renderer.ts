@@ -40,6 +40,7 @@ import type { Antialiasing, PostProcessing } from './postProcessing';
 import { CLUSTER_WGSL } from './clusters';
 import { LightClustering } from './lightClustering';
 import { FoliageRenderer, type FoliageDraw } from './foliageRenderer';
+import { Terrain } from './terrain';
 
 /** Lights a frame draws at most. Each pixel only loops over the ones its cluster lists (clusters.ts). */
 export const MAX_LIGHTS = 4096;
@@ -1064,6 +1065,8 @@ export class Renderer {
     const draws = this.draws;
     draws.length = 0;
     for (const r of scene.query(MeshRenderer)) if (r.mesh && r.material && r.mesh.indices.length > 0) draws.push(r);
+    // Terrain chunks, each at the detail its distance from the camera calls for: renderers of objects outside the scene.
+    for (const t of scene.query(Terrain)) for (const r of t.renderers(camera.position)) draws.push(r);
     const viewProj = camera.viewProjection();
     // The lights that reach into the view, the most relevant first past MAX_LIGHTS (directional ones always).
     const lightObjects = this.frameLights;

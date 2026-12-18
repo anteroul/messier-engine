@@ -12,6 +12,10 @@ import {
   applySceneData,
   assetKind,
   ANIM_EXTENSION,
+  TERRAIN_EXTENSION,
+  Terrain,
+  encodeTerrain,
+  type TerrainData,
   dirName,
   encodeAnimationClip,
   fileName,
@@ -413,6 +417,46 @@ export class ProjectManager {
     this.resources.register(asset.id, { meshes: [], textures: [], animations: [clip] });
     this.assetContentChanged(asset);
     return asset;
+  }
+
+  /** Adds a `.terrain` asset holding `data` (in a folder project, writes its file), named after it. */
+  async createTerrainAsset(data: TerrainData): Promise<Asset> {
+    const taken = new Set(this.project.assets.map((a) => (a.path ?? a.files[0]?.name ?? '').toLowerCase()));
+    let stem = safeFileName(data.name);
+    for (let i = 2; taken.has(`${stem}${TERRAIN_EXTENSION}`.toLowerCase()); i++) stem = `${safeFileName(data.name)} ${i}`;
+    const file = `${stem}${TERRAIN_EXTENSION}`;
+    const asset: Asset = { id: newAssetId(), name: stem, files: [{ name: file, bytes: encodeTerrain(data) }] };
+    if (this.folder) {
+      const io = this.folder;
+      asset.path = file;
+      await this.enqueue(async () => {
+        for (const [path, contents] of [[joinPath(ASSETS_DIR, file), asset.files[0].bytes], [metaPath(joinPath(ASSETS_DIR, file)), metaText(asset.id)]] as const) {
+          await io.write(path, contents);
+          await this.watcher?.noteWrite(path);
+        }
+      });
+    }
+    this.project.assets.push(asset);
+    data.ref = { asset: asset.id, index: 0 };
+    this.resources.register(asset.id, { meshes: [], textures: [], terrains: [data] });
+    this.assetContentChanged(asset);
+    return asset;
+  }
+
+  /** Saves a terrain's edited heights into its asset (in a folder project, its file, in order with other folder work). */
+  writeTerrain(data: TerrainData): void {
+    const asset = data.ref && 'asset' in data.ref ? this.project.getAsset(data.ref.asset) : null;
+    if (!asset) return;
+    const bytes = encodeTerrain(data);
+    asset.files[0] = { name: asset.files[0].name, bytes };
+    if (this.folder && asset.path) {
+      const io = this.folder;
+      const path = joinPath(ASSETS_DIR, asset.path);
+      void this.enqueue(async () => {
+        await io.write(path, bytes);
+        await this.watcher?.noteWrite(path);
+      }).catch((err) => this.editor.notify(`Could not write ${asset.name}: ${(err as Error).message}`, 'error'));
+    }
   }
 
   /**
@@ -1274,6 +1318,8 @@ export class ProjectManager {
       }
       for (const s of o.getComponents(AudioSource)) if (s.clip && ours(s.clip.ref)) s.clip = res.clip(s.clip.ref) ?? s.clip;
       for (const a of o.getComponents(Animator)) a.clips = a.clips.map((c) => (ours(c.ref) ? (res.animation(c.ref) ?? c) : c));
+      const terrain = o.getComponent(Terrain);
+      if (terrain?.data && ours(terrain.data.ref)) terrain.data = res.terrain(terrain.data.ref) ?? terrain.data;
     });
     const sky = scene.sky.texture;
     if (sky && ours(sky.ref)) scene.sky.texture = res.texture(sky.ref) ?? sky;

@@ -331,6 +331,20 @@ Engine.step(dt)                         src/engine/engine.ts
   carries the time). `cullFoliage()` is the pass's CPU reference (`tests/render` compares near and far sets);
   `RenderStats.foliage` counts scattered instances and `foliageDrawn`/`foliageShadows` the drawn ones, read back a few
   frames late.
+- **Terrain** (`terrain.ts`): a `Terrain` component spreads a `TerrainData` (heights in meters on a (resolution + 1)²
+  grid, row by row along x; a `.terrain` asset, kind `'terrain'`: a 16-byte header, "MTER", version, resolution, then
+  float32 heights) over `size` × `size` meters centered on its object, colored by the object's own material (a
+  MeshRenderer without a mesh, so it saves and edits like any). It draws as `TERRAIN_CHUNK`-cell chunks at one of
+  `TERRAIN_LOD_LEVELS` levels each (by distance from the camera in chunk widths, with a tenth of slack against flicker),
+  with skirts that face out so level boundaries don't crack. The chunks are `MeshRenderer`s of objects the Terrain owns
+  and that aren't in the scene: `Renderer.render()` adds `terrain.renderers(eye)` to the draws, so they're culled,
+  batched, shadowed and lit like meshes, with no variant of their own; they follow the terrain's world transform. Cells
+  split from (−x, −z) to (+x, +z), as `heightAt()` assumes. `raycastLocal()` walks the grid (`raycastScene` uses it);
+  a RigidBody with shape `'terrain'` gets a Rapier heightfield (rows along z, columns along x, transposed from the
+  data; its collider key has the data's version); navmesh bakes and Foliage take `surfaceRenderers()`, full-detail
+  chunks that aren't drawn. Edit `data.heights` then call `data.changed()`: meshes, colliders and scatters follow. Saved
+  as `terrain: { size, textureScale, data: ref }` (`SceneResources.terrain`, `ProjectResources.terrain()`); the editor's
+  ＋ Add → Terrain makes a flat 128-cell asset (`ProjectManager.createTerrainAsset()`), and `writeTerrain()` saves edits.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
   context (master gain → compressor). Browsers only start audio after a user gesture and the engine never listens
   to the page, so the editor and `src/player.ts` call `audio.resume()` from their pointer/key handlers; before that

@@ -2263,6 +2263,39 @@ check('the toolbar Build button opens build settings', await page.$eval('#build-
 await page.keyboard.press('Escape');
 check('build settings are saved with the project', (await state(() => window.editor.project.project.manifest().build.scenes.map((s) => s.enabled).join())) === 'true,true,true,true,true,true,false');
 
+// ---- Terrain: ＋ Add → Terrain makes a flat terrain (and its .terrain asset) that a click in the viewport picks
+{
+  await page.click('details.add-menu > summary');
+  await page.click('[data-action="add-terrain"]');
+  await waitFor(() => window.editor.selected?.name === 'Terrain');
+  const made = await state(() => {
+    const o = window.editor.selected;
+    const t = o?.components.find((c) => 'textureScale' in c);
+    return {
+      name: o?.name,
+      resolution: t?.data?.resolution,
+      solid: o?.rigidBody?.shape,
+      asset: window.editor.project.project.assets.some((a) => (a.path ?? a.files[0].name).endsWith('.terrain')),
+      section: document.getElementById('inspector').innerText.includes('Texture scale'),
+    };
+  });
+  check('＋ Add → Terrain makes a selected, solid terrain with its own .terrain asset', made.resolution === 128 && made.solid === 'terrain' && made.asset && made.section, JSON.stringify(made));
+  await page.keyboard.press('Escape');
+  // Lifted off the demo's floor, which a flat terrain at the origin would lie exactly on.
+  await page.evaluate(() => {
+    window.engine.scene.findByName('Terrain').transform.position = [0, 0.3, 0];
+  });
+  const [tx, ty] = await screenOf('[3, 0.3, 6]');
+  await page.mouse.click(tx, ty);
+  await sleep(100);
+  check('clicking the terrain in the viewport selects it', (await state(() => window.editor.selected?.name)) === 'Terrain', await state(() => window.editor.selected?.name ?? 'nothing'));
+  await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyZ');
+  await page.keyboard.up('Control');
+  check('undo takes it away again', !(await state(() => !!window.engine.scene.findByName('Terrain'))));
+}
+
 // ---- Foliage: + Add… → Foliage, then 🖌 Paint in its section; dragging with Erase paints copies out, one undo step
 {
   await page.evaluate(() => {

@@ -8,6 +8,7 @@ import { worldCollider } from './physics';
 import type { GameObject, Scene } from './scene';
 import { Signal } from './signal';
 import { WaterVolume } from './water';
+import { Terrain } from './terrain';
 
 // Navigation in scenes: a NavMeshSurface bakes the walkable area from the scene's geometry (navmesh.ts), NavMeshAgents
 // find paths over it and walk them, steering round one another, and NavMeshObstacles are cut out of it (or steered
@@ -446,6 +447,14 @@ function inputSignature(surface: NavMeshSurface): string {
   const s = surface.settings();
   for (const k of Object.keys(s) as (keyof NavMeshSettings)[]) h.num(s[k]);
   forEachInput(surface, (o) => {
+    // A terrain is ground whichever geometry the surface bakes from: its heights and where it is.
+    const terrain = o.getComponent(Terrain);
+    if (terrain?.enabled && terrain.data) {
+      h.num(meshId(terrain.data as unknown as Mesh));
+      h.num(terrain.data.version);
+      h.num(terrain.size);
+      h.nums(o.computeWorldMatrix());
+    }
     if (surface.geometry === 'meshes') {
       const mesh = inputMesh(o);
       if (!mesh) return;
@@ -469,6 +478,8 @@ function inputSignature(surface: NavMeshSurface): string {
 function gatherInputs(surface: NavMeshSurface): { triangles: number[]; obstacles: CarveShape[]; signature: string } {
   const triangles: number[] = [];
   forEachInput(surface, (o) => {
+    const terrain = o.getComponent(Terrain);
+    if (terrain?.enabled && terrain.data) for (const r of terrain.surfaceRenderers()) meshTriangles(triangles, r.mesh!, r.transform.worldMatrix);
     if (surface.geometry === 'meshes') {
       const mesh = inputMesh(o);
       if (mesh) meshTriangles(triangles, mesh, o.computeWorldMatrix());

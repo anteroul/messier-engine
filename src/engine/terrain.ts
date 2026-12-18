@@ -1,0 +1,368 @@
+import { Component } from './component';
+import { Material } from './material';
+import { mat4, type Mat4, type Vec3 } from './math';
+import { Mesh, type ResourceRef } from './mesh';
+import { MeshRenderer } from './meshRenderer';
+import { GameObject } from './scene';
+
+// Terrain: a heightfield ground. Its heights live in a TerrainData (a `.terrain` asset: a square grid of
+// (resolution + 1)² heights in meters), spread over `size` × `size` meters centered on the object; the object's own
+// material (a MeshRenderer without a mesh) colors it, and its world transform moves, turns and scales it like any mesh.
+//
+// It draws as chunks of CHUNK × CHUNK cells, each at one of LOD_LEVELS detail levels picked by its distance from the
+// camera (every level halves the vertices along each side), with skirts hanging from their edges so neighbouring levels
+// don't show cracks. The chunks are MeshRenderers of hidden objects the Terrain owns (not in the scene): the renderer
+// adds them to the frame's draws, so they're culled, batched, shadowed and lit like any mesh. Raycasts walk the grid,
+// the physics world builds a heightfield collider for a RigidBody whose shape is 'terrain', and navmesh bakes and
+// Foliage take its full-detail triangles. No GPU in this file.
+
+/** Cells along a chunk's side at full detail. */
+export const TERRAIN_CHUNK = 32;
+/** Detail levels: level l draws every 2^l-th grid point. */
+export const TERRAIN_LOD_LEVELS = 4;
+/** Resolutions a TerrainData may have: whole chunks, 32 … 2048 cells along a side. */
+export const TERRAIN_RESOLUTIONS = [32, 64, 128, 256, 512, 1024, 2048] as const;
+
+export const TERRAIN_EXTENSION = '.terrain';
+export const isTerrainFile = (name: string) => name.toLowerCase().endsWith(TERRAIN_EXTENSION);
+const MAGIC = 0x5245544d; // "MTER", little-endian
+const FILE_VERSION = 1;
+const HEADER_BYTES = 16;
+
+/** Settings saved with a scene (the data is saved as a ref, `data`). Keep in sync with clone(). */
+export const TERRAIN_FIELDS = ['size', 'textureScale'] as const;
+
+/** A terrain's heights: (resolution + 1)² of them in meters, row by row along x, rows along z. */
+export class TerrainData {
+  /** Bumped by every edit (which callers make through `heights` and then `changed()`). */
+  version = 0;
+  /** Set when the data comes from (or is saved as) a project asset. */
+  ref?: ResourceRef;
+
+  constructor(
+    public name: string,
+    readonly resolution: number,
+    readonly heights: Float32Array<ArrayBuffer> = new Float32Array((resolution + 1) * (resolution + 1)),
+  ) {
+    if (!(TERRAIN_RESOLUTIONS as readonly number[]).includes(resolution)) throw new Error(`terrain resolution ${resolution} isn't one of ${TERRAIN_RESOLUTIONS.join(', ')}`);
+    if (heights.length !== (resolution + 1) * (resolution + 1)) throw new Error('terrain heights don\'t match the resolution');
+  }
+
+  /** Points along a side. */
+  get points(): number {
+    return this.resolution + 1;
+  }
+
+  /** The height at grid point (i, j), clamped to the grid. */
+  at(i: number, j: number): number {
+    const n = this.resolution;
+    return this.heights[Math.min(n, Math.max(0, j)) * (n + 1) + Math.min(n, Math.max(0, i))];
+  }
+
+  /** Call after editing `heights`: drawing, collisions and everything else built from them update. */
+  changed(): void {
+    this.version++;
+  }
+
+  /** The lowest and highest heights. */
+  range(): [number, number] {
+    let lo = Infinity, hi = -Infinity;
+    for (const h of this.heights) {
+      if (h < lo) lo = h;
+      if (h > hi) hi = h;
+    }
+    return [lo, hi];
+  }
+}
+
+/** The `.terrain` file of `data`: a 16-byte header ("MTER", version, resolution, 0), then the heights as float32. */
+export function encodeTerrain(data: TerrainData): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(HEADER_BYTES + data.heights.byteLength);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, MAGIC, true);
+  view.setUint32(4, FILE_VERSION, true);
+  view.setUint32(8, data.resolution, true);
+  const heights = new DataView(out.buffer, HEADER_BYTES);
+  for (let i = 0; i < data.heights.length; i++) heights.setFloat32(i * 4, data.heights[i], true);
+  return out;
+}
+
+/** encodeTerrain()'s inverse. Throws on bytes that aren't a terrain this version reads. */
+export function decodeTerrain(bytes: Uint8Array, name: string): TerrainData {
+  if (bytes.byteLength < HEADER_BYTES) throw new Error('not a terrain file');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== MAGIC) throw new Error('not a terrain file');
+  const version = view.getUint32(4, true);
+  if (version > FILE_VERSION) throw new Error(`terrain file version ${version} is newer than this engine reads (${FILE_VERSION})`);
+  const resolution = view.getUint32(8, true);
+  const count = (resolution + 1) * (resolution + 1);
+  if (bytes.byteLength < HEADER_BYTES + count * 4) throw new Error('terrain file is cut short');
+  const heights = new Float32Array(count);
+  for (let i = 0; i < count; i++) heights[i] = view.getFloat32(HEADER_BYTES + i * 4, true);
+  return new TerrainData(name, resolution, heights);
+}
+
+/** One chunk's renderer at the detail it draws with now. */
+interface Chunk {
+  holder: GameObject;
+  renderer: MeshRenderer;
+  level: number;
+}
+
+export class Terrain extends Component {
+  /** The heights (a `.terrain` asset), or null (nothing drawn). */
+  data: TerrainData | null = null;
+  /** Width and depth in meters (the object's local units), centered on the object. */
+  size = 100;
+  /** Meters per repeat of the material's textures. */
+  textureScale = 4;
+
+  private _chunks: Chunk[] = [];
+  /** Full-detail chunk renderers that aren't drawn: the surface Foliage and navmesh bakes read. */
+  private _surface: MeshRenderer[] = [];
+  private readonly _meshes = new Map<string, Mesh>();
+  private _built = '';
+  private _placed = -1;
+  private _defaultMaterial: Material | null = null;
+
+  constructor(opts: Partial<Pick<Terrain, 'data' | (typeof TERRAIN_FIELDS)[number]>> = {}) {
+    super();
+    Object.assign(this, opts);
+  }
+
+  /** Meters between grid points. */
+  get cellSize(): number {
+    return this.data ? this.size / this.data.resolution : 0;
+  }
+
+  /** The height (local y) at local (x, z), as the full-detail triangles have it; 0 off the terrain or without data. */
+  heightAt(x: number, z: number): number {
+    const d = this.data;
+    if (!d) return 0;
+    const n = d.resolution, cell = this.size / n;
+    const fx = Math.min(n - 1e-6, Math.max(0, (x + this.size / 2) / cell));
+    const fz = Math.min(n - 1e-6, Math.max(0, (z + this.size / 2) / cell));
+    const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j;
+    const h00 = d.at(i, j), h10 = d.at(i + 1, j), h01 = d.at(i, j + 1), h11 = d.at(i + 1, j + 1);
+    // Each cell is split from its (−x, −z) corner to its (+x, +z) corner, as chunkMesh() triangulates.
+    return tx >= tz ? h00 + (h10 - h00) * tx + (h11 - h10) * tz : h00 + (h01 - h00) * tz + (h11 - h01) * tx;
+  }
+
+  /**
+   * Where a ray (local space; `dir` needn't be unit length) first meets the terrain, as a distance along `dir` in its
+   * units, or null. Walks the cells the ray crosses (above the terrain's lowest point), testing their two triangles.
+   */
+  raycastLocal(origin: Readonly<Vec3>, dir: Readonly<Vec3>): number | null {
+    const d = this.data;
+    if (!d) return null;
+    const half = this.size / 2, n = d.resolution, cell = this.size / n;
+    const [lo, hi] = d.range();
+    // Clip the ray to the terrain's box.
+    let t0 = 0, t1 = Infinity;
+    const min = [-half, lo - 1e-3, -half], max = [half, hi + 1e-3, half];
+    for (let k = 0; k < 3; k++) {
+      if (Math.abs(dir[k]) < 1e-12) {
+        if (origin[k] < min[k] || origin[k] > max[k]) return null;
+        continue;
+      }
+      let a = (min[k] - origin[k]) / dir[k], b = (max[k] - origin[k]) / dir[k];
+      if (a > b) [a, b] = [b, a];
+      t0 = Math.max(t0, a);
+      t1 = Math.min(t1, b);
+      if (t0 > t1) return null;
+    }
+    // Grid traversal (Amanatides–Woo) over x and z, from where the ray enters the box.
+    const px = origin[0] + dir[0] * t0, pz = origin[2] + dir[2] * t0;
+    let i = Math.min(n - 1, Math.max(0, Math.floor((px + half) / cell)));
+    let j = Math.min(n - 1, Math.max(0, Math.floor((pz + half) / cell)));
+    const stepI = dir[0] > 0 ? 1 : -1, stepJ = dir[2] > 0 ? 1 : -1;
+    const next = (c: number, step: number, p0: number, dk: number) => (Math.abs(dk) < 1e-12 ? Infinity : ((-half + (c + (step > 0 ? 1 : 0)) * cell - p0) / dk));
+    let tMaxI = t0 + next(i, stepI, px, dir[0]), tMaxJ = t0 + next(j, stepJ, pz, dir[2]);
+    const tDeltaI = Math.abs(dir[0]) < 1e-12 ? Infinity : cell / Math.abs(dir[0]);
+    const tDeltaJ = Math.abs(dir[2]) < 1e-12 ? Infinity : cell / Math.abs(dir[2]);
+    const p = (gi: number, gj: number): Vec3 => [-half + gi * cell, d.at(gi, gj), -half + gj * cell];
+    for (let guard = 0; guard < 4 * n + 4 && i >= 0 && j >= 0 && i < n && j < n; guard++) {
+      const a = p(i, j), b = p(i + 1, j), c = p(i, j + 1), e = p(i + 1, j + 1);
+      const hit = minT(rayTriangle(origin, dir, a, e, b), rayTriangle(origin, dir, a, c, e));
+      if (hit !== null && hit >= t0 - 1e-6) return hit;
+      if (Math.min(tMaxI, tMaxJ) > t1) break;
+      if (tMaxI < tMaxJ) {
+        i += stepI;
+        tMaxI += tDeltaI;
+      } else {
+        j += stepJ;
+        tMaxJ += tDeltaJ;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The chunk renderers to draw this frame, each at the detail its distance from `eye` (world space) calls for. Their
+   * objects follow this one's world transform, material and shadow setting.
+   */
+  renderers(eye: Readonly<Vec3>): MeshRenderer[] {
+    const d = this.data;
+    if (!d || !this.attached) return [];
+    this.sync();
+    const world = this.transform.worldMatrix;
+    const chunks = d.resolution / TERRAIN_CHUNK;
+    const chunkSize = this.size / chunks;
+    // The world size of a chunk, for its distance in chunks (scaled objects switch detail at scaled distances).
+    const scale = Math.max(Math.hypot(world[0], world[1], world[2]), Math.hypot(world[8], world[9], world[10]), 1e-6);
+    const material = this.gameObject.material ?? (this._defaultMaterial ??= new Material('Terrain'));
+    const casts = this.gameObject.castShadows;
+    const out: MeshRenderer[] = [];
+    this._chunks.forEach((chunk, k) => {
+      const cx = k % chunks, cz = Math.floor(k / chunks);
+      const lx = -this.size / 2 + (cx + 0.5) * chunkSize, lz = -this.size / 2 + (cz + 0.5) * chunkSize;
+      const ly = d.at(Math.min(d.resolution, (cx + 0.5) * TERRAIN_CHUNK), Math.min(d.resolution, (cz + 0.5) * TERRAIN_CHUNK));
+      const wx = world[0] * lx + world[4] * ly + world[8] * lz + world[12];
+      const wy = world[1] * lx + world[5] * ly + world[9] * lz + world[13];
+      const wz = world[2] * lx + world[6] * ly + world[10] * lz + world[14];
+      // Distance in chunk widths, past the chunk's own half width. Level l covers 2^(l−1) … 2^l of them (level 0 up to
+      // one), with a tenth of slack each way so a chunk on a boundary doesn't flicker between levels.
+      const dist = Math.max(0, Math.hypot(wx - eye[0], wy - eye[1], wz - eye[2]) / (chunkSize * scale) - 0.75);
+      let level = chunk.level;
+      while (level < TERRAIN_LOD_LEVELS - 1 && dist > 2 ** level * 1.1) level++;
+      while (level > 0 && dist < 2 ** (level - 1) * 0.9) level--;
+      chunk.level = level;
+      const mesh = this.chunkMesh(cx, cz, chunk.level);
+      if (chunk.renderer.mesh !== mesh) chunk.renderer.mesh = mesh;
+      chunk.renderer.material = material;
+      chunk.renderer.castShadows = casts;
+      out.push(chunk.renderer);
+    });
+    return out;
+  }
+
+  /** Full-detail renderers of every chunk (not drawn), following this object: what Foliage and navmesh bakes use. */
+  surfaceRenderers(): MeshRenderer[] {
+    if (!this.data || !this.attached) return [];
+    this.sync();
+    const chunks = this.data.resolution / TERRAIN_CHUNK;
+    this._surface.forEach((r, k) => {
+      const mesh = this.chunkMesh(k % chunks, Math.floor(k / chunks), 0, false);
+      if (r.mesh !== mesh) r.mesh = mesh;
+    });
+    return this._surface;
+  }
+
+  /** The mesh of chunk (cx, cz) at detail `level`, with skirts unless `skirts` is false. Cached per data version. */
+  chunkMesh(cx: number, cz: number, level: number, skirts = true): Mesh {
+    const d = this.data!;
+    const key = `${cx},${cz},${level},${skirts}`;
+    let mesh = this._meshes.get(key);
+    if (!mesh) {
+      mesh = buildChunk(d, this.size, this.textureScale, cx, cz, level, skirts);
+      this._meshes.set(key, mesh);
+    }
+    return mesh;
+  }
+
+  /** Makes the chunk objects (and drops cached meshes) when the data, size or texture scale changed; places them. */
+  private sync(): void {
+    const d = this.data!;
+    const built = `${d.resolution}:${d.version}:${this.size}:${this.textureScale}`;
+    if (built !== this._built) {
+      for (const m of this._meshes.values()) m.destroy();
+      this._meshes.clear();
+      const count = (d.resolution / TERRAIN_CHUNK) ** 2;
+      const make = (): MeshRenderer => new GameObject(`${this.gameObject.name} chunk`).attachComponent(new MeshRenderer());
+      if (this._chunks.length !== count) {
+        this._chunks = Array.from({ length: count }, () => {
+          const renderer = make();
+          return { holder: renderer.gameObject, renderer, level: 0 };
+        });
+        this._surface = Array.from({ length: count }, make);
+      }
+      this._built = built;
+      this._placed = -1;
+    }
+    // The chunk objects follow this one's world transform (they aren't in the scene, so they have no parent).
+    const world = this.transform.worldMatrix;
+    if (this.transform._worldVersion !== this._placed) {
+      this._placed = this.transform._worldVersion;
+      const { t, r, s } = mat4.decompose(world as Mat4);
+      for (const c of [...this._chunks.map((c) => c.renderer), ...this._surface]) {
+        c.transform.position = [t[0], t[1], t[2]];
+        c.transform.rotation = [r[0], r[1], r[2], r[3]];
+        c.transform.scale = [s[0], s[1], s[2]];
+      }
+    }
+  }
+
+  clone(): Terrain {
+    // The data is an asset, shared like a mesh.
+    const t = new Terrain({ data: this.data, size: this.size, textureScale: this.textureScale });
+    t.enabled = this.enabled;
+    return t;
+  }
+}
+
+/** A chunk's mesh: its grid points at detail `level` (positions, normals from the full-detail grid, uvs), and skirts. */
+function buildChunk(d: TerrainData, size: number, textureScale: number, cx: number, cz: number, level: number, skirts: boolean): Mesh {
+  const step = 2 ** level;
+  const side = TERRAIN_CHUNK / step + 1;
+  const n = d.resolution, cell = size / n, half = size / 2;
+  const i0 = cx * TERRAIN_CHUNK, j0 = cz * TERRAIN_CHUNK;
+  const verts: number[] = [];
+  const idx: number[] = [];
+  const tile = Math.max(textureScale, 1e-3);
+  const vertex = (gi: number, gj: number, drop: number) => {
+    const x = -half + gi * cell, z = -half + gj * cell;
+    // Normal from the slopes around the point, at full detail (so coarser levels shade like the finest).
+    const nx = d.at(gi - 1, gj) - d.at(gi + 1, gj), nz = d.at(gi, gj - 1) - d.at(gi, gj + 1), ny = 2 * cell;
+    const l = Math.hypot(nx, ny, nz);
+    verts.push(x, d.at(gi, gj) - drop, z, nx / l, ny / l, nz / l, x / tile, z / tile);
+    return verts.length / 8 - 1;
+  };
+  for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) vertex(i0 + i * step, j0 + j * step, 0);
+  for (let j = 0; j + 1 < side; j++) {
+    for (let i = 0; i + 1 < side; i++) {
+      const a = j * side + i, b = a + 1, c = a + side, e = c + 1;
+      // Counterclockwise from above, split from the (−x, −z) corner to the (+x, +z) one (Terrain.heightAt()).
+      idx.push(a, e, b, a, c, e);
+    }
+  }
+  if (skirts) {
+    // A strip hanging down from each edge, deep enough to cover the step to a coarser neighbour.
+    const drop = cell * step * 2;
+    const edges: [number, number][][] = [
+      Array.from({ length: side }, (_, i) => [i, 0]),
+      Array.from({ length: side }, (_, i) => [side - 1, i]),
+      Array.from({ length: side }, (_, i) => [side - 1 - i, side - 1]),
+      Array.from({ length: side }, (_, i) => [0, side - 1 - i]),
+    ];
+    for (const edge of edges) {
+      for (let k = 0; k + 1 < edge.length; k++) {
+        const [ia, ja] = edge[k], [ib, jb] = edge[k + 1];
+        const top0 = ja * side + ia, top1 = jb * side + ib;
+        const low0 = vertex(i0 + ia * step, j0 + ja * step, drop), low1 = vertex(i0 + ib * step, j0 + jb * step, drop);
+        // The edges run clockwise seen from above (x right, z toward the viewer): this order faces the strip out.
+        idx.push(top0, low1, low0, top0, top1, low1);
+      }
+    }
+  }
+  const mesh = new Mesh(`Terrain ${cx},${cz} L${level}`, new Float32Array(verts), new Uint32Array(idx));
+  return mesh;
+}
+
+/** Möller–Trumbore: the distance along `dir` to triangle (a, b, c), either face, or null. */
+function rayTriangle(o: Readonly<Vec3>, dir: Readonly<Vec3>, a: Vec3, b: Vec3, c: Vec3): number | null {
+  const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const p = [dir[1] * e2[2] - dir[2] * e2[1], dir[2] * e2[0] - dir[0] * e2[2], dir[0] * e2[1] - dir[1] * e2[0]];
+  const det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+  if (Math.abs(det) < 1e-12) return null;
+  const inv = 1 / det;
+  const s = [o[0] - a[0], o[1] - a[1], o[2] - a[2]];
+  const u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) * inv;
+  if (u < -1e-7 || u > 1 + 1e-7) return null;
+  const q = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]];
+  const v = (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]) * inv;
+  if (v < -1e-7 || u + v > 1 + 1e-7) return null;
+  const t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv;
+  return t >= 0 ? t : null;
+}
+
+const minT = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.min(a, b));

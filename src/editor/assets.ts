@@ -11,7 +11,7 @@ export const ASSET_MIME = 'application/x-messier-asset';
 /** dataTransfer type of an object dragged out of the hierarchy; the value is its GameObject id. */
 export const OBJECT_MIME = 'application/x-messier-object';
 
-const ICONS = { model: '◆', image: '▣', sound: '♪', prefab: '⬢', animation: '◷', other: '·' } as const;
+const ICONS = { model: '◆', image: '▣', sound: '♪', prefab: '⬢', animation: '◷', terrain: '⛰', other: '·' } as const;
 /** A clapper board: an animation clip's icon in the list, and the badge on its thumbnail in the grid. */
 const CLAPPER =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="18" height="11" rx="1.5" fill="currentColor"/>' +
@@ -23,6 +23,7 @@ const HINTS = {
   image: 'Drag onto an object to use as its texture, or onto the sky; double-click for the sky',
   sound: 'Drag into the viewport for an Audio Source',
   animation: 'An animation clip: drag onto an object to add it to its Animator; double-click for the selected object',
+  terrain: 'A terrain\'s heights: a Terrain component on an object uses them',
   other: 'Used by a model next to it',
 } as const;
 

@@ -4,6 +4,7 @@ import type { GameObject, Scene } from './scene';
 import { VERTEX_STRIDE_FLOATS } from './mesh';
 import { compare2D, Renderer2D } from './shapes2d';
 import { Clip2D, Mask2D } from './mask2d';
+import { Terrain } from './terrain';
 
 export interface RaycastHit {
   object: GameObject;
@@ -140,6 +141,18 @@ export function raycastScene(scene: Scene, ray: Ray, filter?: (o: GameObject) =>
     for (const c of o.children) visit(c);
   };
   for (const c of scene.root.children) visit(c);
+  // Terrain: the ray in the terrain's local space, walked over its grid.
+  for (const t of scene.query(Terrain)) {
+    if (filter && !filter(t.gameObject)) continue;
+    const inv = mat4.invert(t.transform.worldMatrix);
+    if (!inv) continue;
+    const o = vec3.transformPoint(inv, ray.origin), d = vec3.transformDir(inv, ray.dir);
+    const s = t.raycastLocal(o, d);
+    if (s === null) continue;
+    const point = vec3.transformPoint(t.transform.worldMatrix, vec3.addScaled(o, d, s));
+    const distance = vec3.distance(point, ray.origin);
+    if (!best || distance < best.distance) best = { object: t.gameObject, distance, point };
+  }
   return best;
 }
 

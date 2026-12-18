@@ -29,6 +29,8 @@ import {
   Joint,
   WaterVolume,
   Foliage,
+  Terrain,
+  TerrainData,
   ParticleSystem,
   Button,
   Toggle,
@@ -568,6 +570,34 @@ export class Editor {
 
   /** An object with an AudioSource playing a synthesized blip, in front of the view. */
   /** A particle system that sprays sparks upward. */
+  /**
+   * A new terrain: flat heights in a new `.terrain` asset, 64 m across, with a static terrain collider. Undoing the add
+   * removes the object; the asset stays, like a new animation clip's.
+   */
+  async createTerrain(): Promise<GameObject> {
+    const data = new TerrainData('Terrain', 128);
+    await this.project.createTerrainAsset(data);
+    const obj = new GameObject('Terrain');
+    obj.attachComponent(new Terrain({ data, size: 64 }));
+    obj.material = new Material('Terrain', { baseColor: [0.3, 0.4, 0.22, 1], roughness: 0.95 });
+    obj.rigidBody = new RigidBody('static', { shape: 'terrain' });
+    return this.addObject(obj);
+  }
+
+  /** Removes `obj`'s Terrain component (its asset stays). Undoable. */
+  removeTerrain(obj: GameObject): void {
+    const t = obj.getComponent(Terrain);
+    if (!t) return;
+    const index = obj.components.indexOf(t);
+    const apply = (attach: boolean) => {
+      if (attach && !t.attached) obj.attachComponent(t, index);
+      else if (!attach && t.attached) obj.detachComponent(t);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(false);
+    this.history.push({ label: `Remove terrain from ${obj.name}`, undo: () => apply(true), redo: () => apply(false) });
+  }
+
   createParticles(parent?: GameObject): GameObject {
     const obj = new GameObject('Particles');
     obj.attachComponent(new ParticleSystem());
@@ -2570,6 +2600,7 @@ export class Editor {
       'add-screen-text': () => this.createText2D(true),
       'add-audio': () => this.createAudioSource(),
       'add-particles': () => this.createParticles(),
+      'add-terrain': () => void this.createTerrain(),
       'add-navmesh': () => this.createNavSurface(),
       'add-agent': () => this.createNavAgent(),
       'add-button': () => this.createWidget('button'),

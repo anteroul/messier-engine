@@ -5,6 +5,7 @@ import { Component } from './component';
 import { Joint } from './joint';
 import { resolvePath } from './skin';
 import { WaterVolume } from './water';
+import { Terrain } from './terrain';
 import { mat4, quat, vec3, type Quat, type Vec3 } from './math';
 import { VERTEX_STRIDE_FLOATS, type Mesh } from './mesh';
 import type { GameObject, Scene } from './scene';
@@ -18,9 +19,9 @@ import type { GameObject, Scene } from './scene';
 // simulation directly. Rapier is loaded once, asynchronously (initPhysics()).
 
 export type BodyType = 'dynamic' | 'static' | 'kinematic';
-export type ColliderShape = 'box' | 'sphere' | 'capsule' | 'convex' | 'mesh';
+export type ColliderShape = 'box' | 'sphere' | 'capsule' | 'convex' | 'mesh' | 'terrain';
 export const BODY_TYPES: readonly BodyType[] = ['dynamic', 'static', 'kinematic'];
-export const COLLIDER_SHAPES: readonly ColliderShape[] = ['box', 'sphere', 'capsule', 'convex', 'mesh'];
+export const COLLIDER_SHAPES: readonly ColliderShape[] = ['box', 'sphere', 'capsule', 'convex', 'mesh', 'terrain'];
 /** Shapes made from the object's mesh (its MeshRenderer's) rather than from the body's own sizes. */
 export const MESH_SHAPES: readonly ColliderShape[] = ['convex', 'mesh'];
 
@@ -932,7 +933,7 @@ export class PhysicsWorld {
     const mesh = MESH_SHAPES.includes(rb.shape) ? rb.gameObject.mesh : null;
     const key = [
       rb.shape, rb.type, ...rb.center, ...rb.halfExtents, rb.radius, rb.height, ...s, rb.mass, rb.friction, rb.restitution,
-      rb.isTrigger, rb.layer, rb.collidesWith, mesh ? meshKey(mesh) : '',
+      rb.isTrigger, rb.layer, rb.collidesWith, mesh ? meshKey(mesh) : '', rb.shape === 'terrain' ? terrainKey(rb.gameObject.getComponent(Terrain)) : '',
     ].join();
     if (key !== link.shapeKey) {
       if (link.collider) {
@@ -985,6 +986,16 @@ export class PhysicsWorld {
  * give a body mass or keep things out of it. Without a usable mesh, the bounds' box stands in.
  */
 function colliderDesc(rb: RigidBody, s: Readonly<Vec3>, mesh: Mesh | null): RAPIER.ColliderDesc {
+  if (rb.shape === 'terrain') {
+    const t = rb.gameObject.getComponent(Terrain);
+    const d = t?.data;
+    // Without terrain data, a thin box stands in.
+    if (!t || !d) return RAPIER.ColliderDesc.cuboid(0.5 * s[0], 1e-3, 0.5 * s[2]);
+    // Rapier's heightfield: rows along z and columns along x, stored column by column, centered like the Terrain.
+    const n = d.resolution, heights = new Float32Array((n + 1) * (n + 1));
+    for (let x = 0; x <= n; x++) for (let z = 0; z <= n; z++) heights[x * (n + 1) + z] = d.heights[z * (n + 1) + x];
+    return RAPIER.ColliderDesc.heightfield(n, n, heights, { x: t.size * s[0], y: s[1], z: t.size * s[2] });
+  }
   if (MESH_SHAPES.includes(rb.shape)) {
     const points = mesh ? scaledPositions(mesh, s) : null;
     let desc: RAPIER.ColliderDesc | null = null;
@@ -1136,6 +1147,15 @@ function scaledPositions(mesh: Mesh, s: Readonly<Vec3>): Float32Array | null {
 /** Identifies a mesh's current geometry for the collider cache: the mesh itself, and its size (edited meshes). */
 const meshIds = new WeakMap<Mesh, number>();
 let nextMeshId = 1;
+/** Identifies a terrain's current heights for the collider cache: the data, its edits, the terrain's size. */
+const terrainIds = new WeakMap<object, number>();
+function terrainKey(t: Terrain | null): string {
+  if (!t?.data) return 'none';
+  let id = terrainIds.get(t.data);
+  if (id === undefined) terrainIds.set(t.data, (id = nextMeshId++));
+  return `${id}:${t.data.version}:${t.size}`;
+}
+
 function meshKey(mesh: Mesh): string {
   let id = meshIds.get(mesh);
   if (id === undefined) meshIds.set(mesh, (id = nextMeshId++));

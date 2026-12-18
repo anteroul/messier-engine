@@ -2265,6 +2265,70 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   writeFileSync(`${OUT}/foliage.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
+// ---- terrain: rolling heights in chunks, drawn and shadowed like meshes, at full detail near and coarser far.
+// Saved as terrain.png.
+{
+  const { Material, Light, Terrain, TerrainData } = engine;
+  const device = renderer.device;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const s = new Scene();
+  s.background = [0, 0, 0];
+  s.ambientIntensity = 0.2;
+  const sun = s.add(new GameObject('Sun'));
+  sun.light = new Light('directional', [1, 0.95, 0.85], 3);
+  sun.light.castShadows = true;
+  sun.transform.rotation = quat.lookRotation(vec3.normalize([0.5, -0.7, -0.3]));
+  const data = new TerrainData('Hills', 128);
+  for (let j = 0; j <= 128; j++) for (let i = 0; i <= 128; i++) data.heights[j * 129 + i] = Math.sin(i / 9) * Math.cos(j / 13) * 6 + i * 0.05;
+  const ground = s.add(new GameObject('Ground'));
+  ground.attachComponent(new Terrain({ data, size: 200 }));
+  ground.material = new Material('Grass', { baseColor: [0.3, 0.5, 0.2, 1], roughness: 0.9 });
+  s.updateMatrices();
+  const cam = new Camera();
+  cam.position = [0, 30, 90];
+  cam.target = [0, 0, 0];
+  cam.aspect = W / H;
+  cam.far = 1000;
+  device.pushErrorScope('validation');
+  const nearStats = { ...renderer.render(s, cam, { time: 0 }) };
+  const pixels = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const e = device.createCommandEncoder();
+  e.copyTextureToBuffer({ texture: current! }, { buffer: pixels, bytesPerRow: bpr }, [W, H]);
+  device.queue.submit([e.finish()]);
+  await pixels.mapAsync(GPUMapMode.READ);
+  const px = new Uint8Array(pixels.getMappedRange()).slice();
+  pixels.destroy();
+  const farCam = new Camera();
+  farCam.position = [0, 300, 900];
+  farCam.target = [0, 0, 0];
+  farCam.aspect = W / H;
+  farCam.far = 3000;
+  const farStats = { ...renderer.render(s, farCam, { time: 0 }) };
+  const err = await device.popErrorScope();
+  const chunks = (128 / 32) ** 2;
+  check('a terrain renders without errors, its chunks drawn and casting shadows', !err && nearStats.instances >= 8 && nearStats.instances <= chunks && nearStats.shadowCasters > 0,
+    err?.message ?? JSON.stringify(nearStats));
+  check('…far away with fewer triangles', farStats.triangles < nearStats.triangles * 0.6, `${farStats.triangles} < ${nearStats.triangles}`);
+  const bgra = (fakeContext as any).format === 'bgra8unorm';
+  let lit = 0;
+  for (let y = Math.floor(H * 0.6); y < H; y += 4) for (let x = 0; x < W; x += 4) {
+    const o = y * bpr + x * 4;
+    if (px[o + 1] > 20) lit++;
+  }
+  check('the ground fills the bottom of the frame', lit > (W / 4) * (H * 0.4 / 4) * 0.9, `${lit}`);
+  const raw = Buffer.alloc((W * 4 + 1) * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = y * bpr + x * 4, d = y * (W * 4 + 1) + 1 + x * 4;
+      raw[d] = px[o + (bgra ? 2 : 0)];
+      raw[d + 1] = px[o + 1];
+      raw[d + 2] = px[o + (bgra ? 0 : 2)];
+      raw[d + 3] = 255;
+    }
+  }
+  writeFileSync(`${OUT}/terrain.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+
 await new Promise((r) => setTimeout(r, 100));
 check('no uncaptured GPU errors', errors.length === 0, errors.join(' | '));
 console.log(failures ? `${failures} FAILURE(S)` : 'ALL PASSED');

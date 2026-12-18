@@ -12,6 +12,13 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- Terrain: **＋ Add → Terrain** makes a heightfield ground (its heights a new `.terrain` asset), colored by its object's
+  material and drawn in chunks that get coarser with distance. A static Rigid Body with the new *terrain* shape makes
+  it solid; clicks and ray casts hit it, navmesh bakes walk on it, and Foliage on it (or a parent) grows over it. The
+  `set_terrain` agent tool sets its size and texture scale. Sculpting and painting come next.
+
+### Added
+
 - Foliage: a **Foliage** component (**+ Add… → Foliage** on an object, or the `set_foliage` agent tool) scatters copies of a
   source object's mesh and material (grass, flowers, stones) over the meshes of its object and everything under it:
   so many per square meter, seeded, on slopes and heights in range, thinning out with distance. The copies aren't

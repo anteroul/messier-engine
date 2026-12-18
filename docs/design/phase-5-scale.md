@@ -243,6 +243,14 @@ spec in `src/agent/fields.ts` (`set_terrain`), as AGENTS.md's "Add a component t
 **Steps:** heightfield data, rendering and collider; raycasts and navmesh; sculpt and paint tools with undo; foliage
 scatter and drawing; a Lanternfall rebuild of the valley on terrain; benchmark row.
 
+**Terrain, part 1 (done):** `terrain.ts`: the data and its `.terrain` file, the component, chunks with four levels and
+skirts, `heightAt()`, `raycastLocal()`; a `'terrain'` collider shape (Rapier heightfield), terrain in `raycastScene`,
+navmesh inputs and Foliage surfaces; saving; ＋ Add → Terrain, an inspector section and `set_terrain`. One change from
+the design above: heights aren't read in a vertex-stage variant. Each chunk level is a CPU mesh, cached per edit, drawn
+by renderers the Terrain owns outside the scene, so culling, batching, shadows, clustered lighting and TAA all apply
+as they are; splat layers will need a material of their own either way. Next: sculpting with undo, then splat painting,
+then Lanternfall's valley on a terrain.
+
 **Foliage, done first (before terrain):** `Foliage` (`foliage.ts`) scatters its source object's mesh over the meshes of
 its object instead of a terrain's density maps, so it works on any ground today and a terrain can be its surface later.
 The GPU part (`foliageRenderer.ts`, `shaders/foliageCull.wgsl`) culls each Foliage's instances for the camera and the

@@ -2,6 +2,7 @@ import { Component } from './component';
 import { quat, type Quat, type Vec3 } from './math';
 import { MeshRenderer } from './meshRenderer';
 import { resolvePath } from './skin';
+import { Terrain } from './terrain';
 import type { GameObject } from './scene';
 import type { Material } from './material';
 import type { Mesh } from './mesh';
@@ -123,7 +124,10 @@ export class Foliage extends Component {
     return src?.mesh && src.material && !src.mesh.skin ? { mesh: src.mesh, material: src.material } : null;
   }
 
-  /** The renderers scattered over: this object's and its descendants' that are active, outside the source's subtree. */
+  /**
+   * The renderers scattered over: this object's and its active descendants' (and their terrains' chunks), outside the
+   * source's and the LOD source's subtrees.
+   */
   surface(): MeshRenderer[] {
     const src = this.sourceObject();
     const lod = this.lodSource ? resolvePath(this.gameObject, this.lodSource) : null;
@@ -132,6 +136,9 @@ export class Foliage extends Component {
       if (o === src || o === lod || !o.activeInHierarchy) return true;
       const r = o.getComponent(MeshRenderer);
       if (r?.mesh) out.push(r);
+      // A terrain's full-detail chunks.
+      const t = o.getComponent(Terrain);
+      if (t?.enabled) out.push(...t.surfaceRenderers());
     });
     return out;
   }
