@@ -18,7 +18,7 @@ import { ChangeSet } from './changes';
 import { ToolError, fail, findAsset } from './lookup';
 import { ANIMATION_TOOLS } from './animationTools';
 import { describeBehaviour, describeObject, describeScene, findObject, findObjects, objectRef, round } from './describe';
-import { COMPONENTS, fieldsSchema, POST_SPEC, SCENE_FIELDS, SKY_SPEC, type ComponentSpec, type FieldSpec } from './fields';
+import { COMPONENTS, fieldsSchema, FOG_SPEC, POST_SPEC, SCENE_FIELDS, SKY_SPEC, type ComponentSpec, type FieldSpec } from './fields';
 import { INPUT_TOOLS } from './inputTools';
 import { AUDIO_TOOLS } from './audioTools';
 import { LAYER_TOOLS } from './layerTools';
@@ -793,11 +793,12 @@ const setSceneSettings: AgentTool = {
   name: 'set_scene_settings',
   description:
     'Changes the scene environment: ambient light, background, exposure, shadows, the sky (a flat color, a gradient that also lights the ' +
-    'scene, or a panorama image), post-processing (antialiasing, bloom) and gravity.',
+    'scene, or a panorama image), post-processing (antialiasing, bloom), fog and gravity.',
   input: object({
     ...fieldsSchema(SCENE_FIELDS),
     sky: object(fieldsSchema(SKY_SPEC), [], 'Sky settings'),
     post: object(fieldsSchema(POST_SPEC), [], 'Post-processing settings'),
+    fog: object(fieldsSchema(FOG_SPEC), [], 'Distance and height fog'),
     gravity: VEC3('Gravity in m/s² (default [0, -9.81, 0])'),
   }),
   mutates: true,
@@ -817,6 +818,8 @@ const setSceneSettings: AgentTool = {
     }
     const post = input.post as Json | undefined;
     if (post) for (const f of POST_SPEC) if (post[f.key] !== undefined) c.set(scene.post as unknown as Record<string, unknown>, f.key, post[f.key]);
+    const fog = input.fog as Json | undefined;
+    if (fog) for (const f of FOG_SPEC) if (fog[f.key] !== undefined) c.set(scene.fog as unknown as Record<string, unknown>, f.key, fog[f.key]);
     if (input.gravity) c.set(scene.physics, 'gravity', [...(input.gravity as Vec3)] as Vec3);
     const notes: string[] = [];
     if (scene.sky.mode === 'image' && !scene.sky.texture) notes.push('the sky mode is image but it has no texture, so it shows the gradient');

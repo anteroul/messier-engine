@@ -281,7 +281,7 @@ fn lightContribution(i: u32, s: Surface) -> vec3f {
 
 @fragment
 fn fs_main(in: VSOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
-  return shade(in, frontFacing);
+  return applyFog(shade(in, frontFacing), in.worldPos, material.maps.w > 0.5);
 }
 
 struct VelocityOut {
@@ -294,7 +294,7 @@ struct VelocityOut {
 @fragment
 fn fs_velocity(in: VSOut, @builtin(front_facing) frontFacing: bool) -> VelocityOut {
   var out: VelocityOut;
-  out.color = shade(in, frontFacing);
+  out.color = applyFog(shade(in, frontFacing), in.worldPos, material.maps.w > 0.5);
   let now = in.current.xy / in.current.w;
   let before = in.previous.xy / max(in.previous.w, 1e-6);
   out.velocity = (now - before) * vec2f(0.5, -0.5);
@@ -433,13 +433,13 @@ fn shadeTerrain(in: VSOut, frontFacing: bool) -> vec4f {
 
 @fragment
 fn fs_terrain(in: VSOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
-  return shadeTerrain(in, frontFacing);
+  return applyFog(shadeTerrain(in, frontFacing), in.worldPos, false);
 }
 
 @fragment
 fn fs_terrain_velocity(in: VSOut, @builtin(front_facing) frontFacing: bool) -> VelocityOut {
   var out: VelocityOut;
-  out.color = shadeTerrain(in, frontFacing);
+  out.color = applyFog(shadeTerrain(in, frontFacing), in.worldPos, false);
   let now = in.current.xy / in.current.w;
   let before = in.previous.xy / max(in.previous.w, 1e-6);
   out.velocity = (now - before) * vec2f(0.5, -0.5);

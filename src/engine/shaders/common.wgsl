@@ -40,6 +40,10 @@ struct Frame {
   clusterTile: vec4f,
   // x = lights before the clustered ones (the directional lights, which light every pixel).
   clusterInfo: vec4u,
+  // Fog (fog.ts): rgb = color (linear), w = density (0: none); fogShape: x = start, y = height falloff, z = the height
+  // where it's as thick as the density, w = how much of it covers the sky.
+  fog: vec4f,
+  fogShape: vec4f,
 };
 
 // 64 bytes per light, see Renderer.writeLights().
@@ -60,6 +64,36 @@ struct Light {
 @group(0) @binding(5) var skySampler: sampler;
 
 const PI = 3.14159265359;
+
+// How much of a surface's light the fog replaces (0…1), seen from the camera along unit direction `dir` at `dist`
+// meters: the optical depth of exponential height fog between the start distance and the point, integrated in closed
+// form. Fog.amount() is its CPU twin.
+fn fogFactor(dir: vec3f, dist: f32) -> f32 {
+  let s0 = max(frame.fogShape.x, 0.0);
+  if (frame.fog.w <= 0.0 || dist <= s0) {
+    return 0.0;
+  }
+  let falloff = frame.fogShape.y;
+  let k = falloff * dir.y;
+  let base = frame.fog.w * exp(min(80.0, -falloff * (frame.cameraPos.y - frame.fogShape.z)));
+  var depth = base * (dist - s0);
+  if (abs(k) >= 1e-5) {
+    depth = base * (exp(min(80.0, -k * s0)) - exp(min(80.0, -k * dist))) / k;
+  }
+  return 1.0 - exp(-max(depth, 0.0));
+}
+
+// A surface's color (straight, opacity in alpha) at worldPos, fogged. Additive surfaces only fade: what they add is
+// lost in the fog, and the fog itself is already behind them.
+fn applyFog(c: vec4f, worldPos: vec3f, additive: bool) -> vec4f {
+  let toPoint = worldPos - frame.cameraPos.xyz;
+  let dist = length(toPoint);
+  let f = fogFactor(toPoint / max(dist, 1e-6), dist);
+  if (additive) {
+    return vec4f(c.rgb * (1.0 - f), c.a);
+  }
+  return vec4f(mix(c.rgb, frame.fog.rgb, f), c.a);
+}
 
 // Linear radiance of the sky toward unit direction d. `level` is the image sky's mip to read (the environment capture
 // reads a smaller one than the screen, so the panorama doesn't alias); `sunDisc` (0 or 1) includes the gradient sky's

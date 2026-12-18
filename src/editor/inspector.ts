@@ -116,6 +116,7 @@ import {
   NAV_SURFACE_FIELDS,
   PARTICLE_FIELDS,
   POST_FIELDS,
+  FOG_FIELDS,
   RIGID_BODY_FIELDS,
   IMAGE2D_FIELDS,
   SHAPE2D_FIELDS,
@@ -445,6 +446,7 @@ export class InspectorPanel {
     this.add(exposure.binding, shadow.binding, cascades.binding, grid.binding, uiHeight.binding);
     const skySection = this.buildSky();
     const postSection = this.buildPost();
+    const fogSection = this.buildFog();
 
     const physics = section('Physics');
     const gravity = vec3Row('Gravity', () => scene.physics.gravity, this.undoable(scene.physics, ['gravity', 'iterations'], 'physics gravity', (v) => (scene.physics.gravity = v)), { step: 0.1 });
@@ -463,7 +465,7 @@ export class InspectorPanel {
       el('p', { class: 'hint', text: `${objects} objects, ${lights} lights, ${cameras} camera${cameras === 1 ? '' : 's'}.` }),
       el('p', { class: 'hint', text: 'Select an object in the viewport or hierarchy to edit it. Drop .glb / .gltf / .obj files onto the viewport to import.' }),
     );
-    return [project.root, skySection, env.root, postSection, physics.root, info.root];
+    return [project.root, skySection, env.root, postSection, fogSection, physics.root, info.root];
   }
 
   /** Sky and ambient light: the rows depend on the sky mode. */
@@ -484,6 +486,31 @@ export class InspectorPanel {
     s.body.append(el('p', {
       class: 'hint',
       text: 'MSAA keeps edges sharp; TAA also smooths shimmering highlights and textures, a little softer. Bloom makes light brighter than the threshold glow.',
+    }));
+    return s.root;
+  }
+
+  /** Distance and height fog. */
+  private buildFog(): HTMLElement {
+    const fog = this.editor.scene.fog;
+    const s = section('Fog');
+    const edit = (label: string, apply: (v: number) => void) => this.undoable(fog, FOG_FIELDS, `fog ${label}`, apply);
+    const items = [
+      numberRow('Density', () => fog.density, edit('density', (v) => (fog.density = Math.max(0, v))), { step: 0.001, min: 0, max: 1, precision: 4 }),
+      colorRow('Color', () => linearToHex(fog.color), this.undoable(fog, FOG_FIELDS, 'fog color', (hex) => (fog.color = hexToLinear(hex)))),
+      numberRow('Start', () => fog.start, edit('start', (v) => (fog.start = Math.max(0, v))), { step: 1, min: 0, max: 100000 }),
+      numberRow('Height falloff', () => fog.heightFalloff, edit('height falloff', (v) => (fog.heightFalloff = Math.max(0, v))), { step: 0.005, min: 0, max: 10, precision: 3 }),
+      numberRow('Height', () => fog.height, edit('height', (v) => (fog.height = v)), { step: 1 }),
+      sliderRow('Sky', () => fog.sky, edit('sky', (v) => (fog.sky = v)), 0, 1, 0.01),
+    ];
+    items[0].row.querySelector('input')?.classList.add('fog-density');
+    for (const r of items) {
+      s.body.append(r.row);
+      this.add(r.binding);
+    }
+    s.body.append(el('p', {
+      class: 'hint',
+      text: 'Density 0 turns fog off. A height falloff keeps it low, in valleys. A flat-color background isn\'t fogged: give it the fog\'s color, or use a gradient sky.',
     }));
     return s.root;
   }

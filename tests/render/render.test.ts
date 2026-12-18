@@ -2354,6 +2354,69 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   writeFileSync(`${OUT}/terrain.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
+// ---- fog: the shaders' fogFactor() against Fog.amount(). Unlit boxes through black fog are their color times
+// (1 − amount); the same boxes without fog, colored that way on the CPU, must come out the same through the tonemap.
+{
+  const { Material, createCube } = engine;
+  const device = renderer.device;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const s = new Scene();
+  s.background = [0, 0, 0];
+  s.sky.mode = 'gradient';
+  const color: [number, number, number] = [0.8, 0.6, 0.4];
+  const box = (name: string, y: number) => {
+    const o = s.add(new GameObject(name));
+    o.mesh = createCube(20);
+    o.material = new Material(name, { baseColor: [...color, 1], unlit: true });
+    o.transform.position = [0, y, -60];
+    return o;
+  };
+  const level = box('Level', 0), high = box('High', 30);
+  s.updateMatrices();
+  const cam = new Camera();
+  cam.position = [0, 0, 0];
+  cam.target = [0, 0, -1];
+  cam.aspect = W / H;
+  cam.fovDeg = 80;
+  cam.far = 1000;
+  Object.assign(s.fog, { density: 0.01, color: [0, 0, 0], start: 10, heightFalloff: 0.02, height: -5, sky: 1 });
+  const frame = async () => {
+    renderer.render(s, cam, { time: 0 });
+    const buf = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const e = device.createCommandEncoder();
+    e.copyTextureToBuffer({ texture: current! }, { buffer: buf, bytesPerRow: bpr }, [W, H]);
+    device.queue.submit([e.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const px = new Uint8Array(buf.getMappedRange()).slice();
+    buf.destroy();
+    return px;
+  };
+  const at = (px: Uint8Array, p: [number, number, number]) => {
+    const [x, y] = cam.worldToScreen(p, W, H)!;
+    const o = Math.round(y) * bpr + Math.round(x) * 4;
+    const bgra = (fakeContext as any).format === 'bgra8unorm';
+    return [px[o + (bgra ? 2 : 0)], px[o + 1], px[o + (bgra ? 0 : 2)]];
+  };
+  // The middle of each box's front face, and what the CPU says the fog takes there.
+  const points: [number, number, number][] = [[0, 0, -50], [0, 30, -50]];
+  const amounts = points.map((p) => {
+    const d = Math.hypot(...p);
+    return s.fog.amount(0, p[1] / d, d);
+  });
+  device.pushErrorScope('validation');
+  const fogged = await frame();
+  const skyFogged = at(fogged, [-300, 100, -400]);
+  s.fog.density = 0;
+  [level, high].forEach((o, i) => (o.material!.baseColor = [...color.map((c) => c * (1 - amounts[i])), 1] as [number, number, number, number]));
+  const expected = await frame();
+  const skyClear = at(expected, [-300, 100, -400]);
+  const err = await device.popErrorScope();
+  const diffs = points.map((p) => Math.max(...at(fogged, p).map((v, k) => Math.abs(v - at(expected, p)[k]))));
+  check('fog: the GPU fades surfaces by the CPU\'s amount, level and looking up through the height falloff', !err && diffs.every((d) => d <= 2) && amounts[0] > amounts[1] && amounts[1] > 0.1,
+    err?.message ?? JSON.stringify({ amounts, diffs, fogged: points.map((p) => at(fogged, p)), expected: points.map((p) => at(expected, p)) }));
+  check('…and it covers the sky too', skyFogged.reduce((a, b) => a + b) < skyClear.reduce((a, b) => a + b) * 0.8, JSON.stringify({ skyFogged, skyClear }));
+}
+
 await new Promise((r) => setTimeout(r, 100));
 check('no uncaptured GPU errors', errors.length === 0, errors.join(' | '));
 console.log(failures ? `${failures} FAILURE(S)` : 'ALL PASSED');

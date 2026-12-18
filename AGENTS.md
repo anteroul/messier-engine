@@ -205,6 +205,14 @@ Engine.step(dt)                         src/engine/engine.ts
   gradient's sun follows the shadow-casting (or first) directional light; the capture leaves its disc out
   (`skyRadiance(d, level, 0)`), since lit surfaces already get the light's specular highlight. Saved in `settings.sky`, with `texture` as an image
   asset ref; `sceneAssetIds()` (not `collectAssetIds()`) counts it.
+- **Fog** (`fog.ts`, `fogFactor()` / `applyFog()` in `common.wgsl`): `scene.fog` is exponential height fog (density,
+  linear color, start distance, height falloff above a base height, how much covers the sky; density 0 is off), in the
+  frame uniform's last two vec4s. Each shader fogs what it draws instead of a pass over the depth buffer, so blended
+  meshes, particles and foliage (which don't write depth) fade by their own distance: the mesh and terrain fragment
+  entries, `particles.wgsl` (additive ones fade toward black: `Material.maps.w`, the particle draw's `params.z`) and
+  the sky pass (a ray that never ends, times `sky`; the environment capture stays unfogged). A flat-color background
+  isn't drawn by the sky pass, so it isn't fogged. `Fog.amount()` is the CPU twin, which `tests/render` compares
+  pixel for pixel. Saved as `settings.fog` only when it isn't the default.
 - **2D** (`shapes2d.ts`, `draw2d.ts`, `font.ts`, `layers2D.ts`): `Shape2D`, `Image2D` and `Text2D` extend the abstract
   `Renderer2D` component. Each frame the renderer queries them, tessellates them on the CPU into a `Batch2D` through
   `targetMatrix()` (world matrix, or for `space: 'screen'` a map to CSS pixels from the anchor with Y flipped),
@@ -596,8 +604,8 @@ Engine.step(dt)                         src/engine/engine.ts
 - **Lights shine along local −Z.** Use `quat.lookRotation(dir)` to aim one.
 - **Uniform layouts are mirrored by hand** between TS and WGSL. When you
   change one side, change the other:
-  - `Frame` (704 B, with the inverse view-projection, the sky, the shadow cascades, the previous view-projection, the
-    TAA jitter and the cluster grid): `shaders/common.wgsl` ↔
+  - `Frame` (736 B, with the inverse view-projection, the sky, the shadow cascades, the previous view-projection, the
+    TAA jitter, the cluster grid and the fog): `shaders/common.wgsl` ↔
     `Renderer.render()` (the `fv`/`fu`/`fi` offsets). Sky mode codes come from `SKY_MODE_INDEX`.
   - `Light` (64 B, 16 floats): `common.wgsl` ↔ the light packing loop in
     `Renderer.render()` (and the local shadow assignment after it, which fills `params.zw`). Type codes come from

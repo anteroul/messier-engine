@@ -164,7 +164,7 @@ export class ParticleRenderer {
       const texture = system.texture ? this.textures.gpu(system.texture) : null;
       d.set([up[0], up[1], up[2], texture ? 1 : 0], 20);
       d.set(system.endColor, 24);
-      d.set([Math.max(0, finite(system.endSize, 1)), Math.max(0, finite(system.intensity, 1)), 0, 0], 28);
+      d.set([Math.max(0, finite(system.endSize, 1)), Math.max(0, finite(system.intensity, 1)), system.blend === 'additive' ? 1 : 0, 0], 28);
       device.queue.writeBuffer(gpu.draw, 0, d);
       if (!gpu.drawGroup || gpu.drawTexture !== texture) {
         gpu.drawTexture = texture;

@@ -6,7 +6,7 @@ import { Image2D, Shape2D, Text2D } from '../engine/shapes2d';
 import { Script } from '../engine/scripting';
 import type { GameObject, Scene } from '../engine/scene';
 import type { ResourceRef } from '../engine/mesh';
-import { COMPONENTS, POST_SPEC, SCENE_FIELDS, SKY_SPEC } from './fields';
+import { COMPONENTS, FOG_SPEC, POST_SPEC, SCENE_FIELDS, SKY_SPEC } from './fields';
 
 // How agents see a scene: objects are addressed by path (child names from the top level, `Player/Body`; `Cube[1]` is
 // the second sibling named Cube) or by id (`#12`, stable while the scene stays loaded), and described as plain JSON
@@ -158,6 +158,9 @@ export function describeSettings(scene: Scene, assetName: AssetNamer): Record<st
   const post: Record<string, unknown> = {};
   for (const f of POST_SPEC) post[f.key] = plain((scene.post as unknown as Record<string, unknown>)[f.key]);
   settings.post = post;
+  const fog: Record<string, unknown> = {};
+  for (const f of FOG_SPEC) fog[f.key] = plain((scene.fog as unknown as Record<string, unknown>)[f.key]);
+  settings.fog = fog;
   settings.gravity = roundAll(scene.physics.gravity);
   return settings;
 }

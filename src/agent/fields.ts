@@ -868,6 +868,15 @@ export const POST_SPEC: readonly FieldSpec[] = [
   f('bloomScatter', 'number', 'How far the glow spreads', unit),
 ];
 
+export const FOG_SPEC: readonly FieldSpec[] = [
+  f('density', 'number', 'How thick the fog is, about the fraction of light lost per meter (0.002 hazy distance, 0.02 thick); 0 turns it off', positive),
+  f('color', 'color3', 'What surfaces fade into (linear, tone mapped like a light)', positive),
+  f('start', 'number', 'Meters from the camera before fog begins', positive),
+  f('heightFalloff', 'number', 'How fast it thins above `height`, per meter: 0 even everywhere, about 0.05 to lie in valleys', positive),
+  f('height', 'number', 'The height (y) where it is as thick as `density`'),
+  f('sky', 'number', 'How much of the fog covers a gradient or image sky', unit),
+];
+
 
 /** The JSON schema of one field's value. */
 export function fieldSchema(spec: FieldSpec): Schema {

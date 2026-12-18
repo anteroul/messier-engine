@@ -87,6 +87,9 @@ function night(scene: Scene): void {
   scene.shadowDistance = 150;
   scene.shadowCascades = 4;
   scene.post.bloom = 0.3;
+  // Night mist lying in the valley: thin overhead, so the shrine ridge stands out of it, and the color of the horizon
+  // so far slopes fade into the sky.
+  Object.assign(scene.fog, { density: 0.0025, color: [0.025, 0.03, 0.06], start: 30, heightFalloff: 0.012, height: 0, sky: 0.7 });
 }
 
 /** A point on the ground at (x, z), `up` meters above it. */

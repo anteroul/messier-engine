@@ -14,6 +14,7 @@ import { ScriptLibrary } from './scripting';
 import { Signal } from './signal';
 import { Sky } from './sky';
 import { PostProcessing } from './postProcessing';
+import { Fog } from './fog';
 import { profiler } from './profiler';
 import { updateAnimators } from './animator';
 import type { Json } from './data';
@@ -521,6 +522,8 @@ export class Scene {
   readonly sky = new Sky();
   /** Antialiasing and bloom. */
   readonly post = new PostProcessing();
+  /** Distance and height fog. */
+  readonly fog = new Fog();
   exposure = 1;
   /** How far from the camera (world units, along its view) the directional light's shadows reach. */
   shadowDistance = 50;
@@ -579,6 +582,7 @@ export class Scene {
     s.background = [...this.background];
     s.sky.copyFrom(this.sky);
     s.post.copyFrom(this.post);
+    s.fog.copyFrom(this.fog);
     s.exposure = this.exposure;
     s.shadowDistance = this.shadowDistance;
     s.shadowCascades = this.shadowCascades;

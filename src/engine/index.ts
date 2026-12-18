@@ -5,6 +5,7 @@ export * from './material';
 export * from './light';
 export * from './sky';
 export * from './postProcessing';
+export * from './fog';
 export * from './transform';
 export * from './component';
 export * from './meshRenderer';
