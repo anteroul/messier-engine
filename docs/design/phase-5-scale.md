@@ -248,8 +248,12 @@ skirts, `heightAt()`, `raycastLocal()`; a `'terrain'` collider shape (Rapier hei
 navmesh inputs and Foliage surfaces; saving; ＋ Add → Terrain, an inspector section and `set_terrain`. One change from
 the design above: heights aren't read in a vertex-stage variant. Each chunk level is a CPU mesh, cached per edit, drawn
 by renderers the Terrain owns outside the scene, so culling, batching, shadows, clustered lighting and TAA all apply
-as they are; splat layers will need a material of their own either way. Next: sculpting with undo, then splat painting,
-then Lanternfall's valley on a terrain.
+as they are; splat layers will need a material of their own either way.
+
+**Terrain, part 2 (done): sculpting.** `Terrain.sculpt()` (raise, lower, smooth, flatten toward the stroke's starting
+height), edits reported with their region so only touched chunks rebuild, and the editor's Sculpt tools (a brush shared
+with Foliage painting; one undo step per stroke holding the changed rectangle's heights; the asset written as strokes
+end). Next: splat painting, then Lanternfall's valley on a terrain.
 
 **Foliage, done first (before terrain):** `Foliage` (`foliage.ts`) scatters its source object's mesh over the meshes of
 its object instead of a terrain's density maps, so it works on any ground today and a terrain can be its surface later.

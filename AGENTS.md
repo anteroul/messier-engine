@@ -342,7 +342,11 @@ Engine.step(dt)                         src/engine/engine.ts
   split from (−x, −z) to (+x, +z), as `heightAt()` assumes. `raycastLocal()` walks the grid (`raycastScene` uses it);
   a RigidBody with shape `'terrain'` gets a Rapier heightfield (rows along z, columns along x, transposed from the
   data; its collider key has the data's version); navmesh bakes and Foliage take `surfaceRenderers()`, full-detail
-  chunks that aren't drawn. Edit `data.heights` then call `data.changed()`: meshes, colliders and scatters follow. Saved
+  chunks that aren't drawn. Edit `data.heights` then call `data.changed(region)`: meshes, colliders and scatters
+  follow, and a terrain rebuilds only the chunks the regions since its last look touch (`editsSince()`, a short log;
+  no region or a missed one rebuilds everything). `sculpt()` raises, lowers, smooths or flattens with a soft brush; the
+  editor's Sculpt tools (`Editor.terrainSculpt`, sharing the `paint` pointer mode and `BrushTool` with Foliage painting)
+  keep the changed rectangle's heights before and after as one undo step per stroke and save the asset. Saved
   as `terrain: { size, textureScale, data: ref }` (`SceneResources.terrain`, `ProjectResources.terrain()`); the editor's
   ＋ Add → Terrain makes a flat 128-cell asset (`ProjectManager.createTerrainAsset()`), and `writeTerrain()` saves edits.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
