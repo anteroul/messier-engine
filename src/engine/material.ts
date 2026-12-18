@@ -1,5 +1,6 @@
 import type { Vec3, Vec4 } from './math';
 import type { ResourceRef } from './mesh';
+import type { HdrImage } from './loaders/hdr';
 
 /**
  * An image uploaded with a full mip chain: as an sRGB texture for colors (base color, emissive), and as a linear one
@@ -10,6 +11,12 @@ export class Texture {
   gpuLinear: GPUTexture | null = null;
   /** Source of the image (set when its asset is tagged), or null when it can't be saved. */
   ref: ResourceRef | null = null;
+  /**
+   * An HDR image's linear pixels (a .hdr panorama). The GPU copy is then one rgba16float texture, used for both `gpu`
+   * and `gpuLinear`, and `source` is only a tone-mapped preview for thumbnails (a bare size where there's no
+   * createImageBitmap, as under Node).
+   */
+  hdr: HdrImage | null = null;
   constructor(
     public readonly source: ImageBitmap,
     public readonly name = 'texture',
@@ -18,6 +25,25 @@ export class Texture {
   static async fromBlob(blob: Blob, name?: string): Promise<Texture> {
     const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     return new Texture(bitmap, name);
+  }
+
+  /** A texture of an HDR image's pixels, with a preview tone mapped for display (Reinhard, gamma 2.2). */
+  static async fromHDR(image: HdrImage, name?: string): Promise<Texture> {
+    let preview = { width: image.width, height: image.height } as ImageBitmap;
+    if (typeof createImageBitmap === 'function' && typeof ImageData === 'function') {
+      const rgba = new Uint8ClampedArray(image.width * image.height * 4);
+      for (let i = 0; i < image.width * image.height; i++) {
+        for (let c = 0; c < 3; c++) {
+          const v = image.data[i * 4 + c];
+          rgba[i * 4 + c] = 255 * Math.pow(v / (1 + v), 1 / 2.2);
+        }
+        rgba[i * 4 + 3] = 255;
+      }
+      preview = await createImageBitmap(new ImageData(rgba, image.width, image.height));
+    }
+    const t = new Texture(preview, name);
+    t.hdr = image;
+    return t;
   }
 
   destroy(): void {

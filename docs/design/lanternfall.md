@@ -78,7 +78,7 @@ These are what the finished game holds. "Today's limit" is what the engine does 
 | **Transparency** | Paper shades over flames, paper windows | Sorting artifacts where shades overlap; paper that casts no shadow | Recorded; maybe opaque paper with emissive as the workaround |
 | **GPU particles** | Fireflies, embers, sky lanterns, fireworks | Particle overdraw at the finale; whether TAA smears fast fireworks (particles don't write velocity) | Measured; particle sorting or LOD if needed |
 | **Bloom and TAA** | Hundreds of small bright points, thin glowing strings | Shimmer (MSAA) or ghosting (TAA) on thin bright lines; bloom cost at full screen | Tuning; recorded |
-| **Image-based lighting** | A night panorama lighting bronze, wet stone, lacquer | 8-bit panoramas can't hold a bright moon; reflections show only the sky | HDR skies (not on the roadmap yet) |
+| **Image-based lighting** | A night panorama lighting bronze, wet stone, lacquer | 8-bit panoramas can't hold a bright moon; reflections show only the sky | HDR skies (done: a night panorama with a bright moon) |
 | **Skinning and morphs** | Koi, the crowd, grass and paper in the wind | Thousands of morphed instances | Measured |
 | **Culling and batching** | 15,000 instances | CPU time in `DrawList.build` every frame | GPU-driven and occlusion culling (Phase 5) |
 | **Ground** | The valley | No terrain: the ground is generated mesh chunks; no LOD on them | Terrain and foliage, LOD (Phase 5) |
@@ -139,7 +139,7 @@ Each step ends with something that runs, and the benchmark from step 1 runs afte
   far lanterns popping in and out looks, and the frame time with 128 lights on every pixel.
 - **Fog** (done since): Lanternfall would benefit a lot from it, and it isn't on the roadmap. Add it to Phase 5, or leave it in the
   friction log?
-- **HDR skies:** the night needs a bright moon in an image sky, which 8-bit panoramas can't hold. Same question.
+- **HDR skies** (done since): the night needs a bright moon in an image sky, which 8-bit panoramas can't hold. Same question.
 - **Sound voices:** 32 voices against hundreds of crackling lanterns. Probably a workaround (only the nearest few
   crackle); worth recording either way.
 - **Phones:** a lower setting (fewer lights and particles, one cascade) to keep it playable, or desktop only?

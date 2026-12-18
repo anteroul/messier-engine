@@ -14,9 +14,11 @@ import {
   quat,
   vec3,
   type Scene,
+  type Texture,
   type Vec3,
 } from '../engine';
 import { addScripts, group, hudText, lightObject, meshObject, seeded, type ScriptList } from '../demos/shared';
+import { MOON_DIR } from './sky';
 import { HALF_X, LAYERS, SHRINE_Z, TERRAIN_SIZE, WATER_LEVEL, groundHeight, onTerraces, riverZ } from './valley';
 
 // Lanternfall's greybox: the valley (its ground from the kit, lanternfall.glb), about 600 lanterns that are all point
@@ -71,16 +73,14 @@ export function buildLanternfallPrefabs(makePrefab: PrefabMaker): void {
 }
 
 /** The night: settings both scenes share (an additively loaded scene leaves its own settings behind). */
-function night(scene: Scene): void {
+function night(scene: Scene, sky: Texture): void {
+  // An HDR panorama (sky.ts): the moon in it is far brighter than white, so it blooms and lights the valley a little.
   Object.assign(scene.sky, {
-    mode: 'gradient',
-    top: [0.004, 0.006, 0.02],
-    horizon: [0.03, 0.035, 0.07],
-    ground: [0.01, 0.01, 0.012],
-    sunSize: 1.2,
-    sunGlow: 0.3,
+    mode: 'image',
+    texture: sky,
     intensity: 1,
     lighting: 0.6,
+    rotation: 0,
   });
   scene.ambientIntensity = 0.15;
   scene.exposure = 1.4;
@@ -95,9 +95,9 @@ function night(scene: Scene): void {
 /** A point on the ground at (x, z), `up` meters above it. */
 const onGround = (x: number, z: number, up = 0): Vec3 => [x, groundHeight(x, z) + up, z];
 
-export function buildValley(scene: Scene, kit: LanternfallKit, data: TerrainData, scripts: ScriptList): void {
+export function buildValley(scene: Scene, kit: LanternfallKit, data: TerrainData, sky: Texture, scripts: ScriptList): void {
   const script = addScripts(scene, scripts);
-  night(scene);
+  night(scene, sky);
 
   /** A prefab instance under `parent`, standing on the ground at (x, z) and turned `yaw` degrees. */
   const place = (prefab: string, parent: GameObject, x: number, z: number, yaw = 0): GameObject => {
@@ -156,11 +156,11 @@ export function buildValley(scene: Scene, kit: LanternfallKit, data: TerrainData
     fadeStart: 50, fadeEnd: 110, windStrength: 0.08, windSpeed: 0.5, windDirection: 20,
   }));
 
-  // ---- the moon: the shadow-casting directional light, which the night sky draws as its disc
+  // ---- the moon: the shadow-casting directional light, shining away from the moon in the sky's panorama
   const moon = new Light('directional', [0.55, 0.65, 1], 0.35);
   moon.castShadows = true;
   const moonObj = lightObject('Moon', moon, [0, 400, 0]);
-  moonObj.transform.rotation = quat.lookRotation(vec3.normalize([0.35, -0.55, -0.75]));
+  moonObj.transform.rotation = quat.lookRotation(vec3.scale(MOON_DIR, -1));
   scene.add(moonObj);
 
   // ---- a free camera over the river, looking up the valley toward the shrine
@@ -205,9 +205,9 @@ export function benchmarkPath(): [Vec3, Vec3][] {
   ];
 }
 
-export function buildBenchmark(scene: Scene, scripts: ScriptList): void {
+export function buildBenchmark(scene: Scene, sky: Texture, scripts: ScriptList): void {
   const script = addScripts(scene, scripts);
-  night(scene);
+  night(scene, sky);
   const camera = new GameObject('Flight');
   // Above the Valley's own camera, which comes along when the Valley loads.
   camera.camera = new CameraComponent({ fovDeg: 60, near: 0.2, far: 1500, priority: 10 });

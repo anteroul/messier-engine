@@ -14,6 +14,7 @@ import { ParticleRenderer } from './particleRenderer';
 import { mat4, vec3, type Mat4, type Vec3 } from './math';
 import { VERTEX_STRIDE_BYTES, type Mesh } from './mesh';
 import { LINEAR_TEXTURE_SLOTS, TEXTURE_SLOTS, type Material, type Texture } from './material';
+import { toHalf, type HdrImage } from './loaders/hdr';
 import { Light, LIGHT_TYPE_INDEX } from './light';
 import { MeshRenderer } from './meshRenderer';
 import type { Scene } from './scene';
@@ -204,7 +205,7 @@ export class Renderer {
   private readonly gridPipeline: GPURenderPipeline;
   private readonly overlayDepthPipeline: GPURenderPipeline;
   private readonly overlayTopPipeline: GPURenderPipeline;
-  private readonly mipPipelines: Record<'srgb' | 'linear', GPURenderPipeline>;
+  private readonly mipPipelines: Record<'srgb' | 'linear' | 'hdr', GPURenderPipeline>;
   /** The sky into the main pass's targets: 4x MSAA, or one sample with the (unwritten) velocity target for TAA. */
   private readonly skyPipelines: Record<Antialiasing, GPURenderPipeline>;
   /** Per sample from the multisampled HDR target (MSAA), or per pixel from the TAA output, writing depth too. */
@@ -520,7 +521,7 @@ export class Renderer {
         fragment: { module: mipModule, entryPoint: 'fs_main', targets: [{ format }] },
         primitive: { topology: 'triangle-list' },
       });
-    this.mipPipelines = { srgb: makeMipPipeline(TEXTURE_FORMAT), linear: makeMipPipeline(LINEAR_TEXTURE_FORMAT) };
+    this.mipPipelines = { srgb: makeMipPipeline(TEXTURE_FORMAT), linear: makeMipPipeline(LINEAR_TEXTURE_FORMAT), hdr: makeMipPipeline('rgba16float') };
 
     const layout2D = (this.layout2D = device.createBindGroupLayout({
       label: '2d',
@@ -728,6 +729,7 @@ export class Renderer {
   private ensureTexture(tex: Texture, linear = false): GPUTexture {
     const existing = linear ? tex.gpuLinear : tex.gpu;
     if (existing) return existing;
+    if (tex.hdr) return this.ensureHdrTexture(tex, tex.hdr);
     const { width, height } = tex.source;
     const mipLevelCount = Math.floor(Math.log2(Math.max(width, height))) + 1;
     const gpu = this.device.createTexture({
@@ -741,6 +743,29 @@ export class Renderer {
     this.generateMips(gpu, mipLevelCount, this.mipPipelines[linear ? 'linear' : 'srgb']);
     if (linear) tex.gpuLinear = gpu;
     else tex.gpu = gpu;
+    return gpu;
+  }
+
+  /**
+   * An HDR image: one rgba16float texture with averaged mips, which is both its sRGB-slot and linear-slot copy (its
+   * values are linear radiance already, brighter than 1 where the image is).
+   */
+  private ensureHdrTexture(tex: Texture, image: HdrImage): GPUTexture {
+    const { width, height, data } = image;
+    const mipLevelCount = Math.floor(Math.log2(Math.max(width, height))) + 1;
+    const gpu = this.device.createTexture({
+      label: `${tex.name} (hdr)`,
+      size: [width, height],
+      format: 'rgba16float',
+      mipLevelCount,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    const half = new Uint16Array(data.length);
+    // Half floats top out at 65504; brighter texels (a sun's core) are clamped rather than becoming infinite.
+    for (let i = 0; i < data.length; i++) half[i] = toHalf(Math.min(65504, Math.max(0, data[i])));
+    this.device.queue.writeTexture({ texture: gpu }, half, { bytesPerRow: width * 8 }, [width, height]);
+    this.generateMips(gpu, mipLevelCount, this.mipPipelines.hdr);
+    tex.gpu = tex.gpuLinear = gpu;
     return gpu;
   }
 
