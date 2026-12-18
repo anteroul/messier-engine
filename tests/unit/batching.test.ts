@@ -193,6 +193,24 @@ const at = (x: number, y: number, z: number, scale = 1, rotation = quat.identity
   blue.castShadows = false;
   list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
 
+  // A renderer alone with its mesh that gets another, unused mesh (a terrain chunk changing level) keeps the groups.
+  {
+    const sphereRenderer = renderers.find((r) => r.gameObject.name === 'sphere')!;
+    const regroups = list.regroups, swaps = list.meshSwaps;
+    const finer = createSphere(0.5, 64, 32);
+    sphereRenderer.mesh = finer;
+    list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+    eq('a lone renderer\'s new mesh is swapped into its groups, without making them again', [list.regroups - regroups, list.meshSwaps - swaps, list.main[1].mesh === finer, list.shadows[0][1].mesh === finer], [0, 1, true, true]);
+    sphereRenderer.mesh = sphereMesh;
+    list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+    const cube1r = renderers.find((r) => r.gameObject.name === 'cube 1')!;
+    cube1r.mesh = finer;
+    list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+    eq('a renderer leaving a shared mesh still regroups', list.regroups - regroups, 1);
+    cube1r.mesh = cubeMesh;
+    list.build(renderers, camera().viewProjection(), eye, [lightViewProj]);
+  }
+
   list.build(renderers, camera().viewProjection(), eye, [lightViewProj], false);
   eq('with culling off everything is drawn', [list.mainInstances, list.shadowInstances, list.culled, list.main[0].count], [7, 6, 0, 4]);
   list.build(renderers, camera().viewProjection(), eye);

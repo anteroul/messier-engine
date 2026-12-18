@@ -223,7 +223,8 @@ export class Terrain extends Component {
   private _chunks: Chunk[] = [];
   /** Full-detail chunk renderers that aren't drawn: the surface Foliage and navmesh bakes read. */
   private _surface: MeshRenderer[] = [];
-  private readonly _meshes = new Map<string, Mesh>();
+  /** Chunk meshes by meshSlot(): per chunk, per level, with and without skirts. */
+  private _meshes: (Mesh | undefined)[] = [];
   private _built = '';
   /** The data's version the cached meshes were made for. */
   private _seen = -1;
@@ -357,13 +358,8 @@ export class Terrain extends Component {
   /** The mesh of chunk (cx, cz) at detail `level`, with skirts unless `skirts` is false. Cached per data version. */
   chunkMesh(cx: number, cz: number, level: number, skirts = true): Mesh {
     const d = this.data!;
-    const key = `${cx},${cz},${level},${skirts}`;
-    let mesh = this._meshes.get(key);
-    if (!mesh) {
-      mesh = buildChunk(d, this.size, cx, cz, level, skirts);
-      this._meshes.set(key, mesh);
-    }
-    return mesh;
+    const slot = ((cz * (d.resolution / TERRAIN_CHUNK) + cx) * TERRAIN_LOD_LEVELS + level) * 2 + (skirts ? 1 : 0);
+    return (this._meshes[slot] ??= buildChunk(d, this.size, cx, cz, level, skirts));
   }
 
   /**
@@ -478,18 +474,20 @@ export class Terrain extends Component {
     if (built === this._built && d.version !== this._seen) {
       // Only the chunks an edit touched (and their neighbours, whose edge normals read across) are made again.
       const edits = d.editsSince(this._seen);
-      for (const [key, mesh] of this._meshes) {
-        const [cx, cz] = key.split(',').map(Number);
+      const chunks = d.resolution / TERRAIN_CHUNK;
+      this._meshes.forEach((mesh, slot) => {
+        if (!mesh) return;
+        const k = Math.floor(slot / (TERRAIN_LOD_LEVELS * 2)), cx = k % chunks, cz = Math.floor(k / chunks);
         const a0 = cx * TERRAIN_CHUNK - 1, a1 = (cx + 1) * TERRAIN_CHUNK + 1, b0 = cz * TERRAIN_CHUNK - 1, b1 = (cz + 1) * TERRAIN_CHUNK + 1;
-        if (edits && !edits.some(([i0, j0, i1, j1]) => i1 >= a0 && i0 <= a1 && j1 >= b0 && j0 <= b1)) continue;
+        if (edits && !edits.some(([i0, j0, i1, j1]) => i1 >= a0 && i0 <= a1 && j1 >= b0 && j0 <= b1)) return;
         mesh.destroy();
-        this._meshes.delete(key);
-      }
+        this._meshes[slot] = undefined;
+      });
       this._seen = d.version;
     }
     if (built !== this._built) {
-      for (const m of this._meshes.values()) m.destroy();
-      this._meshes.clear();
+      for (const m of this._meshes) m?.destroy();
+      this._meshes = [];
       const count = (d.resolution / TERRAIN_CHUNK) ** 2;
       const make = (): MeshRenderer => new GameObject(`${this.gameObject.name} chunk`).attachComponent(new MeshRenderer());
       if (this._chunks.length !== count) {

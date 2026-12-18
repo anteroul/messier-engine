@@ -265,7 +265,9 @@ brush, one undo step per stroke.
 (256 cells over 1,536 m) with four layers painted by rule (grass, the terraces' mud, rock on steep ground, the shrine's
 stone), a terrain collider, and the grass Foliage over it; the kit went from 1.26 MB to 2 KB. The benchmark flight
 gained a low pass through the grass. 446–457 fps, CPU 1.9 ms (the chunk renderers and the terrain's upkeep add about
-0.15 ms to `render > prepare`; each of the flight's 180 detail changes regroups the draw list), GPU 1.5 ms.
+0.15 ms to `render > prepare`; each of the flight's 180 detail changes regroups the draw list), GPU 1.5 ms. Then a chunk
+changing level stopped regrouping the draw list (`DrawList.swapMesh()` puts a lone renderer's new mesh into its
+groups) and the chunk mesh cache lost its string keys: 498–563 fps, 1% low 132–163, CPU 1.6–1.7 ms.
 
 **Foliage, done first (before terrain):** `Foliage` (`foliage.ts`) scatters its source object's mesh over the meshes of
 its object instead of a terrain's density maps, so it works on any ground today and a terrain can be its surface later.
