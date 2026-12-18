@@ -1782,6 +1782,15 @@ export class InspectorPanel {
     }));
     this.add({ sync: () => document.activeElement !== source && source.value !== f.source && (source.value = f.source) });
     s.body.append(row('Source', source, el('datalist', { id: listId }, paths.map((p) => el('option', { value: p })))));
+    // The LOD level: another path from the same list, '' for none.
+    const lodSource = el('input', { class: 'text', type: 'text', list: listId, placeholder: 'none', spellcheck: 'false' });
+    lodSource.addEventListener('change', this.undoable(f, FOLIAGE_FIELDS, 'foliage LOD source', () => {
+      f.lodSource = lodSource.value.trim();
+      this.refresh();
+    }));
+    this.add({ sync: () => document.activeElement !== lodSource && lodSource.value !== f.lodSource && (lodSource.value = f.lodSource) });
+    const lodRow = row('LOD source', lodSource);
+    lodRow.title = 'An object with a simpler mesh, drawn instead past the LOD distance';
     const num = (label: string, field: (typeof FOLIAGE_FIELDS)[number], opts: { step: number; min?: number; max?: number }, title?: string) => {
       const n = numberRow(label, () => f[field] as number, this.undoable(f, FOLIAGE_FIELDS, `foliage ${label.toLowerCase()}`, (v) => ((f as unknown as Record<string, number>)[field] = v)), opts);
       if (title) n.row.title = title;
@@ -1798,9 +1807,32 @@ export class InspectorPanel {
     num('Max height', 'maxHeight', { step: 0.5 });
     num('Fade start', 'fadeStart', { step: 1, min: 0 }, 'Distance from the camera where copies start thinning out');
     num('Fade end', 'fadeEnd', { step: 1, min: 0 }, 'Distance past which none are drawn');
+    s.body.append(lodRow);
+    if (f.lodSource) num('LOD distance', 'lodDistance', { step: 1, min: 0 }, 'Distance from the camera past which copies draw the LOD mesh');
+    num('Wind', 'windStrength', { step: 0.01, min: 0 }, 'How far the wind sways a point 1 m above the mesh\'s origin, in meters');
+    num('Wind speed', 'windSpeed', { step: 0.05, min: 0 }, 'Sways per second');
+    num('Wind toward °', 'windDirection', { step: 5 }, '0 blows toward +X, 90 toward −Z');
     const shadows = checkboxRow('Cast shadows', () => f.castShadows, this.undoable(f, FOLIAGE_FIELDS, 'foliage cast shadows', (v) => (f.castShadows = v)));
     s.body.append(shadows.row);
     this.add(shadows.binding);
+    // Painting where it grows: the density mask.
+    const painting = ed.foliagePaint === f;
+    const paintRow = row(
+      'Mask',
+      button(painting ? 'Stop painting' : '🖌 Paint', () => ed.setFoliagePaint(painting ? null : f), painting ? 'btn btn-small active' : 'btn btn-small'),
+      ...(f.mask ? [button('Clear', () => ed.clearFoliageMask(f), 'btn btn-small')] : []),
+    );
+    paintRow.title = 'Paint where copies grow: drag over the surface in the viewport';
+    s.body.append(paintRow);
+    if (painting) {
+      const brush = ed.paintBrush;
+      const size = numberRow('Brush size', () => brush.radius, (v) => (brush.radius = Math.max(0.1, v)), { step: 0.5, min: 0.1 });
+      const strength = numberRow('Strength', () => brush.strength, (v) => (brush.strength = Math.min(1, Math.max(0, v))), { step: 0.05, min: 0, max: 1 });
+      const erase = checkboxRow('Erase', () => brush.erase, (v) => (brush.erase = v));
+      s.body.append(size.row, strength.row, erase.row);
+      this.add(size.binding, strength.binding, erase.binding);
+      s.body.append(el('p', { class: 'hint', text: 'Drag over the surface to paint copies in (or, with Erase, out). Alt orbits, Shift pans, Esc stops.' }));
+    }
     const look = f.look();
     const status = !f.source
       ? 'Pick the object whose mesh and material to scatter (an inactive child works).'

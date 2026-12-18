@@ -2263,6 +2263,52 @@ check('the toolbar Build button opens build settings', await page.$eval('#build-
 await page.keyboard.press('Escape');
 check('build settings are saved with the project', (await state(() => window.editor.project.project.manifest().build.scenes.map((s) => s.enabled).join())) === 'true,true,true,true,true,true,false');
 
+// ---- Foliage: + Add… → Foliage, then 🖌 Paint in its section; dragging with Erase paints copies out, one undo step
+{
+  await page.evaluate(() => {
+    const ed = window.editor, floor = window.engine.scene.findByName('Floor');
+    ed.select(floor);
+    ed.setFoliage(floor, true);
+    const f = floor.components.find((c) => 'fadeEnd' in c);
+    f.source = '../Torus';
+    f.density = 1;
+    ed.inspector.refresh();
+  });
+  await sleep(200);
+  const foliage = () => state(() => {
+    const f = window.engine.scene.findByName('Floor').components.find((c) => 'fadeEnd' in c);
+    return { count: f.instances().count, mask: f.mask.length, painting: window.editor.foliagePaint === f };
+  });
+  const full = await foliage();
+  await page.evaluate(() => [...document.querySelectorAll('#inspector button')].find((b) => b.textContent.includes('Paint')).click());
+  await sleep(100);
+  await page.evaluate(() => [...document.querySelectorAll('#inspector .row')].find((r) => r.textContent.startsWith('Erase')).querySelector('input[type=checkbox]').click());
+  check('🖌 Paint starts painting the selected Foliage, Erase turns the brush around', (await foliage()).painting && (await state(() => window.editor.paintBrush.erase)) && full.count > 50 && full.mask === 0,
+    JSON.stringify(full));
+  const a = await screenOf('[-4, 0, 4]'), b = await screenOf('[4, 0, 4]');
+  await page.mouse.move(a[0], a[1]);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) await page.mouse.move(a[0] + ((b[0] - a[0]) * i) / 20, a[1] + ((b[1] - a[1]) * i) / 20);
+  await page.mouse.up();
+  await sleep(100);
+  const erased = await foliage();
+  await page.screenshot({ path: `${OUT}/ui-foliage.png` });
+  check('dragging over the floor paints copies out', erased.mask > 0 && erased.count < full.count && (await state(() => window.editor.selected?.name)) === 'Floor', `${erased.count} of ${full.count}`);
+  await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyZ');
+  await page.keyboard.up('Control');
+  const undone = await foliage();
+  check('the stroke is one undo step', undone.mask === 0 && undone.count === full.count, JSON.stringify(undone));
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyY');
+  await page.keyboard.up('Control');
+  check('…and redo paints it again', (await foliage()).count === erased.count);
+  await page.keyboard.press('Escape');
+  check('Esc stops painting (and keeps the selection)', !(await foliage()).painting && (await state(() => window.editor.selected?.name)) === 'Floor');
+  await page.evaluate(() => window.editor.setFoliage(window.engine.scene.findByName('Floor'), false));
+}
+
 // ---- Preferences: ☰ → Preferences…, kept in localStorage, applied at once
 await page.click('details.file-menu > summary');
 await page.click('[data-action="preferences"]');

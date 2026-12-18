@@ -110,7 +110,7 @@ import { LayersDialog } from './layersDialog';
 import { AssistantPanel } from './assistant/panel';
 import { EditorBridge } from './bridge';
 
-type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly';
+type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly' | 'paint';
 export type EditorView = 'scene' | 'scripts';
 /** The panels that share the dock under the viewport. */
 export type DockPanel = 'assets' | 'timeline';
@@ -203,6 +203,12 @@ export class Editor {
   screenShape = 'free';
 
   private pointerMode: PointerMode = 'none';
+  /** Painting a Foliage's density mask (its inspector's Paint): what's painted, and the brush. Null: not painting. */
+  foliagePaint: Foliage | null = null;
+  readonly paintBrush = { radius: 4, strength: 0.5, erase: false };
+  /** Where the brush is over the surface (drawn as a circle), and the mask as it was when the stroke began. */
+  private paintAt: Vec3 | null = null;
+  private paintBefore: { mask: string; area: number[] } | null = null;
   /** What a 'drag2d' gesture moves (a HUD element, or the layout one belongs to). */
   private dragging2D: GameObject | null = null;
   private pointerStart: [number, number] = [0, 0];
@@ -351,6 +357,8 @@ export class Editor {
 
   private selectionChanged(): void {
     this.gizmo.hover = null;
+    // Painting belongs to the Foliage that was selected.
+    if (this.foliagePaint && this.foliagePaint.gameObject !== this.selected) this.setFoliagePaint(null);
     this.hierarchy.updateSelection();
     this.inspector.show(this.selected);
   }
@@ -765,6 +773,61 @@ export class Editor {
    * Adds a water volume to `obj`, filling its mesh's bounds (a unit box without a mesh), or removes the one it has.
    * Undoable.
    */
+  /** Starts painting `f`'s density mask with the viewport's left button, or stops (null). */
+  setFoliagePaint(f: Foliage | null): void {
+    if (this.foliagePaint === f) return;
+    this.foliagePaint = f;
+    this.paintAt = null;
+    if (this.selected) this.inspector.refresh();
+  }
+
+  /** Empties `f`'s density mask (copies everywhere again), as an undo step. */
+  clearFoliageMask(f: Foliage): void {
+    if (!f.mask) return;
+    const before = { mask: f.mask, area: [...f.maskArea] };
+    const apply = (m: { mask: string; area: number[] }) => {
+      f.mask = m.mask;
+      f.maskArea = [...m.area];
+      if (this.selected === f.gameObject) this.inspector.refresh();
+    };
+    apply({ mask: '', area: [0, 0, 0, 0] });
+    this.history.push({ label: `Clear ${f.gameObject.name}'s foliage mask`, undo: () => apply(before), redo: () => apply({ mask: '', area: [0, 0, 0, 0] }) });
+  }
+
+  /** Where the viewport point (x, y) lands on the painted Foliage's surface (its object and what's under it), or null. */
+  private paintPoint(x: number, y: number): Vec3 | null {
+    const f = this.foliagePaint;
+    if (!f) return null;
+    const ray = this.rayAt(x, y);
+    const hit = raycastScene(this.scene, ray);
+    if (!hit || (hit.object !== f.gameObject && !f.gameObject.isAncestorOf(hit.object))) return null;
+    return hit.point;
+  }
+
+  /** One dab of the brush at the viewport point (x, y). */
+  private paintDab(x: number, y: number): void {
+    const p = (this.paintAt = this.paintPoint(x, y));
+    const f = this.foliagePaint;
+    if (!p || !f) return;
+    const b = this.paintBrush;
+    f.paint(p[0], p[2], b.radius, b.strength, b.erase);
+  }
+
+  /** The stroke that just ended, as an undo step (when it changed anything). */
+  private endPaintStroke(): void {
+    const f = this.foliagePaint, before = this.paintBefore;
+    this.paintBefore = null;
+    if (!f || !before || before.mask === f.mask) return;
+    const after = { mask: f.mask, area: [...f.maskArea] };
+    const apply = (m: { mask: string; area: number[] }) => {
+      f.mask = m.mask;
+      f.maskArea = [...m.area];
+      if (this.selected === f.gameObject) this.inspector.refresh();
+    };
+    this.history.push({ label: `Paint ${f.gameObject.name}'s foliage`, undo: () => apply(before), redo: () => apply(after) });
+    if (this.selected === f.gameObject) this.inspector.refresh();
+  }
+
   setFoliage(obj: GameObject, on: boolean): void {
     const existing = obj.getComponent(Foliage);
     if (on === !!existing) return;
@@ -1907,6 +1970,12 @@ export class Editor {
   private buildOverlay(): void {
     const overlay = this.engine.overlay;
     const vh = this.ui.canvas.clientHeight;
+    // The foliage brush: where it paints, and how far.
+    if (this.foliagePaint && this.paintAt) {
+      const color: Vec4 = this.paintBrush.erase ? [1, 0.4, 0.3, 0.9] : [0.4, 1, 0.5, 0.9];
+      overlay.circle(this.paintAt, [0, 1, 0], this.paintBrush.radius, color, 2, true);
+      overlay.circle(this.paintAt, [0, 1, 0], this.paintBrush.radius * 0.5, [color[0], color[1], color[2], 0.4], 1, true);
+    }
     if (this.showHelpers) {
       for (const o of this.visibleHelpers()) {
         if (o.camera) this.drawCamera(o, overlay);
@@ -2125,6 +2194,8 @@ export class Editor {
     } else if (this.pointerMode === 'drag2d' && this.dragging2D) {
       this.commitTransformEdit(this.dragging2D);
       this.dragging2D = null;
+    } else if (this.pointerMode === 'paint') {
+      this.endPaintStroke();
     }
     this.pointerMode = 'none';
   }
@@ -2160,6 +2231,13 @@ export class Editor {
         return;
       }
       if (this.engine.viewObject) return; // looking through a scene camera: no navigation or picking
+      // Painting foliage takes the left button (Alt still orbits, Shift still pans).
+      if (e.button === 0 && !e.altKey && !e.shiftKey && this.foliagePaint && !this.engine.playing) {
+        this.pointerMode = 'paint';
+        this.paintBefore = { mask: this.foliagePaint.mask, area: [...this.foliagePaint.maskArea] };
+        this.paintDab(x, y);
+        return;
+      }
       if (e.button === 0 && !e.altKey) {
         const handle = this.pickGizmo(x, y);
         if (handle !== null && this.selected) {
@@ -2192,7 +2270,16 @@ export class Editor {
       const dx = x - this.pointerLast[0], dy = y - this.pointerLast[1];
       this.pointerLast = [x, y];
       switch (this.pointerMode) {
+        case 'paint':
+          this.paintDab(x, y);
+          canvas.style.cursor = 'crosshair';
+          break;
         case 'none': {
+          if (this.foliagePaint && !this.engine.viewObject && !this.view2D) {
+            this.paintAt = this.paintPoint(x, y);
+            canvas.style.cursor = this.paintAt ? 'crosshair' : '';
+            break;
+          }
           const h = this.engine.viewObject || this.view2D ? null : this.pickGizmo(x, y);
           this.gizmo.hover = h;
           canvas.style.cursor = h !== null ? 'grab' : '';
@@ -2387,6 +2474,7 @@ export class Editor {
         case 'Backspace': this.deleteSelected(); break;
         case 'Escape':
           if (!this.ui.help.hidden) this.ui.help.hidden = true;
+          else if (this.foliagePaint) this.setFoliagePaint(null);
           else this.select(null);
           break;
         case 'Slash':

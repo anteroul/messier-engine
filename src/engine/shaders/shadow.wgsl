@@ -3,6 +3,8 @@
 
 struct ShadowFrame {
   lightViewProj: mat4x4f,
+  // x = the frame's time, for foliage wind (windOffset() in meshData.wgsl).
+  time: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> shadow: ShadowFrame;
@@ -27,7 +29,7 @@ fn skinMatrix(first: u32, skin: SkinIn) -> mat4x4f {
 @vertex
 fn vs_main(@location(0) position: vec3f, @builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> @builtin(position) vec4f {
   let object = objects[instances[instance]];
-  return shadow.lightViewProj * object.model * morphed(object, vertex, position);
+  return shadow.lightViewProj * (object.model * morphed(object, vertex, position) + vec4f(windOffset(object, position, shadow.time.x), 0.0));
 }
 
 // Skinned casters (the `skinned` variant): joint indices and weights from the second vertex buffer.
@@ -60,7 +62,7 @@ struct AlphaOut {
 fn vs_alpha(@location(0) position: vec3f, @location(1) uv: vec2f, @builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> AlphaOut {
   var out: AlphaOut;
   let object = objects[instances[instance]];
-  out.clip = shadow.lightViewProj * object.model * morphed(object, vertex, position);
+  out.clip = shadow.lightViewProj * (object.model * morphed(object, vertex, position) + vec4f(windOffset(object, position, shadow.time.x), 0.0));
   out.uv = uv;
   return out;
 }

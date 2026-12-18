@@ -70,6 +70,10 @@ export class ProfilerPanel {
       rows.push(count('lights', stats.lights), count('lights over the cap', stats.lightsDropped), count('shadow casters', stats.shadowCasters));
       rows.push(count('2D elements', stats.elements2D));
       rows.push(count('particle systems', stats.particleSystems));
+      if (stats.foliage > 0) {
+        rows.push(count('foliage scattered', stats.foliage));
+        if (stats.foliageDrawn >= 0) rows.push(count('foliage drawn', stats.foliageDrawn), count('foliage in shadows', stats.foliageShadows));
+      }
       rows.push(count('pipeline builds', stats.pipelineBuilds));
     }
     this.body.replaceChildren(...rows);

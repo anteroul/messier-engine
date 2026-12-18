@@ -59,7 +59,7 @@ struct VSOut {
 fn vs_main(in: VSIn, @builtin(instance_index) instance: u32) -> VSOut {
   let object = objects[instances[instance]];
   let m = morph(object, in.vertex, in.position, in.normal);
-  return vertexOut(object, vec4f(m.position, 1.0), vec4f(m.previous, 1.0), m.normal, in.uv);
+  return vertexOut(object, vec4f(m.position, 1.0), vec4f(m.previous, 1.0), m.normal, in.uv, windOffset(object, m.position, frame.time));
 }
 
 // Skinned meshes (the `skinned` variant): the joints move the vertex in the object's space, then it's drawn as usual.
@@ -70,7 +70,7 @@ fn vs_skinned(in: VSIn, @location(3) joints: vec4u, @location(4) weights: vec4f,
   let m = morph(object, in.vertex, in.position, in.normal);
   let now = skinMatrix(object.skin.x, skin);
   let before = skinMatrix(object.skin.y, skin);
-  return vertexOut(object, now * vec4f(m.position, 1.0), before * vec4f(m.previous, 1.0), (now * vec4f(m.normal, 0.0)).xyz, in.uv);
+  return vertexOut(object, now * vec4f(m.position, 1.0), before * vec4f(m.previous, 1.0), (now * vec4f(m.normal, 0.0)).xyz, in.uv, vec3f(0.0));
 }
 
 fn skinMatrix(first: u32, skin: SkinIn) -> mat4x4f {
@@ -80,14 +80,15 @@ fn skinMatrix(first: u32, skin: SkinIn) -> mat4x4f {
 }
 
 // `position` and `previous` in the object's space, now and in the previous frame (they differ when skinned).
-fn vertexOut(object: Object, position: vec4f, previous: vec4f, normal: vec3f, uv: vec2f) -> VSOut {
+// `sway` is a world-space offset added now and before alike (foliage wind, which motion vectors leave out).
+fn vertexOut(object: Object, position: vec4f, previous: vec4f, normal: vec3f, uv: vec2f, sway: vec3f) -> VSOut {
   var out: VSOut;
-  let world = object.model * position;
+  let world = object.model * position + vec4f(sway, 0.0);
   out.worldPos = world.xyz;
   out.normal = (object.normal * vec4f(normal, 0.0)).xyz;
   out.uv = uv;
   out.current = frame.viewProj * world;
-  out.previous = frame.prevViewProj * (object.prevModel * previous);
+  out.previous = frame.prevViewProj * (object.prevModel * previous + vec4f(sway, 0.0));
   out.clip = out.current;
   out.clip = vec4f(out.clip.xy + frame.jitter.xy * out.clip.w, out.clip.zw);
   return out;

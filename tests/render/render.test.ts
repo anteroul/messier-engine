@@ -2128,11 +2128,11 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   const stats = { ...renderer.render(s, cam, { time: 0 }) };
   const draw = (renderer as any).foliageDraws[0].draw;
   const args = device.createBuffer({ size: 20, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const objects = device.createBuffer({ size: draw.regionSlots * 208, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const objects = device.createBuffer({ size: draw.region(0).slots * 208, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   const pixels = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   const e = device.createCommandEncoder();
   e.copyBufferToBuffer(draw.args, 0, args, 0, 20);
-  e.copyBufferToBuffer(draw.objects, 0, objects, 0, draw.regionSlots * 208);
+  e.copyBufferToBuffer(draw.objects, 0, objects, 0, draw.region(0).slots * 208);
   e.copyTextureToBuffer({ texture: current! }, { buffer: pixels, bytesPerRow: bpr }, [W, H]);
   device.queue.submit([e.finish()]);
   await Promise.all([args.mapAsync(GPUMapMode.READ), objects.mapAsync(GPUMapMode.READ), pixels.mapAsync(GPUMapMode.READ)]);
@@ -2161,6 +2161,13 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   check('the GPU draws the instances the CPU reference keeps', a[0] === m.indices.length && Math.abs(a[1] - cpu.length) <= Math.max(2, cpu.length * 0.002) && missing <= Math.max(2, cpu.length * 0.002) && cpu.length > 300,
     `${a[1]} drawn, ${cpu.length} by the CPU, ${missing} missing, of ${scatter.count}`);
   check('…fewer than scattered: the fade and the frustum leave some out', a[1] < scatter.count * 0.9, `${a[1]} of ${scatter.count}`);
+  // The count the renderer reads back arrives a frame or more later.
+  for (let i = 0; i < 20 && renderer.stats.foliageDrawn !== a[1]; i++) {
+    await device.queue.onSubmittedWorkDone();
+    await new Promise((r) => setTimeout(r, 10));
+    renderer.render(s, cam, { time: 0 });
+  }
+  check('the renderer reads back how many it drew', renderer.stats.foliageDrawn === a[1] && renderer.stats.foliageShadows === 0, `${renderer.stats.foliageDrawn} / ${a[1]}`);
 
   const bgra = (fakeContext as any).format === 'bgra8unorm';
   const lum = (p: [number, number, number]) => {
@@ -2175,12 +2182,76 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   }
   check('the field shows in the frame', green > 500, `${green} green samples; near the camera ${JSON.stringify(lum([0, 0, 6]))}`);
 
+  // Wind: the field sways with time (the same frame twice otherwise).
+  const frameAt = async (time: number) => {
+    renderer.render(s, cam, { time });
+    const out = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: current! }, { buffer: out, bytesPerRow: bpr }, [W, H]);
+    device.queue.submit([enc.finish()]);
+    await out.mapAsync(GPUMapMode.READ);
+    const bytes = new Uint8Array(out.getMappedRange()).slice();
+    out.destroy();
+    return bytes;
+  };
+  const changed = (x: Uint8Array, y: Uint8Array) => x.reduce((n, v, i) => n + (Math.abs(v - y[i]) > 8 ? 1 : 0), 0);
+  const still = changed(await frameAt(0), await frameAt(0.7));
+  foliage.windStrength = 0.3;
+  device.pushErrorScope('validation');
+  const windy = changed(await frameAt(0), await frameAt(0.7));
+  const windErr = await device.popErrorScope();
+  foliage.windStrength = 0;
+  check('wind sways foliage over time; still foliage stays put', !windErr && still === 0 && windy > 1000, windErr?.message ?? `${still} / ${windy} bytes changed`);
+
+  // LOD: past lodDistance the copies draw a second, red mesh, from the end of the camera's region.
+  const low = ground.add(new GameObject('Tuft Low'));
+  low.mesh = createCube(0.25);
+  low.material = new Material('tuft low', { baseColor: [0.9, 0.05, 0.05, 1], roughness: 1 });
+  low.setActive(false);
+  foliage.lodSource = 'Tuft Low';
+  foliage.lodDistance = 13;
+  device.pushErrorScope('validation');
+  renderer.render(s, cam, { time: 0 });
+  const lodArgs = device.createBuffer({ size: 40, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const le = device.createCommandEncoder();
+  le.copyBufferToBuffer((renderer as any).foliageDraws[0].draw.args, 0, lodArgs, 0, 40);
+  device.queue.submit([le.finish()]);
+  await lodArgs.mapAsync(GPUMapMode.READ);
+  const la = new Uint32Array(lodArgs.getMappedRange()).slice();
+  lodArgs.destroy();
+  const lodErr = await device.popErrorScope();
+  const farCpu: number[] = [];
+  const nearCpu = cullFoliage(scatter.data, scatter.count, frustumPlanes(cam.viewProjection()), cam.position, 12, 20, center, radius, farCpu, 13);
+  const close = (x: number, y: number) => Math.abs(x - y) <= Math.max(2, y * 0.002);
+  check('a LOD level draws the copies past lodDistance with its own mesh', !lodErr && la[5] === low.mesh.indices.length && close(la[1], nearCpu.length) && close(la[6], farCpu.length) && farCpu.length > 50,
+    lodErr?.message ?? `near ${la[1]} / ${nearCpu.length}, far ${la[6]} / ${farCpu.length}`);
+  foliage.lodSource = '';
+
   // Casting shadows: the same instances go into the cascades too.
   foliage.castShadows = true;
   device.pushErrorScope('validation');
   renderer.render(s, cam, { time: 0 });
   const shadowErr = await device.popErrorScope();
   check('foliage that casts shadows is culled for the cascades too', !shadowErr && (renderer as any).foliageDraws[0].draw.views > 1, shadowErr?.message ?? '');
+  // …and for a point light's six cube faces, when one casts shadows over the field.
+  const lamp = s.add(new GameObject('Lamp'));
+  lamp.light = new Light('point', [1, 0.8, 0.5], 20);
+  lamp.light.range = 6;
+  lamp.light.castShadows = true;
+  lamp.transform.position = [0, 1.5, 2];
+  s.updateMatrices();
+  device.pushErrorScope('validation');
+  renderer.render(s, cam, { time: 0 });
+  const lampErr = await device.popErrorScope();
+  const lit = (renderer as any).foliageDraws[0].draw;
+  for (let i = 0; i < 20 && !(renderer.stats.foliageShadows > 0 && lit.views === lit.firstLocal + 6); i++) {
+    await device.queue.onSubmittedWorkDone();
+    await new Promise((r) => setTimeout(r, 10));
+    renderer.render(s, cam, { time: 0 });
+  }
+  check('…and for a point light\'s cube faces', !lampErr && lit.views === lit.firstLocal + 6 && lit.region(lit.firstLocal).slots <= lit.region(0).slots && renderer.stats.foliageShadows > 0,
+    lampErr?.message ?? `${lit.views} views, first local ${lit.firstLocal}, ${renderer.stats.foliageShadows} in shadows`);
+  s.remove(lamp);
   const raw = Buffer.alloc((W * 4 + 1) * H);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
