@@ -85,6 +85,11 @@ export class Material {
   unlit = false;
   /** See BlendMode. Anything but `opaque` makes the base color's alpha the opacity. */
   blend: BlendMode = 'opaque';
+  /**
+   * Set on the material a Terrain draws its chunks with (terrain.ts): what the terrain variant blends (its layers and
+   * splat map) in place of this material's textures. Not saved; a material with one only equals one with the same.
+   */
+  terrain: object | null = null;
   gpu: MaterialGPU | null = null;
 
   constructor(
@@ -109,6 +114,7 @@ export class Material {
     m.doubleSided = this.doubleSided;
     m.unlit = this.unlit;
     m.blend = this.blend;
+    m.terrain = this.terrain;
     return m;
   }
 }
@@ -143,6 +149,7 @@ export function materialHash(m: Material): number {
 
 /** Whether two materials draw the same: every field but the name, and the same textures. The renderer batches these. */
 export function materialsEqual(a: Material, b: Material): boolean {
+  if (a.terrain !== b.terrain) return false;
   for (let i = 0; i < 4; i++) if (a.baseColor[i] !== b.baseColor[i]) return false;
   for (let i = 0; i < 3; i++) if (a.emissive[i] !== b.emissive[i]) return false;
   for (const slot of TEXTURE_SLOTS) if (a[slot] !== b[slot]) return false;

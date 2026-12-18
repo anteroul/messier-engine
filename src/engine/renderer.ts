@@ -40,7 +40,7 @@ import type { Antialiasing, PostProcessing } from './postProcessing';
 import { CLUSTER_WGSL } from './clusters';
 import { LightClustering } from './lightClustering';
 import { FoliageRenderer, type FoliageDraw } from './foliageRenderer';
-import { Terrain } from './terrain';
+import { TERRAIN_LAYERS, Terrain, type TerrainData } from './terrain';
 
 /** Lights a frame draws at most. Each pixel only loops over the ones its cluster lists (clusters.ts). */
 export const MAX_LIGHTS = 4096;
@@ -101,6 +101,16 @@ interface FoliageFrame {
   draw: FoliageDraw;
   near: GPUBindGroup[];
   far: GPUBindGroup[] | null;
+}
+
+/** A terrain's group 1 (prepareTerrainMaterial) and what it was made from. */
+interface TerrainGPU {
+  data: TerrainData;
+  splat: GPUTexture;
+  splatVersion: number;
+  uniform: GPUBuffer;
+  textures: (Texture | null)[];
+  group: GPUBindGroup | null;
 }
 
 export interface RenderStats {
@@ -182,6 +192,10 @@ export class Renderer {
 
   private readonly frameLayout: GPUBindGroupLayout;
   private readonly materialLayout: GPUBindGroupLayout;
+  /** A terrain's group 1 in the terrain variant: its layers, splat map, a sampler and four layer textures (mesh.wgsl). */
+  private readonly terrainLayout: GPUBindGroupLayout;
+  /** Each terrain's group 1, and what it was made from. */
+  private readonly terrainGPU = new WeakMap<Terrain, TerrainGPU>();
   private readonly objectLayout: GPUBindGroupLayout;
   private readonly shadowFrameLayout: GPUBindGroupLayout;
 
@@ -356,6 +370,15 @@ export class Renderer {
         { binding: 12, visibility: FS, buffer: { type: 'read-only-storage' } },
       ],
     });
+    this.terrainLayout = device.createBindGroupLayout({
+      label: 'terrain',
+      entries: [
+        { binding: 0, visibility: FS, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: FS, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: FS, sampler: { type: 'filtering' } },
+        ...[3, 4, 5, 6].map((binding) => ({ binding, visibility: FS, texture: { sampleType: 'float' as const } })),
+      ],
+    });
     this.materialLayout = device.createBindGroupLayout({
       label: 'material',
       entries: [
@@ -391,7 +414,7 @@ export class Renderer {
       meshData: meshDataWGSL,
       mesh: meshWGSL,
       shadow: shadowWGSL,
-      layouts: { frame: this.frameLayout, material: this.materialLayout, object: this.objectLayout, shadowFrame: this.shadowFrameLayout },
+      layouts: { frame: this.frameLayout, material: this.materialLayout, terrain: this.terrainLayout, object: this.objectLayout, shadowFrame: this.shadowFrameLayout },
       vertexStride: VERTEX_STRIDE_BYTES,
     });
 
@@ -750,7 +773,72 @@ export class Renderer {
     this.device.queue.submit([encoder.finish()]);
   }
 
+  /**
+   * A terrain's group 1: its layers' colors, roughness and repeats (TerrainLayers in mesh.wgsl, 96 bytes), its splat
+   * map (an rgba8unorm texel per grid point, updated where the data's splat edits say) and its layer textures (sRGB;
+   * white where a layer has none).
+   */
+  private prepareTerrainMaterial(t: Terrain): GPUBindGroup {
+    const d = t.data!;
+    const n = d.points;
+    const layers = t.drawLayers();
+    const textures = [0, 1, 2, 3].map((i) => layers[i]?.texture ?? null);
+    let gpu = this.terrainGPU.get(t);
+    if (gpu && (gpu.data !== d || gpu.splat.width !== n)) {
+      gpu.splat.destroy();
+      gpu = undefined;
+    }
+    if (!gpu) {
+      const splat = this.device.createTexture({ label: `${t.gameObject.name} splat`, size: [n, n], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      gpu = {
+        data: d,
+        splat,
+        splatVersion: -1,
+        uniform: this.device.createBuffer({ label: `${t.gameObject.name} terrain`, size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+        textures: [],
+        group: null,
+      };
+      this.terrainGPU.set(t, gpu);
+    }
+    if (gpu.splatVersion !== d.splatVersion) {
+      // Unpainted terrain is all the first layer.
+      const weights = d.splat ?? Uint8Array.from({ length: n * n * TERRAIN_LAYERS }, (_, k) => (k % TERRAIN_LAYERS === 0 ? 255 : 0));
+      const edits = gpu.splatVersion < 0 || !d.splat ? null : d.splatEditsSince(gpu.splatVersion);
+      for (const [i0, j0, i1, j1] of edits ?? [[0, 0, n - 1, n - 1]]) {
+        this.device.queue.writeTexture(
+          { texture: gpu.splat, origin: [i0, j0] },
+          weights,
+          { offset: (j0 * n + i0) * TERRAIN_LAYERS, bytesPerRow: n * TERRAIN_LAYERS, rowsPerImage: n },
+          [i1 - i0 + 1, j1 - j0 + 1],
+        );
+      }
+      gpu.splatVersion = d.splatVersion;
+    }
+    if (!gpu.group || textures.some((tex, i) => tex !== gpu!.textures[i])) {
+      gpu.textures = textures;
+      gpu.group = this.device.createBindGroup({
+        label: `${t.gameObject.name} terrain`,
+        layout: this.terrainLayout,
+        entries: [
+          { binding: 0, resource: { buffer: gpu.uniform } },
+          { binding: 1, resource: gpu.splat.createView() },
+          { binding: 2, resource: this.textureSampler },
+          ...textures.map((tex, i) => ({ binding: 3 + i, resource: tex ? this.ensureTexture(tex, false).createView() : this.whiteTextureView })),
+        ],
+      });
+    }
+    const u = new Float32Array(24);
+    layers.forEach((l, i) => {
+      u.set([l.color[0], l.color[1], l.color[2], l.roughness], i * 4);
+      u[16 + i] = t.size / Math.max(l.tile, 1e-3);
+    });
+    new Uint32Array(u.buffer)[20] = d.resolution;
+    this.device.queue.writeBuffer(gpu.uniform, 0, u);
+    return gpu.group;
+  }
+
   private prepareMaterial(m: Material): GPUBindGroup {
+    if (m.terrain instanceof Terrain && m.terrain.data) return this.prepareTerrainMaterial(m.terrain);
     const textures = TEXTURE_SLOTS.map((slot) => m[slot]);
     if (!m.gpu || textures.some((t, i) => t !== m.gpu!.boundTextures[i])) {
       const uniformBuffer =

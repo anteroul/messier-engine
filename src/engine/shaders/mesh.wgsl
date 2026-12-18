@@ -332,15 +332,20 @@ fn shade(in: VSOut, frontFacing: bool) -> vec4f {
     let n = (normalSample * 2.0 - 1.0) * vec3f(material.maps.x, material.maps.x, 1.0);
     N = perturbNormal(N, dp1, dp2, duv1, duv2, normalize(n));
   }
-  let V = normalize(frame.cameraPos.xyz - in.worldPos);
   let metallic = clamp(material.emissive.w * mr.b, 0.0, 1.0);
   let roughness = clamp(material.params.x * mr.g, 0.04, 1.0);
   let occlusion = mix(1.0, ao, material.maps.y);
-  let F0 = mix(vec3f(0.04), base.rgb, metallic);
+  return lit(in, N, base.rgb, metallic, roughness, occlusion, emissive, alpha);
+}
+
+// A surface's color under the frame's lights and its sky (or ambient light), given what it's made of there.
+fn lit(in: VSOut, N: vec3f, albedo: vec3f, metallic: f32, roughness: f32, occlusion: f32, emissive: vec3f, alpha: f32) -> vec4f {
+  let V = normalize(frame.cameraPos.xyz - in.worldPos);
+  let F0 = mix(vec3f(0.04), albedo, metallic);
   let NdotV = max(dot(N, V), 1e-4);
 
   var Lo = vec3f(0.0);
-  let surface = Surface(in.worldPos, N, V, base.rgb, metallic, roughness, F0, NdotV);
+  let surface = Surface(in.worldPos, N, V, albedo, metallic, roughness, F0, NdotV);
   let count = min(frame.lightCount, arrayLength(&lights));
   // Directional lights light every pixel; the rest only where their cluster lists them.
   let directional = min(frame.clusterInfo.x, count);
@@ -368,12 +373,12 @@ fn shade(in: VSOut, frontFacing: bool) -> vec4f {
     let irradiance = textureSampleLevel(irradianceMap, envSampler, N, 0.0).rgb;
     let prefiltered = textureSampleLevel(specularMap, envSampler, R, roughness * (SPECULAR_LEVELS - 1.0)).rgb;
     let brdf = textureSampleLevel(brdfLut, envSampler, vec2f(NdotV, roughness), 0.0).rg;
-    ambientDiffuse = irradiance * strength * base.rgb * (vec3f(1.0) - Fa) * (1.0 - metallic);
+    ambientDiffuse = irradiance * strength * albedo * (vec3f(1.0) - Fa) * (1.0 - metallic);
     ambientSpecular = prefiltered * strength * (F0 * brdf.x + brdf.y);
   } else {
     // Hemispheric ambient diffuse: brighter from above.
     let hemi = mix(0.55, 1.0, N.y * 0.5 + 0.5);
-    ambientDiffuse = frame.ambient.rgb * hemi * base.rgb * (vec3f(1.0) - Fa) * (1.0 - metallic);
+    ambientDiffuse = frame.ambient.rgb * hemi * albedo * (vec3f(1.0) - Fa) * (1.0 - metallic);
     // Cheap environment specular: reflect into a sky/ground gradient so metals
     // aren't black without image-based lighting. Rough surfaces see a blurrier,
     // dimmer environment.
@@ -383,4 +388,60 @@ fn shade(in: VSOut, frontFacing: bool) -> vec4f {
   }
   let color = Lo + (ambientDiffuse + ambientSpecular) * occlusion + emissive;
   return vec4f(color, alpha);
+}
+
+// ---- the terrain variant: its own group 1 (terrain.ts's splat layers), the same vertex stage and lighting.
+// These share group 1's binding numbers with the material's above; no entry point uses both.
+
+struct TerrainLayers {
+  // Per layer: rgb = linear color (times its texture), a = roughness.
+  colors: array<vec4f, 4>,
+  // Per layer: texture repeats across the terrain (its size over the layer's tile).
+  repeats: vec4f,
+  // x = the terrain's resolution (cells along a side; the splat map has a texel per grid point).
+  info: vec4u,
+};
+
+@group(1) @binding(0) var<uniform> terrainLayers: TerrainLayers;
+@group(1) @binding(1) var splatMap: texture_2d<f32>;
+@group(1) @binding(2) var terrainSampler: sampler;
+@group(1) @binding(3) var layer0: texture_2d<f32>;
+@group(1) @binding(4) var layer1: texture_2d<f32>;
+@group(1) @binding(5) var layer2: texture_2d<f32>;
+@group(1) @binding(6) var layer3: texture_2d<f32>;
+
+// The terrain's chunks carry uv 0…1 across the whole terrain.
+fn shadeTerrain(in: VSOut, frontFacing: bool) -> vec4f {
+  let n = f32(terrainLayers.info.x);
+  // Grid point k sits at uv k / n; its texel's center at (k + 0.5) / (n + 1).
+  let w = textureSample(splatMap, terrainSampler, (in.uv * n + 0.5) / (n + 1.0));
+  let r = terrainLayers.repeats;
+  let t0 = textureSample(layer0, terrainSampler, in.uv * r.x).rgb;
+  let t1 = textureSample(layer1, terrainSampler, in.uv * r.y).rgb;
+  let t2 = textureSample(layer2, terrainSampler, in.uv * r.z).rgb;
+  let t3 = textureSample(layer3, terrainSampler, in.uv * r.w).rgb;
+  let ws = w / max(w.x + w.y + w.z + w.w, 1e-4);
+  let c = terrainLayers.colors;
+  let albedo = ws.x * c[0].rgb * t0 + ws.y * c[1].rgb * t1 + ws.z * c[2].rgb * t2 + ws.w * c[3].rgb * t3;
+  let roughness = clamp(dot(ws, vec4f(c[0].a, c[1].a, c[2].a, c[3].a)), 0.04, 1.0);
+  var N = normalize(in.normal);
+  if (!frontFacing) {
+    N = -N;
+  }
+  return lit(in, N, albedo, 0.0, roughness, 1.0, vec3f(0.0), 1.0);
+}
+
+@fragment
+fn fs_terrain(in: VSOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+  return shadeTerrain(in, frontFacing);
+}
+
+@fragment
+fn fs_terrain_velocity(in: VSOut, @builtin(front_facing) frontFacing: bool) -> VelocityOut {
+  var out: VelocityOut;
+  out.color = shadeTerrain(in, frontFacing);
+  let now = in.current.xy / in.current.w;
+  let before = in.previous.xy / max(in.previous.w, 1e-6);
+  out.velocity = (now - before) * vec2f(0.5, -0.5);
+  return out;
 }

@@ -2320,8 +2320,42 @@ check('build settings are saved with the project', (await state(() => window.edi
   check('…and redo raises it again', (await ground()).top === raised.top);
   await page.keyboard.press('Escape');
   check('Esc stops sculpting', !(await ground()).sculpting && (await state(() => window.editor.selected?.name)) === 'Terrain');
+
+  // Splat layers: ＋ Layer twice, 🖌 on the second, a stroke paints it in (the asset grows by the weights).
+  const clickButton = (text, nth = 0) => page.evaluate((text, nth) => [...document.querySelectorAll('#inspector button')].filter((b) => b.textContent === text)[nth].click(), text, nth);
+  await clickButton('＋ Layer');
+  await sleep(50);
+  await clickButton('＋ Layer');
+  await sleep(50);
+  await clickButton('🖌', 1);
+  await sleep(100);
+  const splat = () => state(() => {
+    const t = window.engine.scene.findByName('Terrain').components.find((c) => 'textureScale' in c);
+    const asset = window.editor.project.project.getAsset(t.data.ref.asset);
+    const w = t.data.splat;
+    let second = 0;
+    if (w) for (let k = 1; k < w.length; k += 4) second += w[k];
+    return { layers: t.layers.length, painting: window.editor.terrainPaint?.layer ?? -1, second, bytes: asset.files[0].bytes.length };
+  });
+  const before = await splat();
+  await page.mouse.move(ax, ay);
+  await page.mouse.down();
+  for (let i = 1; i <= 15; i++) await page.mouse.move(ax + ((bx - ax) * i) / 15, ay + ((by - ay) * i) / 15);
+  await page.mouse.up();
+  await sleep(100);
+  const painted = await splat();
+  await page.screenshot({ path: `${OUT}/ui-terrain-splat.png` });
+  check('＋ Layer twice, then 🖌 on the second and a stroke paints it in (saved with the asset)', before.layers === 2 && before.painting === 1 && before.second === 0 && painted.second > 0 && painted.bytes > before.bytes,
+    JSON.stringify({ before, painted }));
+  await page.evaluate(() => document.getElementById('gpu-canvas').focus());
   await page.keyboard.down('Control');
   await page.keyboard.press('KeyZ');
+  await page.keyboard.up('Control');
+  check('the paint stroke is one undo step', (await splat()).second === 0);
+  await page.keyboard.press('Escape');
+  check('Esc stops painting', (await splat()).painting === -1);
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 6 && (await state(() => !!window.engine.scene.findByName('Terrain'))); i++) await page.keyboard.press('KeyZ');
   await page.keyboard.up('Control');
   await page.evaluate(() => document.getElementById('gpu-canvas').focus());
   await page.keyboard.down('Control');

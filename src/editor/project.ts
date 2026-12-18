@@ -1320,6 +1320,7 @@ export class ProjectManager {
       for (const a of o.getComponents(Animator)) a.clips = a.clips.map((c) => (ours(c.ref) ? (res.animation(c.ref) ?? c) : c));
       const terrain = o.getComponent(Terrain);
       if (terrain?.data && ours(terrain.data.ref)) terrain.data = res.terrain(terrain.data.ref) ?? terrain.data;
+      for (const layer of terrain?.layers ?? []) if (layer.texture && ours(layer.texture.ref)) layer.texture = res.texture(layer.texture.ref) ?? layer.texture;
     });
     const sky = scene.sky.texture;
     if (sky && ours(sky.ref)) scene.sky.texture = res.texture(sky.ref) ?? sky;

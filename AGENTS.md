@@ -346,7 +346,15 @@ Engine.step(dt)                         src/engine/engine.ts
   follow, and a terrain rebuilds only the chunks the regions since its last look touch (`editsSince()`, a short log;
   no region or a missed one rebuilds everything). `sculpt()` raises, lowers, smooths or flattens with a soft brush; the
   editor's Sculpt tools (`Editor.terrainSculpt`, sharing the `paint` pointer mode and `BrushTool` with Foliage painting)
-  keep the changed rectangle's heights before and after as one undo step per stroke and save the asset. Saved
+  keep the changed rectangle's heights before and after as one undo step per stroke and save the asset. Splat layers
+  (`layers`, up to `TERRAIN_LAYERS` `TerrainLayer`s: a linear color times an optional sRGB texture repeating every
+  `tile` meters, a roughness) blend by `data.splat` (a byte per layer per grid point, summing to 255; null: all the
+  first; `.terrain` version 2 keeps them after the heights, flag 1), edited by `paintSplat()` with its own version and
+  region log (`splatChanged()`, `splatEditsSince()`). Without layers the object's material is the one layer
+  (`drawLayers()`). The chunks draw with `terrain.material()`, a `Material` whose `terrain` is the Terrain: that selects
+  the `terrain` variant key (`fs_terrain` / `fs_terrain_velocity`, group 1 the terrain's own:
+  `Renderer.prepareTerrainMaterial()`, the splat map an rgba8unorm texel per grid point updated by region), and makes
+  `materialsEqual()` false against any other terrain's. Chunk uvs run 0…1 across the terrain. Saved
   as `terrain: { size, textureScale, data: ref }` (`SceneResources.terrain`, `ProjectResources.terrain()`); the editor's
   ＋ Add → Terrain makes a flat 128-cell asset (`ProjectManager.createTerrainAsset()`), and `writeTerrain()` saves edits.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
@@ -602,6 +610,8 @@ Engine.step(dt)                         src/engine/engine.ts
     one per renderer (its slot) in a storage buffer (`array<Object>`, looked up through `instances[instance_index]`), shared by the mesh and
     shadow pipelines (declared in `meshData.wgsl`) ↔ `DrawList.writeSlots()` (the offsets through a `Uint32Array` view), and
     `foliageCull.wgsl`'s copy of the struct, which foliage instances are written as.
+  - `TerrainLayers` (96 B: four layers' color and roughness, their repeats, the resolution): `mesh.wgsl` ↔
+    `Renderer.prepareTerrainMaterial()`.
   - Skin vertex (24 B: joint indices `uint16x4`, weights `float32x4`): `SkinIn` in `meshData.wgsl` and the skinned
     variants' second vertex buffer in `pipelines.ts` ↔ `Skin.vertexData()`.
 - **Post-processing** (`postProcessing.ts`, `shaders/taa.wgsl`, `shaders/bloom.wgsl`): `scene.post` holds the
@@ -617,7 +627,10 @@ Engine.step(dt)                         src/engine/engine.ts
 - **Shaders:** `common.wgsl` is *prepended* to `mesh`, `grid`, `overlay`, `sky`, `particles` and `envCapture` (after it, `cube`).
   It declares `@group(0) @binding(0) frame`, the sky texture and sampler, `PI` and `skyRadiance()`,
   so don't redeclare them. `meshData.wgsl` (the `Material`, `Object` and `SkinIn` structs) is prepended to `mesh` (after
-  `common`) and `shadow`. `mesh` and `sky` output linear radiance with alpha 1; only `tonemap.wgsl` tone maps.
+  `common`) and `shadow`. `mesh` and `sky` output linear radiance with alpha 1; only `tonemap.wgsl` tone maps. In
+  `mesh`, `shade()` samples the material and `lit()` lights any surface; `shadeTerrain()` samples a terrain's layers and
+  calls the same `lit()`. The terrain's group 1 bindings reuse the material's numbers (WGSL allows it as long as no
+  entry point uses both).
   `mipmap.wgsl`, `shape2d.wgsl`, `tonemap.wgsl`, `taa.wgsl` and `bloom.wgsl` are standalone (fullscreen passes with
   `layout: 'auto'`, a binding number per entry point's own inputs); `environment.wgsl` gets only `cube.wgsl`. The
   environment compute pipelines use `layout: 'auto'`, one entry point per group-0 binding set. Shaders load with Vite

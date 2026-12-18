@@ -253,7 +253,13 @@ as they are; splat layers will need a material of their own either way.
 **Terrain, part 2 (done): sculpting.** `Terrain.sculpt()` (raise, lower, smooth, flatten toward the stroke's starting
 height), edits reported with their region so only touched chunks rebuild, and the editor's Sculpt tools (a brush shared
 with Foliage painting; one undo step per stroke holding the changed rectangle's heights; the asset written as strokes
-end). Next: splat painting, then Lanternfall's valley on a terrain.
+end).
+
+**Terrain, part 3 (done): splat layers.** Up to four layers blended by painted weights (a byte per layer per grid point
+in the `.terrain` file, version 2). The `terrain` variant: `fs_terrain` samples the splat map and the layer textures and
+then lights the surface with the same code as every mesh (`shade()` is now sampling plus `lit()`), with a group 1 of the
+terrain's own; the demo frame stayed pixel-identical through that split. The editor paints a layer with the shared
+brush, one undo step per stroke. Next: Lanternfall's valley on a terrain.
 
 **Foliage, done first (before terrain):** `Foliage` (`foliage.ts`) scatters its source object's mesh over the meshes of
 its object instead of a terrain's density maps, so it works on any ground today and a terrain can be its surface later.
