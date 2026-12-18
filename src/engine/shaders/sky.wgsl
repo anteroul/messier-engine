@@ -21,5 +21,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let a = frame.invViewProj * vec4f(in.ndc, 1.0, 1.0);
   let b = frame.invViewProj * vec4f(in.ndc, 0.5, 1.0);
   let d = normalize(b.xyz / b.w - a.xyz / a.w);
-  return vec4f(skyRadiance(d, 0.0, 1.0), 1.0);
+  // The fog over the sky: what a ray that never ends gathers (all of it toward the ground or without a height falloff,
+  // less and less upward with one), times how much of the fog covers the sky.
+  let f = fogFactor(d, 1e30) * clamp(frame.fogShape.w, 0.0, 1.0);
+  return vec4f(mix(skyRadiance(d, 0.0, 1.0), frame.fog.rgb, f), 1.0);
 }

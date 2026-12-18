@@ -23,7 +23,7 @@ struct Draw {
   // xyz = the view's up (world), w = 1 with a texture
   up: vec4f,
   endColor: vec4f,
-  // x = size at the end of a life, times the start size; y = intensity
+  // x = size at the end of a life, times the start size; y = intensity, z = additive (fog fades it instead of covering it)
   params: vec4f,
 };
 
@@ -36,6 +36,7 @@ struct VsOut {
   @builtin(position) position: vec4f,
   @location(0) uv: vec2f,
   @location(1) color: vec4f,
+  @location(2) worldPos: vec3f,
 };
 
 const CORNERS = array<vec2f, 6>(
@@ -75,6 +76,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     offset = draw.right.xyz * q.x + draw.up.xyz * q.y;
   }
   out.position = frame.viewProj * vec4f(center + offset, 1.0);
+  out.worldPos = center + offset;
   out.uv = vec2f(corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5);
   out.color = mix(p.color, draw.endColor, t);
   return out;
@@ -92,5 +94,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     let k = clamp(1.0 - length(in.uv * 2.0 - 1.0), 0.0, 1.0);
     c.a = c.a * k * k * (3.0 - 2.0 * k);
   }
-  return vec4f(max(c.rgb, vec3f(0.0)) * draw.params.y, clamp(c.a, 0.0, 1.0));
+  return applyFog(vec4f(max(c.rgb, vec3f(0.0)) * draw.params.y, clamp(c.a, 0.0, 1.0)), in.worldPos, draw.params.z > 0.5);
 }

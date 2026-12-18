@@ -56,7 +56,7 @@ const SHADOW_SLOT_SIZE = 256;
 const SHADOW_SLOTS = MAX_SHADOW_CASCADES + MAX_LOCAL_SHADOW_LAYERS;
 /** One instance in the object storage buffer (model, normal matrix, previous model, skin offsets). */
 const OBJECT_SIZE = OBJECT_FLOATS * 4;
-const FRAME_UNIFORM_SIZE = 704;
+const FRAME_UNIFORM_SIZE = 736;
 const MATERIAL_UNIFORM_SIZE = 64;
 const LIGHT_FLOATS = 16;
 /** Main pass uses reversed-Z: clear to 0, 'greater' passes nearer fragments. */
@@ -874,7 +874,7 @@ export class Renderer {
     d[12] = m.normalScale;
     d[13] = m.occlusionStrength;
     d[14] = m.blend === 'opaque' ? 0 : 1;
-    d[15] = 0;
+    d[15] = m.blend === 'additive' ? 1 : 0;
     this.device.queue.writeBuffer(m.gpu.uniformBuffer, 0, d);
     return m.gpu.bindGroup;
   }
@@ -1283,6 +1283,9 @@ export class Renderer {
     fv.set([grid.tileWidth, grid.tileHeight, grid.sliceScale, grid.sliceBias], 168);
     fu[172] = firstLocal;
     fu[173] = fu[174] = fu[175] = 0;
+    const fog = scene.fog;
+    fv.set([fog.color[0], fog.color[1], fog.color[2], Math.max(0, fog.density)], 176);
+    fv.set([fog.start, Math.max(0, fog.heightFalloff), fog.height, fog.sky], 180);
     device.queue.writeBuffer(this.frameBuffer, 0, this.frameData);
 
     // Cull against the view and the shadow map, batch what's left into instanced draws, and upload every instance's

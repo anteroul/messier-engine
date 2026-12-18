@@ -1811,6 +1811,25 @@ check('a scene keeps its undo history across scene switches', keptUndo.canUndo &
   await sleep(100);
 }
 
+// --- Fog from the inspector: the scene fades into it, and it's one undo step
+{
+  await state(() => window.editor.select(null));
+  await sleep(100);
+  const undone = await state(() => {
+    const input = document.querySelector('.fog-density');
+    input.value = '0.03';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return null;
+  });
+  await sleep(300);
+  const density = await state(() => window.engine.scene.fog.density);
+  await page.screenshot({ path: `${OUT}/ui-fog.png` });
+  const label = await state(() => window.editor.history.undo()?.label ?? null);
+  const after = await state(() => window.engine.scene.fog.density);
+  check('the inspector sets the scene\'s fog, and undo takes it back', undone === null && density === 0.03 && after === 0 && /fog/.test(label ?? ''), JSON.stringify({ density, label, after }));
+}
+
 // --- Sky: a gradient from the inspector, then a dropped 2:1 image becomes the sky (and saves with the project)
 {
   await state(() => window.editor.select(null));

@@ -82,7 +82,7 @@ These are what the finished game holds. "Today's limit" is what the engine does 
 | **Skinning and morphs** | Koi, the crowd, grass and paper in the wind | Thousands of morphed instances | Measured |
 | **Culling and batching** | 15,000 instances | CPU time in `DrawList.build` every frame | GPU-driven and occlusion culling (Phase 5) |
 | **Ground** | The valley | No terrain: the ground is generated mesh chunks; no LOD on them | Terrain and foliage, LOD (Phase 5) |
-| **Atmosphere** | A valley at night | No fog: distance is hard to read, far slopes look pasted on | Fog (not on the roadmap yet) |
+| **Atmosphere** | A valley at night | No fog: distance is hard to read, far slopes look pasted on | Fog (done: night mist in the valley) |
 | **Water** | River and ponds | `WaterVolume` is physics only; the surface is a mesh lit by the sky | Recorded |
 
 The game must stay playable when these hit, so a frustration is something to write down, not a blocker. Where a
@@ -137,7 +137,7 @@ Each step ends with something that runs, and the benchmark from step 1 runs afte
 - **Over the light cap:** settled for the selection: the renderer now keeps the most relevant 128 lights in view itself
   (it used to keep the first 128 added), so the game needs no workaround to pick them. What's left to record is how the
   far lanterns popping in and out looks, and the frame time with 128 lights on every pixel.
-- **Fog:** Lanternfall would benefit a lot from it, and it isn't on the roadmap. Add it to Phase 5, or leave it in the
+- **Fog** (done since): Lanternfall would benefit a lot from it, and it isn't on the roadmap. Add it to Phase 5, or leave it in the
   friction log?
 - **HDR skies:** the night needs a bright moon in an image sky, which 8-bit panoramas can't hold. Same question.
 - **Sound voices:** 32 voices against hundreds of crackling lanterns. Probably a workaround (only the nearest few

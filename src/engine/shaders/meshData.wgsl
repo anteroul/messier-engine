@@ -8,7 +8,8 @@ struct Material {
   emissive: vec4f,
   // x = roughness, y = unlit flag, z = alpha cutoff, w = has normal map
   params: vec4f,
-  // x = normal scale, y = occlusion strength, z = blended (alpha out is the opacity; otherwise 1)
+  // x = normal scale, y = occlusion strength, z = blended (alpha out is the opacity; otherwise 1), w = additive (fog
+  // fades it instead of covering it)
   maps: vec4f,
 };
 

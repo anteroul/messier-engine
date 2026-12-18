@@ -28,6 +28,7 @@ import {
 } from './navigation';
 import { Sky, SKY_FIELDS, SKY_MODES } from './sky';
 import { ANTIALIASING_MODES, POST_FIELDS, PostProcessing } from './postProcessing';
+import { FOG_FIELDS, Fog } from './fog';
 import type { AnimationClip } from './animation';
 import { ANIMATOR_FIELDS, Animator, readAnimatorLayers, readAnimatorParameters } from './animator';
 import type { AudioClip, ClipRef } from './audioClip';
@@ -120,7 +121,7 @@ export interface ObjectData {
 export interface SceneData {
   format: typeof SCENE_FORMAT;
   version: number;
-  /** Environment (ambient, background, exposure, shadow distance), `sky` (Sky fields plus `texture`, a ref), `post` (PostProcessing fields) and `physics` ({ gravity, iterations }). */
+  /** Environment (ambient, background, exposure, shadow distance), `sky` (Sky fields plus `texture`, a ref), `post` (PostProcessing fields), `fog` (Fog fields, only when not the defaults) and `physics` ({ gravity, iterations }). */
   settings: Json;
   objects: NodeData[];
 }
@@ -233,6 +234,8 @@ export function serializeScene(scene: Scene, warnings: string[] = []): SceneData
       ...Object.fromEntries(OPTIONAL_SETTINGS.filter((k) => scene[k]).map((k) => [k, scene[k]])),
       sky: skyToData(scene.sky, warnings),
       post: pickData(scene.post, POST_FIELDS),
+      // Only when set: scenes without fog keep their files as they were.
+      ...(FOG_FIELDS.some((k) => JSON.stringify(scene.fog[k]) !== JSON.stringify(new Fog()[k])) ? { fog: pickData(scene.fog, FOG_FIELDS) } : {}),
       physics: { gravity: [...scene.physics.gravity], iterations: scene.physics.iterations },
     },
     objects: scene.root.children.map((c) => objectToData(c, ctx)),
@@ -579,6 +582,10 @@ export function applySceneData(scene: Scene, data: unknown, resources: SceneReso
   post.bloom = Math.max(0, post.bloom);
   post.bloomThreshold = Math.max(0, post.bloomThreshold);
   post.bloomScatter = Math.min(1, Math.max(0, post.bloomScatter));
+  const fog = assignKnown(scene.fog.copyFrom(new Fog()), settings.fog, FOG_FIELDS);
+  fog.density = Math.max(0, fog.density);
+  fog.heightFalloff = Math.max(0, fog.heightFalloff);
+  fog.sky = Math.min(1, Math.max(0, fog.sky));
   assignKnown(scene.physics, settings.physics, ['gravity', 'iterations']);
   scene.physics.iterations = Math.max(1, Math.round(scene.physics.iterations));
   const objects = Array.isArray(doc.objects) ? doc.objects : [];

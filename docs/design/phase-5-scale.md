@@ -31,7 +31,7 @@ Every step is measured the same way, so the order can change if the numbers say 
 | 2 | GPU-driven and occlusion culling | Removes `DrawList.build`'s CPU cost; terrain and foliage need it |
 | 3 | LOD and compressed assets | Triangles and download size; LOD selection fits into step 2's culling pass |
 | 4 | Terrain and foliage | Builds on steps 2 and 3 |
-| between | Fog, HDR skies (proposed) | Small, independent; Lanternfall's open questions ask for both |
+| between | Fog (done), HDR skies (proposed) | Small, independent; Lanternfall's open questions ask for both |
 
 ## 0. Baseline
 
@@ -291,10 +291,12 @@ back. Still to do: LOD chains from a simplifier (step 3), and the terrain itself
 
 Not on the roadmap yet. Both are listed there as `[?]` until decided.
 
-**Fog:** distance and height fog, applied in the tonemap pass from the depth the frame already has (reconstructed with
-`frame.invViewProj`), so meshes, particles and the sky all get it. Settings go in `scene.post` (saved in
-`settings.post`): color, start, density, height falloff. Fog makes distances readable in big outdoor scenes like
-Lanternfall's valley.
+**Fog (done):** exponential distance and height fog, `scene.fog` (saved in `settings.fog` when set): density, color,
+start, height falloff above a base height, and how much covers the sky. Built differently from the first plan: each
+shader fogs what it draws (meshes, terrain, foliage, particles, the sky pass) rather than the tonemap pass reading the
+depth buffer, because blended meshes, particles and foliage don't write depth and would be fogged by what's behind
+them. `Fog.amount()` is the closed form on the CPU, matched pixel for pixel in `tests/render`. Lanternfall's valley got
+night mist; it costs about 0.02–0.05 ms of GPU and nothing on the CPU.
 
 **HDR skies:** a `.hdr` (RGBE) loader to `rgba16float` equirect textures. The environment capture
 (`environment.ts`) already works in HDR; only the panorama is 8-bit today, which the wiki lists as a limitation. This

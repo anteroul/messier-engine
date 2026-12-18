@@ -65,7 +65,7 @@ benchmark, whose greybox and baseline come first.
 - [ ] GPU-driven + occlusion culling
 - [ ] LOD + compressed assets (KTX2 / meshopt)
 - [ ] Terrain + foliage
-- [?] Fog (distance and height): proposed addition
+- [x] Fog (distance and height)
 - [?] HDR skies (`.hdr` panoramas): proposed addition
 
 ## Phase 6: Platform

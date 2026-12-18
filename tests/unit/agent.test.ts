@@ -5,12 +5,13 @@ import { check, eq, near } from './harness';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
 import { AUDIO_SOURCE_FIELDS } from '@root/src/engine/audioSource.ts';
 import { POST_FIELDS } from '@root/src/engine/postProcessing.ts';
+import { FOG_FIELDS } from '@root/src/engine/fog.ts';
 import { SKY_FIELDS } from '@root/src/engine/sky.ts';
 import { serializeScene } from '@root/src/engine/serialize.ts';
 import { MemoryFolder, writeProjectFolder, sceneText } from '@root/src/engine/projectFolder.ts';
 import { Project } from '@root/src/engine/project.ts';
 import { quat } from '@root/src/engine/math.ts';
-import { COMPONENTS, POST_SPEC, SCENE_FIELDS, SKY_SPEC, fieldSchema } from '@root/src/agent/fields.ts';
+import { COMPONENTS, FOG_SPEC, POST_SPEC, SCENE_FIELDS, SKY_SPEC, fieldSchema } from '@root/src/agent/fields.ts';
 import { validate } from '@root/src/agent/schema.ts';
 import { findObject, objectRef } from '@root/src/agent/describe.ts';
 import { runTool, SCENE_TOOLS, type AgentTool } from '@root/src/agent/tools.ts';
@@ -34,6 +35,7 @@ const tool = (name: string): AgentTool => SCENE_TOOLS.find((t) => t.name === nam
   }
   eq('sky fields', SKY_SPEC.filter((f) => !f.extra).map((f) => f.key), [...SKY_FIELDS]);
   eq('post-processing fields', POST_SPEC.map((f) => f.key), [...POST_FIELDS]);
+  eq('fog fields', FOG_SPEC.map((f) => f.key), [...FOG_FIELDS]);
   // Every setting a scene can save, the ones saved only when set included.
   const full = new Scene();
   full.uiHeight = 720;
