@@ -14,6 +14,9 @@ Add a line under **Unreleased** with every user-visible change.
 
 - The Controls (help) window scrolls when it's taller than the window, and its descriptions line up in one column
   instead of shifting with the longest key binding.
+- Waterworks example: the bridge's planks no longer cut into each other or the banks as it sways (they hang as slats
+  with gaps), the bridge's anchor posts no longer show through the bank, the canal walls reach the canal floor and the
+  water no longer flickers against them, and the cannon sits on its stand with the barrel resting on the carriage.
 
 ## [0.15.0] - 2026-12-17
 

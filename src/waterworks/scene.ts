@@ -82,7 +82,8 @@ export function buildWaterworks(scene: Scene): void {
   block('Far Bank', CANAL[1], CHASM[0]);
   block('Gallery Floor', CHASM[1], -64);
   solid(ground, 'Canal Bed', darkConcrete, [0, -4.75, (CANAL[0] + CANAL[1]) / 2], [16, 0.5, CANAL[0] - CANAL[1]]);
-  for (const side of [-1, 1]) solid(ground, 'Canal Wall', darkConcrete, [side * 8.25, -1.7, (CANAL[0] + CANAL[1]) / 2], [0.5, 4.6, CANAL[0] - CANAL[1]]);
+  // From the canal bed's bottom to a rim over the yard.
+  for (const side of [-1, 1]) solid(ground, 'Canal Wall', darkConcrete, [side * 8.25, -2.2, (CANAL[0] + CANAL[1]) / 2], [0.5, 5.6, CANAL[0] - CANAL[1]]);
   scene.add(ground);
 
   // ---- the yard: stairs up to the first cog, a ramp up to a ledge of crates
@@ -146,8 +147,10 @@ export function buildWaterworks(scene: Scene): void {
   scene.add(gate);
 
   // ---- the canal: water that carries the raft (and the barrels) across
+  // A little inside the walls, the banks and the bed, so its faces don't z-fight with theirs.
+  const inset = 0.02;
   const water = meshObject('Canal Water', cube, new Material('Water', { baseColor: [0.12, 0.32, 0.42, 0.6], metallic: 0.1, roughness: 0.05, blend: 'alpha' }),
-    [0, (WATER_TOP - 4.5) / 2, (CANAL[0] + CANAL[1]) / 2], [16, WATER_TOP + 4.5, CANAL[0] - CANAL[1]]);
+    [0, (WATER_TOP - 4.5 + inset) / 2, (CANAL[0] + CANAL[1]) / 2], [16 - 2 * inset, WATER_TOP + 4.5 - inset, CANAL[0] - CANAL[1] - 2 * inset]);
   water.castShadows = false;
   // Dense enough that the raft holds the player up (the character controller presses on what it stands on).
   water.attachComponent(new WaterVolume({ density: 5, flow: [0, 0, -0.9] }));
@@ -173,32 +176,37 @@ export function buildWaterworks(scene: Scene): void {
 
   // ---- the rope bridge: hinged planks hanging in a curve over the chasm, each jointed to the next
   const bridge = group('Bridge');
-  const planks = 10, sag = 0.6, span = CHASM[0] - CHASM[1];
+  // Each plank is shorter than its stretch by `gap`, with the hinges in the gaps: as the bridge bends, the planks'
+  // corners swing toward each other (and the end ones toward the banks), and the gaps keep them from cutting in.
+  const planks = 10, sag = 0.6, gap = 0.12, span = CHASM[0] - CHASM[1];
   const sagAt = (z: number) => -sag * (1 - ((z - (CHASM[0] + CHASM[1]) / 2) / (span / 2)) ** 2);
   const ends: Vec3[] = Array.from({ length: planks + 1 }, (_, i) => {
     const z = CHASM[0] - (span * i) / planks;
     return [0, sagAt(z), z];
   });
   const posts: GameObject[] = [];
-  // The bridge's anchors: posts set into the banks under its ends (the rope posts beside them are only for looks).
+  // The bridge's anchors: posts hidden in the banks under its ends, their tops at the edges (the rope posts beside them
+  // are only for looks). They have no mesh, whose faces would z-fight with the banks'.
   for (const [name, z] of [['Near Post', CHASM[0] + 0.15], ['Far Post', CHASM[1] - 0.15]] as const) {
-    posts.push(solid(bridge, name, wood, [0, -0.6, z], [0.3, 1.2, 0.3]));
+    const post = bridge.add(group(name, [], [0, -0.6, z]));
+    post.rigidBody = new RigidBody('static', { halfExtents: [0.15, 0.6, 0.15] });
+    posts.push(post);
   }
   for (let i = 0; i < planks; i++) {
     const a = ends[i], b = ends[i + 1];
     const mid = vec3.lerp(a, b, 0.5);
-    const len = vec3.distance(a, b);
-    // The plank's top runs from end to end: its center sits half a thickness below.
+    const stretch = vec3.distance(a, b), len = stretch - gap;
+    // The plank's top runs along the line between the ends: its center sits half a thickness below.
     const plank = bridge.add(meshObject(`Plank ${i + 1}`, cube, wood, vec3.add(mid, [0, -0.075, 0]), [1.8, 0.15, len]));
     plank.transform.rotation = quat.fromEulerDeg((Math.atan2(b[1] - a[1], a[2] - b[2]) * 180) / Math.PI, 0, 0);
     plank.rigidBody = new RigidBody('dynamic', { mass: 2, friction: 0.9, layer: PLANK_LAYER, angularDamping: 0.6, linearDamping: 0.2 });
     fitCollider(plank.rigidBody, plank.mesh);
-    // Jointed to the next plank (the last one to the far post) at its far end, in its own (scaled) space.
+    // Jointed to the next plank (the last one to the far post) in the gap past its far end, in its own (scaled) space.
     const next = i + 1 < planks ? `../Plank ${i + 2}` : '../Far Post';
-    plank.attachComponent(new Joint('hinge', { target: next, anchor: [0, 0.5, -0.5], axis: [1, 0, 0] }));
+    plank.attachComponent(new Joint('hinge', { target: next, anchor: [0, 0.5, (-0.5 * stretch) / len], axis: [1, 0, 0] }));
   }
-  // The near post holds the first plank's near end.
-  posts[0].attachComponent(new Joint('hinge', { target: '../Plank 1', anchor: [0, 0.5, -0.5], axis: [1, 0, 0] }));
+  // The near post holds the first plank at the bank's edge.
+  posts[0].attachComponent(new Joint('hinge', { target: '../Plank 1', anchor: [0, 0.6, -0.15], axis: [1, 0, 0] }));
   for (const side of [-1, 1]) for (const z of [CHASM[0] + 0.3, CHASM[1] - 0.3]) bridge.add(meshObject('Rope Post', createCylinder(0.07, 1.3, 8), wood, [side * 1, 0.65, z]));
   scene.add(bridge);
 
@@ -221,9 +229,10 @@ export function buildWaterworks(scene: Scene): void {
   scene.add(hammers);
 
   // ---- the gallery: the cannon, the gong, the last cog and the exit on a slider
-  const cannon = group('Cannon', [], [7.2, 0.6, -55]);
+  // The carriage stands on the stand and the barrel rests in it; the Cannon script fires from the barrel's mouth.
+  const cannon = group('Cannon', [], [7.2, 0.9, -55]);
   cannon.add(meshObject('Carriage', cube, wood, [0, -0.3, 0], [1.4, 0.6, 1]));
-  const barrel = cannon.add(meshObject('Barrel', createCylinder(0.3, 1.6, 16), iron, [-0.4, 0.55, 0]));
+  const barrel = cannon.add(meshObject('Barrel', createCylinder(0.3, 1.6, 16), iron, [-0.4, 0.25, 0]));
   barrel.transform.setEulerDeg(0, 0, 90);
   cannon.rigidBody = new RigidBody('static', { center: [0, -0.3, 0], halfExtents: [0.7, 0.3, 0.5] });
   cannon.attachComponent(script('Cannon'));

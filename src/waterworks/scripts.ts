@@ -314,7 +314,7 @@ export default class Cannon extends Script {
   private muzzle: Vec3 = [0, 0, 0];
 
   start(): void {
-    this.muzzle = vec3.add(this.transform.worldPosition, [-1.2, 0.55, 0]);
+    this.muzzle = vec3.add(this.transform.worldPosition, [-1.2, 0.25, 0]);
   }
 
   get shots(): number {
