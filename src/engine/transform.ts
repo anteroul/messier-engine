@@ -44,7 +44,8 @@ export class Transform {
   private readonly _baked = new Float64Array(10).fill(NaN);
   // Set by setters and reparenting; in-place edits are found through _baked instead.
   private _dirty = true;
-  private _worldVersion = 0;
+  /** Bumped whenever the world matrix changes (read it after `worldMatrix`, which brings it up to date). */
+  _worldVersion = 0;
   private _parentVersion = -1;
   private _normalVersion = -1;
 
