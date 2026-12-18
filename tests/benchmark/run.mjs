@@ -55,16 +55,21 @@ try {
   await page.goto(`file://${html}`);
   await page.waitForFunction(() => window.engine && window.sceneManager && !window.sceneManager.isLoading, { timeout: 60000 });
 
-  // The renderer's counters, averaged over the frames the benchmark measures.
+  // The renderer's counters, averaged over the time the benchmark measures: each frame's weighs as long as it lasted, so
+  // the average describes the flight, not whichever views happened to render fastest.
   await page.evaluate((scene) => {
     const totals = {};
-    let frames = 0;
+    let time = 0;
+    let last = 0;
     window.engine.onAfterRender((stats) => {
+      const now = performance.now();
+      const dt = last ? now - last : 0;
+      last = now;
       if (globalThis.messierBenchmark?.state !== 'running') return;
-      frames++;
-      for (const [k, v] of Object.entries(stats)) totals[k] = (totals[k] ?? 0) + v;
+      time += dt;
+      for (const [k, v] of Object.entries(stats)) totals[k] = (totals[k] ?? 0) + v * dt;
     });
-    window.benchmarkStats = () => Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round((v / Math.max(1, frames)) * 10) / 10]));
+    window.benchmarkStats = () => Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round((v / Math.max(1e-9, time)) * 10) / 10]));
     void window.sceneManager.loadScene(scene);
   }, sceneName);
   await page.waitForFunction(() => ['done', 'failed'].includes(globalThis.messierBenchmark?.state), { timeout: 10 * 60000, polling: 1000 });
