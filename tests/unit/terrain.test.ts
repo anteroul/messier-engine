@@ -8,7 +8,7 @@ import { raycastScene } from '@root/src/engine/raycast.ts';
 import { NavMeshSurface } from '@root/src/engine/navigation.ts';
 import { FOLIAGE_INSTANCE_FLOATS, Foliage } from '@root/src/engine/foliage.ts';
 import { applySceneData, serializeScene } from '@root/src/engine/serialize.ts';
-import { TERRAIN_CHUNK, Terrain, TerrainData, decodeTerrain, encodeTerrain } from '@root/src/engine/terrain.ts';
+import { TERRAIN_CHUNK, Terrain, TerrainData, TerrainLayer, decodeTerrain, encodeTerrain } from '@root/src/engine/terrain.ts';
 
 // Terrain without the GPU: the .terrain file, heights between grid points, chunk meshes and their levels of detail,
 // raycasts, the physics heightfield, navmesh bakes and foliage on it, and saving.
@@ -83,7 +83,7 @@ for (let j = 0; j <= TERRAIN_CHUNK; j++) {
 }
 eq('neighbouring chunks meet exactly', seam, 0);
 const near0 = terrain.renderers([0, 20, 0]);
-eq('a chunk renderer per chunk, drawn with the object\'s material', [near0.length, near0.every((r) => r.material === ground.material)], [4, true]);
+eq('a chunk renderer per chunk, drawn with the terrain\'s material (its layers; the object\'s material as one)', [near0.length, near0.every((r) => r.material === terrain.material() && r.material.terrain === terrain), terrain.drawLayers()[0].color], [4, true, [...ground.material!.baseColor.slice(0, 3)]]);
 const levels = (eye: [number, number, number]) => terrain.renderers(eye).map((r) => Number(/L(\d)/.exec(r.mesh!.name)![1]));
 eq('up close every chunk is at full detail', levels([0, 5, 0]), [0, 0, 0, 0]);
 const far = levels([0, 5, 2000]);
@@ -179,6 +179,45 @@ check('editing the heights scatters again', grass.instances() !== tufts);
   eq('an edit without a region rebuilds everything', flat.editsSince(v), [[0, 0, 128, 128]]);
   ground.detachComponent(t);
   ground.attachComponent(terrain, 0);
+}
+
+// ---- splat layers
+{
+  const d = new TerrainData('Splat', 64);
+  check('unpainted data has no splat weights (all the first layer)', d.splat === null);
+  const t = new Terrain({ data: d, size: 64 });
+  const holder = scene.add(new GameObject('Splatted'));
+  holder.attachComponent(t);
+  holder.material = new Material('Base', { baseColor: [0.2, 0.6, 0.1, 1], roughness: 0.7 });
+  eq('without layers the object\'s material is the one layer', t.drawLayers().map((l) => [l.color.map((c) => +c.toFixed(2)), l.tile, l.roughness]), [[[0.2, 0.6, 0.1], 4, 0.7]]);
+  t.layers = [new TerrainLayer({ name: 'Grass', color: [0.2, 0.5, 0.1] }), new TerrainLayer({ name: 'Rock', color: [0.4, 0.4, 0.4], tile: 8 })];
+  eq('with layers, those', t.drawLayers().map((l) => l.tile), [4, 8]);
+  const region = t.paintSplat(10, 10, 6, 1, 1);
+  const w = d.splat!;
+  const at = (x: number, z: number) => {
+    const i = Math.round((x + 32) / 1), j = Math.round((z + 32) / 1), o = (j * 65 + i) * 4;
+    return [...w.subarray(o, o + 4)];
+  };
+  let sums = true;
+  for (let k = 0; k < w.length; k += 4) if (w[k] + w[k + 1] + w[k + 2] + w[k + 3] !== 255) sums = false;
+  check('painting a layer covers the middle with it, every point still summing to 255', !!region && at(10, 10)[1] === 255 && at(10, 10)[0] === 0 && at(-20, -20)[0] === 255 && sums, JSON.stringify([at(10, 10), at(13, 10), at(-20, -20)]));
+  const edge = at(14, 10);
+  check('…fading out toward the brush\'s edge', edge[1] > 0 && edge[1] < 255 && edge[0] + edge[1] === 255, JSON.stringify(edge));
+  eq('the edit is in the splat log, not the heights\'', [d.splatVersion, d.version, d.splatEditsSince(0)!.length], [1, 0, 1]);
+  const file = decodeTerrain(encodeTerrain(d), 'Splat');
+  eq('the splat weights are saved in the file (version 2)', [...(file.splat ?? [])], [...w]);
+  // A version 1 file (no splat flag) still reads.
+  const v1 = encodeTerrain(new TerrainData('Old', 32));
+  new DataView(v1.buffer).setUint32(4, 1, true);
+  eq('a version 1 file still opens', decodeTerrain(v1, 'Old').resolution, 32);
+  check('the terrain\'s material only equals itself', t.material().terrain === t && t.renderers([0, 5, 0]).every((r) => r.material === t.material()));
+  const savedSplat = serializeScene(scene, []);
+  const back = (savedSplat.objects.find((o) => o.name === 'Splatted') as never as { terrain: { layers: unknown } }).terrain.layers;
+  eq('layers are saved with the scene', back, [{ name: 'Grass', color: [0.2, 0.5, 0.1], tile: 4, roughness: 0.9 }, { name: 'Rock', color: [0.4, 0.4, 0.4], tile: 8, roughness: 0.9 }]);
+  const reloaded = new Scene();
+  applySceneData(reloaded, savedSplat, { mesh: () => createCube(1), texture: () => null }, []);
+  eq('…and loaded back', reloaded.findByName('Splatted')!.getComponent(Terrain)!.layers.map((l) => l.name), ['Grass', 'Rock']);
+  scene.remove(holder);
 }
 
 // ---- saved and loaded

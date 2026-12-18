@@ -31,6 +31,7 @@ import {
   Foliage,
   Terrain,
   TerrainData,
+  TERRAIN_LAYERS,
   type SculptTool,
   type TerrainRegion,
   ParticleSystem,
@@ -119,10 +120,13 @@ type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fl
 
 /** What the viewport's left button does while painting or sculpting: a stroke is begin, dabs, end (its undo step). */
 interface BrushTool {
+  kind: 'foliage' | 'sculpt' | 'splat';
   /** What it works on: strokes only land on this object and what's under it. */
   owner: GameObject;
   foliage?: Foliage;
   terrain?: Terrain;
+  /** The splat layer a `splat` brush paints. */
+  layer?: number;
   /** Its size in world meters, and the color of its circle. */
   radius(): number;
   color(): Vec4;
@@ -230,6 +234,7 @@ export class Editor {
   /** Foliage painting's brush, and terrain sculpting's. */
   readonly paintBrush = { radius: 4, strength: 0.5, erase: false };
   readonly sculptBrush: { tool: SculptTool; radius: number; strength: number } = { tool: 'raise', radius: 6, strength: 0.5 };
+  readonly splatBrush = { radius: 6, strength: 0.5 };
   /** Where the brush is over its surface (drawn as a circle). */
   private paintAt: Vec3 | null = null;
   /** What a 'drag2d' gesture moves (a HUD element, or the layout one belongs to). */
@@ -831,7 +836,76 @@ export class Editor {
 
   /** The Terrain being sculpted, if that's what the brush does. */
   get terrainSculpt(): Terrain | null {
-    return this.brush?.terrain ?? null;
+    return this.brush?.kind === 'sculpt' ? this.brush.terrain! : null;
+  }
+
+  /** The Terrain and splat layer being painted, if that's what the brush does. */
+  get terrainPaint(): { terrain: Terrain; layer: number } | null {
+    return this.brush?.kind === 'splat' ? { terrain: this.brush.terrain!, layer: this.brush.layer! } : null;
+  }
+
+  /** Starts painting splat layer `layer` of `t` with the viewport's left button, or stops (null). */
+  setTerrainPaint(t: Terrain | null, layer = 0): void {
+    const now = this.terrainPaint;
+    if (now?.terrain === t && now.layer === layer) return;
+    this.setBrush(t?.data ? this.splatBrushTool(t, layer) : null);
+  }
+
+  /**
+   * Painting a terrain's splat layer: each stroke one undo step holding the changed rectangle's weights before and
+   * after; the terrain's asset is written when a stroke ends (and on undo and redo).
+   */
+  private splatBrushTool(t: Terrain, layer: number): BrushTool {
+    const b = this.splatBrush;
+    let before: Uint8Array | null = null;
+    let touched: TerrainRegion | null = null;
+    const local = (p: Vec3) => vec3.transformPoint(mat4.invert(t.transform.worldMatrix) ?? mat4.create(), p);
+    const unitsPerMeter = () => {
+      const m = t.transform.worldMatrix;
+      return 1 / Math.max(1e-6, Math.hypot(m[0], m[1], m[2]));
+    };
+    return {
+      kind: 'splat',
+      owner: t.gameObject,
+      terrain: t,
+      layer,
+      radius: () => b.radius,
+      color: () => {
+        const c = t.drawLayers()[layer]?.color ?? [1, 1, 1];
+        const m = Math.max(c[0], c[1], c[2], 1e-3);
+        return [c[0] / m, c[1] / m, c[2] / m, 0.9];
+      },
+      begin: () => {
+        before = t.data!.splatWeights().slice();
+        touched = null;
+      },
+      dab: (p) => {
+        const q = local(p);
+        const region = t.paintSplat(q[0], q[2], b.radius * unitsPerMeter(), b.strength * 0.5, layer);
+        if (!region) return;
+        touched = touched ? [Math.min(touched[0], region[0]), Math.min(touched[1], region[1]), Math.max(touched[2], region[2]), Math.max(touched[3], region[3])] : region;
+      },
+      end: () => {
+        const was = before, rect = touched, data = t.data;
+        before = touched = null;
+        if (!was || !rect || !data?.splat) return;
+        const [i0, j0, i1, j1] = rect, row = data.points * TERRAIN_LAYERS, width = (i1 - i0 + 1) * TERRAIN_LAYERS;
+        const slice = (from: Uint8Array) => {
+          const out = new Uint8Array(width * (j1 - j0 + 1));
+          for (let j = j0; j <= j1; j++) out.set(from.subarray(j * row + i0 * TERRAIN_LAYERS, j * row + i0 * TERRAIN_LAYERS + width), (j - j0) * width);
+          return out;
+        };
+        const old = slice(was), now = slice(data.splat);
+        const apply = (weights: Uint8Array) => {
+          const w = data.splatWeights();
+          for (let j = j0; j <= j1; j++) w.set(weights.subarray((j - j0) * width, (j - j0 + 1) * width), j * row + i0 * TERRAIN_LAYERS);
+          data.splatChanged(rect);
+          this.project.writeTerrain(data);
+        };
+        this.project.writeTerrain(data);
+        this.history.push({ label: `Paint ${t.gameObject.name}'s terrain`, undo: () => apply(old), redo: () => apply(now) });
+      },
+    };
   }
 
   private setBrush(brush: BrushTool | null): void {
@@ -863,6 +937,7 @@ export class Editor {
       if (this.selected === f.gameObject) this.inspector.refresh();
     };
     return {
+      kind: 'foliage',
       owner: f.gameObject,
       foliage: f,
       radius: () => b.radius,
@@ -898,6 +973,7 @@ export class Editor {
       return 1 / Math.max(1e-6, Math.hypot(m[0], m[1], m[2]));
     };
     return {
+      kind: 'sculpt',
       owner: t.gameObject,
       terrain: t,
       radius: () => b.radius,

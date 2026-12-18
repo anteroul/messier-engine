@@ -21,7 +21,7 @@ import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
 import { PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from './particles';
 import { FOLIAGE_FIELDS, Foliage } from './foliage';
-import { TERRAIN_FIELDS, Terrain, type TerrainData } from './terrain';
+import { TERRAIN_FIELDS, TERRAIN_LAYERS, Terrain, TerrainLayer, type TerrainData } from './terrain';
 import { STREAMER_FIELDS, SceneStreamer } from './streaming';
 import {
   NAV_AGENT_FIELDS, NAV_GEOMETRIES, NAV_INCLUDES, NAV_OBSTACLE_FIELDS, NAV_OBSTACLE_SHAPES, NAV_SURFACE_FIELDS, NavMeshAgent, NavMeshObstacle, NavMeshSurface,
@@ -449,6 +449,14 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (terrain) {
     d.terrain = pickData(terrain, TERRAIN_FIELDS);
     if (terrain.data?.ref) d.terrain.data = copyRef(terrain.data.ref);
+    if (terrain.layers.length) {
+      d.terrain.layers = terrain.layers.map((l) => {
+        const out: Json = { name: l.name, color: [...l.color], tile: l.tile, roughness: l.roughness };
+        if (l.texture?.ref) out.texture = copyRef(l.texture.ref);
+        else if (l.texture) warnings.push(`${o.name}: terrain layer texture "${l.texture.name}" was created at runtime and can't be saved`);
+        return out;
+      });
+    }
     else if (terrain.data) warnings.push(`${o.name}: terrain "${terrain.data.name}" was created at runtime and can't be saved`);
   }
   const particles = o.getComponent(ParticleSystem);
@@ -657,6 +665,17 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     if (ref !== undefined) {
       t.data = isResourceRef(ref) ? (res.terrain?.(ref) ?? null) : null;
       if (!t.data) warnings.push(`${o.name}: terrain data not found`);
+    }
+    if (Array.isArray(d.terrain.layers)) {
+      for (const l of d.terrain.layers.slice(0, TERRAIN_LAYERS)) {
+        if (!isObject(l)) continue;
+        const layer = assignKnown(new TerrainLayer(), l, ['name', 'color', 'tile', 'roughness']);
+        if (l.texture !== undefined) {
+          layer.texture = isResourceRef(l.texture) ? res.texture(l.texture) : null;
+          if (!layer.texture) warnings.push(`${o.name}: terrain layer texture not found`);
+        }
+        t.layers.push(layer);
+      }
     }
     o.attachComponent(t);
   }

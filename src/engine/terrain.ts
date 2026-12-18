@@ -1,5 +1,5 @@
 import { Component } from './component';
-import { Material } from './material';
+import { Material, type Texture } from './material';
 import { mat4, type Mat4, type Vec3 } from './math';
 import { Mesh, type ResourceRef } from './mesh';
 import { MeshRenderer } from './meshRenderer';
@@ -26,7 +26,10 @@ export const TERRAIN_RESOLUTIONS = [32, 64, 128, 256, 512, 1024, 2048] as const;
 export const TERRAIN_EXTENSION = '.terrain';
 export const isTerrainFile = (name: string) => name.toLowerCase().endsWith(TERRAIN_EXTENSION);
 const MAGIC = 0x5245544d; // "MTER", little-endian
-const FILE_VERSION = 1;
+/** Version 2 added the optional splat weights (flag 1 in the header's last word). */
+const FILE_VERSION = 2;
+/** Splat layers a terrain blends at most. */
+export const TERRAIN_LAYERS = 4;
 const HEADER_BYTES = 16;
 
 /** Settings saved with a scene (the data is saved as a ref, `data`). Keep in sync with clone(). */
@@ -49,6 +52,14 @@ export class TerrainData {
   private readonly _edits: { version: number; region: TerrainRegion }[] = [];
   /** Set when the data comes from (or is saved as) a project asset. */
   ref?: ResourceRef;
+  /**
+   * How much each splat layer covers each grid point: TERRAIN_LAYERS bytes per point, in the heights' order, summing to
+   * 255 (about). Null until painted: all the first layer.
+   */
+  splat: Uint8Array<ArrayBuffer> | null = null;
+  /** Bumped by every splat edit (`splatChanged()`), with the regions in a log like the heights'. */
+  splatVersion = 0;
+  private readonly _splatEdits: { version: number; region: TerrainRegion }[] = [];
 
   constructor(
     public name: string,
@@ -88,6 +99,30 @@ export class TerrainData {
     return this._edits.filter((e) => e.version > version).map((e) => e.region);
   }
 
+  /** Call after editing `splat` (or setting it): the terrain's splat map updates over `region` (everything without it). */
+  splatChanged(region?: TerrainRegion): void {
+    this.splatVersion++;
+    this._splatEdits.push({ version: this.splatVersion, region: region ?? [0, 0, this.resolution, this.resolution] });
+    if (this._splatEdits.length > EDIT_LOG) this._splatEdits.shift();
+  }
+
+  /** The splat regions edited after `version`, or null when that's too long ago to know (treat it as everything). */
+  splatEditsSince(version: number): TerrainRegion[] | null {
+    if (version === this.splatVersion) return [];
+    const first = this._splatEdits[0];
+    if (!first || first.version > version + 1) return null;
+    return this._splatEdits.filter((e) => e.version > version).map((e) => e.region);
+  }
+
+  /** The splat weights, made (all the first layer) if there were none. */
+  splatWeights(): Uint8Array<ArrayBuffer> {
+    if (!this.splat) {
+      this.splat = new Uint8Array(this.points * this.points * TERRAIN_LAYERS);
+      for (let k = 0; k < this.splat.length; k += TERRAIN_LAYERS) this.splat[k] = 255;
+    }
+    return this.splat;
+  }
+
   /** The lowest and highest heights. */
   range(): [number, number] {
     let lo = Infinity, hi = -Infinity;
@@ -99,19 +134,25 @@ export class TerrainData {
   }
 }
 
-/** The `.terrain` file of `data`: a 16-byte header ("MTER", version, resolution, 0), then the heights as float32. */
+/**
+ * The `.terrain` file of `data`: a 16-byte header ("MTER", version, resolution, flags), the heights as float32, then
+ * with flag 1 the splat weights (TERRAIN_LAYERS bytes per point).
+ */
 export function encodeTerrain(data: TerrainData): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(HEADER_BYTES + data.heights.byteLength);
+  const splat = data.splat;
+  const out = new Uint8Array(HEADER_BYTES + data.heights.byteLength + (splat?.byteLength ?? 0));
   const view = new DataView(out.buffer);
   view.setUint32(0, MAGIC, true);
   view.setUint32(4, FILE_VERSION, true);
   view.setUint32(8, data.resolution, true);
+  view.setUint32(12, splat ? 1 : 0, true);
   const heights = new DataView(out.buffer, HEADER_BYTES);
   for (let i = 0; i < data.heights.length; i++) heights.setFloat32(i * 4, data.heights[i], true);
+  if (splat) out.set(splat, HEADER_BYTES + data.heights.byteLength);
   return out;
 }
 
-/** encodeTerrain()'s inverse. Throws on bytes that aren't a terrain this version reads. */
+/** encodeTerrain()'s inverse (version 1 files too). Throws on bytes that aren't a terrain this version reads. */
 export function decodeTerrain(bytes: Uint8Array, name: string): TerrainData {
   if (bytes.byteLength < HEADER_BYTES) throw new Error('not a terrain file');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -119,11 +160,15 @@ export function decodeTerrain(bytes: Uint8Array, name: string): TerrainData {
   const version = view.getUint32(4, true);
   if (version > FILE_VERSION) throw new Error(`terrain file version ${version} is newer than this engine reads (${FILE_VERSION})`);
   const resolution = view.getUint32(8, true);
+  const flags = version >= 2 ? view.getUint32(12, true) : 0;
   const count = (resolution + 1) * (resolution + 1);
-  if (bytes.byteLength < HEADER_BYTES + count * 4) throw new Error('terrain file is cut short');
+  const splatBytes = flags & 1 ? count * TERRAIN_LAYERS : 0;
+  if (bytes.byteLength < HEADER_BYTES + count * 4 + splatBytes) throw new Error('terrain file is cut short');
   const heights = new Float32Array(count);
   for (let i = 0; i < count; i++) heights[i] = view.getFloat32(HEADER_BYTES + i * 4, true);
-  return new TerrainData(name, resolution, heights);
+  const data = new TerrainData(name, resolution, heights);
+  if (splatBytes) data.splat = bytes.slice(HEADER_BYTES + count * 4, HEADER_BYTES + count * 4 + splatBytes);
+  return data;
 }
 
 const dataIds = new WeakMap<TerrainData, number>();
@@ -133,6 +178,29 @@ function dataId(d: TerrainData): number {
   let id = dataIds.get(d);
   if (!id) dataIds.set(d, (id = nextDataId++));
   return id;
+}
+
+/** A layer's fields, as the editor edits them (scenes save the texture as a ref). Keep in sync with clone(). */
+export const TERRAIN_LAYER_FIELDS = ['name', 'color', 'texture', 'tile', 'roughness'] as const;
+
+/** A splat layer: a color times an optional texture repeating every `tile` meters, and its roughness. */
+export class TerrainLayer {
+  name = 'Layer';
+  /** Linear color (times the texture). */
+  color: Vec3 = [0.5, 0.5, 0.5];
+  /** An sRGB image, or null (the color alone). */
+  texture: Texture | null = null;
+  /** Meters per repeat of the texture. */
+  tile = 4;
+  roughness = 0.9;
+
+  constructor(init: Partial<Pick<TerrainLayer, 'name' | 'color' | 'texture' | 'tile' | 'roughness'>> = {}) {
+    Object.assign(this, init);
+  }
+
+  clone(): TerrainLayer {
+    return new TerrainLayer({ name: this.name, color: [...this.color] as Vec3, texture: this.texture, tile: this.tile, roughness: this.roughness });
+  }
 }
 
 /** One chunk's renderer at the detail it draws with now. */
@@ -147,8 +215,10 @@ export class Terrain extends Component {
   data: TerrainData | null = null;
   /** Width and depth in meters (the object's local units), centered on the object. */
   size = 100;
-  /** Meters per repeat of the material's textures. */
+  /** Meters per repeat of the material's textures (when there are no layers and the material colors the terrain). */
   textureScale = 4;
+  /** Splat layers (up to TERRAIN_LAYERS), blended by the data's splat weights. Empty: the object's material colors it. */
+  layers: TerrainLayer[] = [];
 
   private _chunks: Chunk[] = [];
   /** Full-detail chunk renderers that aren't drawn: the surface Foliage and navmesh bakes read. */
@@ -158,7 +228,8 @@ export class Terrain extends Component {
   /** The data's version the cached meshes were made for. */
   private _seen = -1;
   private _placed = -1;
-  private _defaultMaterial: Material | null = null;
+  /** What the chunks are drawn with: a material whose `terrain` is this, which the renderer draws with the layers. */
+  private _material: Material | null = null;
 
   constructor(opts: Partial<Pick<Terrain, 'data' | (typeof TERRAIN_FIELDS)[number]>> = {}) {
     super();
@@ -245,7 +316,7 @@ export class Terrain extends Component {
     const chunkSize = this.size / chunks;
     // The world size of a chunk, for its distance in chunks (scaled objects switch detail at scaled distances).
     const scale = Math.max(Math.hypot(world[0], world[1], world[2]), Math.hypot(world[8], world[9], world[10]), 1e-6);
-    const material = this.gameObject.material ?? (this._defaultMaterial ??= new Material('Terrain'));
+    const material = this.material();
     const casts = this.gameObject.castShadows;
     const out: MeshRenderer[] = [];
     this._chunks.forEach((chunk, k) => {
@@ -289,7 +360,7 @@ export class Terrain extends Component {
     const key = `${cx},${cz},${level},${skirts}`;
     let mesh = this._meshes.get(key);
     if (!mesh) {
-      mesh = buildChunk(d, this.size, this.textureScale, cx, cz, level, skirts);
+      mesh = buildChunk(d, this.size, cx, cz, level, skirts);
       this._meshes.set(key, mesh);
     }
     return mesh;
@@ -300,6 +371,69 @@ export class Terrain extends Component {
    * by up to `amount` meters at the center, `smooth` and `flatten` (toward `level`) move them by up to the share
    * `amount` (0…1) of the way. Returns the grid points changed (null: none), already reported to `data.changed()`.
    */
+  /**
+   * The material the chunks are drawn with (the renderer's terrain variant): a Material whose `terrain` is this. It's
+   * opaque and one-sided; the layers (`drawLayers()`) and the splat map color it.
+   */
+  material(): Material {
+    if (!this._material) {
+      this._material = new Material(`${this.gameObject?.name ?? 'Terrain'} terrain`);
+      this._material.terrain = this;
+    }
+    return this._material;
+  }
+
+  /**
+   * The layers as drawn: `layers` (up to TERRAIN_LAYERS), or without any, the object's material as the one layer (its
+   * color, texture and roughness, repeating every `textureScale` meters).
+   */
+  drawLayers(): { color: Vec3; texture: Texture | null; tile: number; roughness: number }[] {
+    if (this.layers.length) return this.layers.slice(0, TERRAIN_LAYERS).map((l) => ({ color: l.color, texture: l.texture, tile: l.tile, roughness: l.roughness }));
+    const m = this.gameObject?.material;
+    return [{ color: m ? [m.baseColor[0], m.baseColor[1], m.baseColor[2]] : [0.5, 0.5, 0.5], texture: m?.baseColorTexture ?? null, tile: this.textureScale, roughness: m?.roughness ?? 0.9 }];
+  }
+
+  /**
+   * Paints splat layer `layer` around local (x, z) with a soft round brush of `radius` meters: up to `strength` (0…1)
+   * of the way to covering it fully at the center, the other layers giving way in proportion. Returns the grid points
+   * changed (null: none), already reported to `data.splatChanged()`.
+   */
+  paintSplat(x: number, z: number, radius: number, strength: number, layer: number): TerrainRegion | null {
+    const d = this.data;
+    if (!d || radius <= 0 || layer < 0 || layer >= TERRAIN_LAYERS) return null;
+    const n = d.resolution, cell = this.size / n, half = this.size / 2;
+    const i0 = Math.max(0, Math.floor((x - radius + half) / cell)), i1 = Math.min(n, Math.ceil((x + radius + half) / cell));
+    const j0 = Math.max(0, Math.floor((z - radius + half) / cell)), j1 = Math.min(n, Math.ceil((z + radius + half) / cell));
+    if (i0 > i1 || j0 > j1) return null;
+    const w = d.splatWeights();
+    let changed = false;
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const r = Math.hypot(-half + i * cell - x, -half + j * cell - z) / radius;
+        if (r >= 1) continue;
+        const k = Math.min(1, Math.max(0, strength)) * (1 - r * r) * (1 - r * r);
+        const o = (j * (n + 1) + i) * TERRAIN_LAYERS;
+        const old = w[o + layer];
+        const next = Math.min(255, Math.round(old + (255 - old) * k));
+        if (next === old) continue;
+        // The others shrink in proportion, keeping the sum at 255.
+        const rest = 255 - old, left = 255 - next;
+        let sum = next;
+        for (let c = 0; c < TERRAIN_LAYERS; c++) {
+          if (c === layer) continue;
+          w[o + c] = rest > 0 ? Math.floor((w[o + c] * left) / rest) : 0;
+          sum += w[o + c];
+        }
+        w[o + layer] = next + (255 - sum);
+        changed = true;
+      }
+    }
+    if (!changed) return null;
+    const region: TerrainRegion = [i0, j0, i1, j1];
+    d.splatChanged(region);
+    return region;
+  }
+
   sculpt(x: number, z: number, radius: number, amount: number, tool: SculptTool, level = 0): TerrainRegion | null {
     const d = this.data;
     if (!d || radius <= 0) return null;
@@ -385,26 +519,27 @@ export class Terrain extends Component {
   clone(): Terrain {
     // The data is an asset, shared like a mesh.
     const t = new Terrain({ data: this.data, size: this.size, textureScale: this.textureScale });
+    t.layers = this.layers.map((l) => l.clone());
     t.enabled = this.enabled;
     return t;
   }
 }
 
 /** A chunk's mesh: its grid points at detail `level` (positions, normals from the full-detail grid, uvs), and skirts. */
-function buildChunk(d: TerrainData, size: number, textureScale: number, cx: number, cz: number, level: number, skirts: boolean): Mesh {
+function buildChunk(d: TerrainData, size: number, cx: number, cz: number, level: number, skirts: boolean): Mesh {
   const step = 2 ** level;
   const side = TERRAIN_CHUNK / step + 1;
   const n = d.resolution, cell = size / n, half = size / 2;
   const i0 = cx * TERRAIN_CHUNK, j0 = cz * TERRAIN_CHUNK;
   const verts: number[] = [];
   const idx: number[] = [];
-  const tile = Math.max(textureScale, 1e-3);
   const vertex = (gi: number, gj: number, drop: number) => {
     const x = -half + gi * cell, z = -half + gj * cell;
     // Normal from the slopes around the point, at full detail (so coarser levels shade like the finest).
     const nx = d.at(gi - 1, gj) - d.at(gi + 1, gj), nz = d.at(gi, gj - 1) - d.at(gi, gj + 1), ny = 2 * cell;
     const l = Math.hypot(nx, ny, nz);
-    verts.push(x, d.at(gi, gj) - drop, z, nx / l, ny / l, nz / l, x / tile, z / tile);
+    // uv runs 0…1 across the whole terrain: the splat map's coordinates (layers repeat it by their tiles).
+    verts.push(x, d.at(gi, gj) - drop, z, nx / l, ny / l, nz / l, gi / n, gj / n);
     return verts.length / 8 - 1;
   };
   for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) vertex(i0 + i * step, j0 + j * step, 0);

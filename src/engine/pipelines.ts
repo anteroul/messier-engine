@@ -28,6 +28,11 @@ export interface MeshVariantKey {
   skinned: boolean;
   /** Main pass: how the color is blended in. Blended variants test depth without writing it. */
   blend: BlendMode;
+  /**
+   * Main pass: a terrain's material (terrain.ts): its own group 1 (splat layers, splat map, layer textures) and
+   * fs_terrain, which blends the layers before the usual lighting.
+   */
+  terrain: boolean;
   /** Null for depth-only passes. */
   colorFormat: GPUTextureFormat | null;
   /**
@@ -42,7 +47,7 @@ export interface MeshVariantKey {
 }
 
 /** The key's fields in a fixed order, for its string form. Add new fields here too. */
-const KEY_FIELDS = ['pass', 'cull', 'alphaTest', 'skinned', 'blend', 'colorFormat', 'velocityFormat', 'sampleCount', 'depthFormat', 'depthCompare'] as const satisfies readonly (keyof MeshVariantKey)[];
+const KEY_FIELDS = ['pass', 'cull', 'alphaTest', 'skinned', 'blend', 'terrain', 'colorFormat', 'velocityFormat', 'sampleCount', 'depthFormat', 'depthCompare'] as const satisfies readonly (keyof MeshVariantKey)[];
 
 export function variantKeyString(key: MeshVariantKey): string {
   return KEY_FIELDS.map((f) => `${f}=${String(key[f])}`).join(';');
@@ -54,7 +59,7 @@ export function variantKeyString(key: MeshVariantKey): string {
  */
 export function meshVariantKey(
   pass: MeshPass,
-  material: Pick<Material, 'doubleSided' | 'alphaCutoff' | 'blend'>,
+  material: Pick<Material, 'doubleSided' | 'alphaCutoff' | 'blend'> & { readonly terrain?: unknown },
   mesh: { readonly skin: unknown } | null,
   target: RenderTarget,
 ): MeshVariantKey {
@@ -67,6 +72,8 @@ export function meshVariantKey(
     alphaTest: shadow && material.alphaCutoff > 0,
     skinned: !!mesh?.skin,
     blend: shadow ? 'opaque' : material.blend,
+    // Shadow maps only need positions, which terrain chunks have like any mesh.
+    terrain: !shadow && !!material.terrain,
     colorFormat: target.colorFormats[0] ?? null,
     velocityFormat: shadow ? null : (target.colorFormats[1] ?? null),
     sampleCount: target.sampleCount,
@@ -91,6 +98,8 @@ export function allMeshVariantKeys(targets: Record<MeshPass, RenderTarget | read
             for (const blend of BLEND_MODES) out.push(meshVariantKey(pass, { doubleSided, alphaCutoff, blend }, { skin }, target));
           }
         }
+        // Terrain chunks: opaque, one-sided, no skin.
+        if (!skin) out.push(meshVariantKey(pass, { doubleSided: false, alphaCutoff: 0, blend: 'opaque', terrain: true }, null, target));
       }
     }
   }
@@ -117,6 +126,12 @@ export const BLEND_STATES: Record<BlendMode, GPUBlendState | null> = {
   },
 };
 
+/** The main pass's fragment stage: the material's or the terrain's, with the motion vector when TAA wants it. */
+function fragmentEntry(key: MeshVariantKey): string {
+  if (key.terrain) return key.velocityFormat ? 'fs_terrain_velocity' : 'fs_terrain';
+  return key.velocityFormat ? 'fs_velocity' : 'fs_main';
+}
+
 /** The skinned variants' second vertex buffer: joint indices at `location`, weights at the next one (skin.ts). */
 function skinBuffer(location: number): GPUVertexBufferLayout {
   return {
@@ -139,6 +154,8 @@ export interface MeshPipelineSources {
   layouts: {
     frame: GPUBindGroupLayout;
     material: GPUBindGroupLayout;
+    /** A terrain's group 1 (the terrain variant's, in place of the material's). */
+    terrain: GPUBindGroupLayout;
     object: GPUBindGroupLayout;
     shadowFrame: GPUBindGroupLayout;
   };
@@ -219,11 +236,12 @@ export class MeshPipelines {
    * then object, then, for the alpha test, the material (the same bind groups the main pass uses).
    */
   private pipelineLayout(key: MeshVariantKey): GPUPipelineLayout {
-    const id = key.pass === 'main' ? 'main' : key.alphaTest ? 'shadow+material' : 'shadow';
+    const id = key.pass === 'main' ? (key.terrain ? 'main+terrain' : 'main') : key.alphaTest ? 'shadow+material' : 'shadow';
     let l = this.layouts.get(id);
     if (!l) {
-      const { frame, material, object, shadowFrame } = this.sources.layouts;
-      const groups = id === 'main' ? [frame, material, object] : id === 'shadow' ? [shadowFrame, object] : [shadowFrame, object, material];
+      const { frame, material, terrain, object, shadowFrame } = this.sources.layouts;
+      const groups =
+        id === 'main' ? [frame, material, object] : id === 'main+terrain' ? [frame, terrain, object] : id === 'shadow' ? [shadowFrame, object] : [shadowFrame, object, material];
       l = this.device.createPipelineLayout({ label: id, bindGroupLayouts: groups });
       this.layouts.set(id, l);
     }
@@ -254,7 +272,7 @@ export class MeshPipelines {
         label,
         layout,
         vertex: { module, entryPoint: key.skinned ? 'vs_skinned' : 'vs_main', buffers },
-        fragment: { module, entryPoint: key.velocityFormat ? 'fs_velocity' : 'fs_main', targets },
+        fragment: { module, entryPoint: fragmentEntry(key), targets },
         primitive,
         // Blended surfaces don't hide what's behind them: they're drawn sorted, after everything that writes depth.
         depthStencil: { format: key.depthFormat, depthWriteEnabled: !blend, depthCompare: key.depthCompare },

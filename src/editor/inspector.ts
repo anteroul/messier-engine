@@ -130,7 +130,10 @@ import {
   Foliage,
   TERRAIN_FIELDS,
   SCULPT_TOOLS,
+  TERRAIN_LAYERS,
+  TERRAIN_LAYER_FIELDS,
   Terrain,
+  TerrainLayer,
 } from '../engine';
 import type { Command } from './history';
 import {
@@ -1800,6 +1803,7 @@ export class InspectorPanel {
         this.add(radius.binding, strength.binding);
         s.body.append(el('p', { class: 'hint', text: `Drag over the terrain to ${brush.tool} it${brush.tool === 'flatten' ? ' (to the height where the stroke starts)' : ''}. Each stroke is one undo step. Alt orbits, Shift pans, Esc stops.` }));
       }
+      this.buildTerrainLayers(s.body, t);
     }
     const d = t.data;
     const info = d
@@ -1810,6 +1814,68 @@ export class InspectorPanel {
       : 'No heights: give it a .terrain asset (＋ Add → Terrain makes one).';
     s.body.append(el('p', { class: 'hint', text: `${info}${obj.rigidBody?.shape === 'terrain' ? '' : ' A static Rigid Body with the terrain shape makes it solid.'}` }));
     return s.root;
+  }
+
+  /**
+   * The terrain's splat layers: each one's color, texture, tile and roughness, a 🖌 to paint it, ✕ to remove it; ＋ Layer
+   * adds one (the first starts from the object's material). Without layers the material colors the whole terrain.
+   */
+  private buildTerrainLayers(body: HTMLElement, t: Terrain): void {
+    const ed = this.editor;
+    const painting = ed.terrainPaint?.terrain === t ? ed.terrainPaint.layer : -1;
+    const layersChanged = (label: string, change: () => void) => this.undoable(t, ['layers'], label, () => {
+      change();
+      ed.setTerrainPaint(null);
+      this.refresh();
+    })();
+    t.layers.forEach((layer, i) => {
+      const color = colorRow(`Layer ${i + 1}`, () => linearToHex(layer.color), this.undoable(layer, TERRAIN_LAYER_FIELDS, 'terrain layer color', (hex) => (layer.color = hexToLinear(hex))));
+      color.row.querySelector('.row-controls')?.append(
+        button('🖌', () => ed.setTerrainPaint(painting === i ? null : t, i), painting === i ? 'btn btn-small active' : 'btn btn-small'),
+        button('✕', () => layersChanged('Remove terrain layer', () => (t.layers = t.layers.filter((l) => l !== layer))), 'btn btn-small'),
+      );
+      const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+      input.addEventListener('change', async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        input.value = '';
+        const texture = await ed.importImage(file);
+        if (texture) this.undoable(layer, TERRAIN_LAYER_FIELDS, 'terrain layer texture', () => (layer.texture = texture))();
+        this.refresh();
+      });
+      const texture = row(
+        'Texture',
+        el('span', { class: 'tex-name', text: layer.texture?.name ?? 'none' }),
+        button('Load…', () => input.click(), 'btn btn-small'),
+        button('✕', () => {
+          this.undoable(layer, TERRAIN_LAYER_FIELDS, 'terrain layer texture', () => (layer.texture = null))();
+          this.refresh();
+        }, 'btn btn-small'),
+        input,
+      );
+      const tile = numberRow('Tile', () => layer.tile, this.undoable(layer, TERRAIN_LAYER_FIELDS, 'terrain layer tile', (v) => (layer.tile = Math.max(0.01, v))), { step: 0.5, min: 0.01 });
+      tile.row.title = 'Meters per repeat of the texture';
+      const rough = numberRow('Roughness', () => layer.roughness, this.undoable(layer, TERRAIN_LAYER_FIELDS, 'terrain layer roughness', (v) => (layer.roughness = Math.min(1, Math.max(0, v)))), { step: 0.05, min: 0, max: 1 });
+      body.append(color.row, texture, tile.row, rough.row);
+      this.add(color.binding, tile.binding, rough.binding);
+    });
+    if (t.layers.length < TERRAIN_LAYERS) {
+      const add = row('', button('＋ Layer', () => layersChanged('Add terrain layer', () => {
+        // The first layer starts as what colored the terrain (the material), so adding one changes nothing visible.
+        const from = t.drawLayers()[0];
+        const next = t.layers.length ? new TerrainLayer({ name: `Layer ${t.layers.length + 1}`, color: [0.35, 0.3, 0.25] }) : new TerrainLayer({ name: 'Layer 1', color: [...from.color] as Vec3, texture: from.texture, tile: from.tile, roughness: from.roughness });
+        t.layers = [...t.layers, next];
+      }), 'btn btn-small'));
+      add.title = 'Splat layers blend over the terrain where they\'re painted (up to four)';
+      body.append(add);
+    }
+    if (painting >= 0) {
+      const b = ed.splatBrush;
+      const size = numberRow('Brush size', () => b.radius, (v) => (b.radius = Math.max(0.1, v)), { step: 0.5, min: 0.1 });
+      const strength = numberRow('Strength', () => b.strength, (v) => (b.strength = Math.min(1, Math.max(0, v))), { step: 0.05, min: 0, max: 1 });
+      body.append(size.row, strength.row, el('p', { class: 'hint', text: `Drag over the terrain to paint layer ${painting + 1}. Each stroke is one undo step; Esc stops.` }));
+      this.add(size.binding, strength.binding);
+    }
   }
 
   private buildFoliage(obj: GameObject, f: Foliage): HTMLElement {

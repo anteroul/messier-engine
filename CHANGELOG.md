@@ -18,6 +18,10 @@ Add a line under **Unreleased** with every user-visible change.
   `set_terrain` agent tool sets its size and texture scale.
 - Terrain sculpting: the Terrain section's **Raise**, **Lower**, **Smooth** and **Flatten** tools shape it with a brush
   dragged over it in the viewport, one undo step per stroke; its `.terrain` asset is saved as you go.
+- Terrain layers: up to four ground materials (a color, a texture repeating every so many meters, a roughness) that
+  blend over a terrain where they're painted: **＋ Layer** in its section, then 🖌 on a layer and drag. Without layers
+  the object's material colors it, as before. `.terrain` files gain the painted weights (version 2; version 1 still
+  opens).
 
 ### Added
 

@@ -2316,6 +2316,31 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
     if (px[o + 1] > 20) lit++;
   }
   check('the ground fills the bottom of the frame', lit > (W / 4) * (H * 0.4 / 4) * 0.9, `${lit}`);
+
+  // Splat layers: a green one, and a red one painted around (-30, 30); the paint shows where it was put.
+  const { TerrainLayer } = engine;
+  const terrain = ground.getComponent(Terrain)!;
+  terrain.layers = [new TerrainLayer({ color: [0.1, 0.5, 0.05] }), new TerrainLayer({ color: [0.7, 0.05, 0.03] })];
+  for (let k = 0; k < 3; k++) terrain.paintSplat(-30, 30, 16, 1, 1);
+  device.pushErrorScope('validation');
+  renderer.render(s, cam, { time: 0 });
+  const splatPx = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const se = device.createCommandEncoder();
+  se.copyTextureToBuffer({ texture: current! }, { buffer: splatPx, bytesPerRow: bpr }, [W, H]);
+  device.queue.submit([se.finish()]);
+  await splatPx.mapAsync(GPUMapMode.READ);
+  const sp = new Uint8Array(splatPx.getMappedRange()).slice();
+  splatPx.destroy();
+  const splatErr = await device.popErrorScope();
+  const rgbAt = (p: [number, number, number]) => {
+    const [x, y] = cam.worldToScreen(p, W, H)!;
+    const o = Math.round(y) * bpr + Math.round(x) * 4;
+    return [sp[o + (bgra ? 2 : 0)], sp[o + 1], sp[o + (bgra ? 0 : 2)]];
+  };
+  const painted = rgbAt([-30, terrain.heightAt(-30, 30), 30]), elsewhere = rgbAt([30, terrain.heightAt(30, 40), 40]);
+  check('splat layers: the painted layer shows where it was painted, the first one elsewhere', !splatErr && painted[0] > painted[1] * 2 && elsewhere[1] > elsewhere[0] * 2,
+    splatErr?.message ?? JSON.stringify({ painted, elsewhere }));
+  px.set(sp);
   const raw = Buffer.alloc((W * 4 + 1) * H);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
