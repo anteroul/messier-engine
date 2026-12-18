@@ -10,11 +10,17 @@
 // from the eye to the center of their bounds), so only neighbours in that order that share a mesh and a look merge
 // into a batch. They cast no shadows.
 //
-// Every instance's Object (model, normal matrix, the model matrix of the previous frame for motion vectors, and where
-// a skinned instance's joint matrices and a morphing instance's weights are) is written into `objects`, a batch's instances next to each other; the
-// shaders index that array with the instance index, which starts at the batch's `first`. Skinned instances of a mesh
-// batch like any others (each reads its own palette), and are culled by the bounds of their pose (`skins`); so do
+// Every renderer keeps a slot in `objects` (its Object: model, normal matrix, the model matrix of the previous frame
+// for motion vectors, and where a skinned instance's joint matrices and a morphing instance's weights are) for as long
+// as it's drawn, and a slot is only rewritten when that changes (`uploads` lists the ranges to send to the GPU). Each
+// frame's draws list slots in `instances`, a batch's next to each other: the shaders read
+// `objects[instances[instance_index]]`, and the instance index starts at the batch's `first`. Skinned instances of a
+// mesh batch like any others (each reads its own palette), and are culled by the bounds of their pose (`skins`); so do
 // morphing instances (their own weights, culled by their mesh's bounds grown by the weighted targets, `morphs`).
+//
+// Which renderers batch together only changes when the renderers, their meshes, their materials (compared with a copy
+// taken when the groups were made) or whether they cast shadows change, so the groups are kept between frames and
+// each frame only culls their members.
 //
 // No GPU here: tests/unit/batching.test.ts runs it under Node.
 
@@ -22,7 +28,7 @@ import type { Mat4, Vec3 } from './math';
 import type { Mesh } from './mesh';
 import { materialHash, materialsEqual, type Material } from './material';
 import type { MeshRenderer } from './meshRenderer';
-import { boxOutsideFrustum, frustumPlanes } from './culling';
+import { frustumPlanes } from './culling';
 import type { SkinPalettes } from './skin';
 import type { MorphBuffers } from './morph';
 
@@ -34,26 +40,33 @@ export interface MeshBatch {
   mesh: Mesh;
   /** The material every instance is drawn with (the first of the look-alikes). */
   material: Material;
-  /** Index of the first instance in the object array. */
+  /** Index of the first instance in the instance list. */
   first: number;
   count: number;
 }
 
-interface BatchBuild extends MeshBatch {
-  /** Indices into the renderer list. */
-  items: number[];
+/** Renderers that draw as one batch wherever they're all in view: their indices in the renderer list, in order. */
+interface Group {
+  mesh: Mesh;
+  material: Material;
+  members: number[];
 }
 
 export class DrawList {
-  /** The camera's opaque batches, in order of first appearance. */
+  /** The camera's opaque batches, in order of their groups' first renderer. */
   readonly main: MeshBatch[] = [];
   /** The camera's blended batches, back to front: draw them in this order, after `main`. */
   readonly transparent: MeshBatch[] = [];
   /** The casters of each shadow view, in the order the views were given. */
   readonly shadows: MeshBatch[][] = [];
-  /** Instance data for every view, OBJECT_FLOATS each. Grows as needed; `objectCount` instances are valid. */
+  /** A slot per renderer, OBJECT_FLOATS each. Grows as needed; slots below `objectCount` may be in use. */
   objects = new Float32Array<ArrayBuffer>(new ArrayBuffer(64 * OBJECT_FLOATS * 4));
   objectCount = 0;
+  /** The slots this frame draws, every view's batches one after another. `instanceCount` are valid. */
+  instances = new Uint32Array<ArrayBuffer>(new ArrayBuffer(256 * 4));
+  instanceCount = 0;
+  /** The slot ranges written this frame, [first slot, slot count]: what the GPU's copy of `objects` needs. */
+  readonly uploads: [number, number][] = [];
   /** The skinned renderers' palettes this frame (prepared before build()), or null when none are skinned. */
   skins: SkinPalettes | null = null;
   /** The morphing renderers' weights this frame (prepared before build()), or null when none morph. */
@@ -63,6 +76,8 @@ export class DrawList {
   shadowInstances = 0;
   /** Renderers left out of the main pass because they're outside the view. */
   culled = 0;
+  /** Times the groups were made again (the renderers or how they look changed). */
+  regroups = 0;
   /** The distinct materials of the batches (the ones that need their uniforms uploaded). */
   readonly materials = new Set<Material>();
   /**
@@ -76,9 +91,40 @@ export class DrawList {
   private readonly viewPlanes = new Float32Array(24);
   private readonly lightPlanes = new Float32Array(24);
   private readonly sorted: { index: number; distance: number }[] = [];
+
+  // ---- the groups, and what they were made from
+  private readonly renderers: MeshRenderer[] = [];
+  private readonly meshes: Mesh[] = [];
+  private readonly materialsOf: Material[] = [];
+  private readonly casts: boolean[] = [];
+  /** A copy of each material as it was when the groups were made. */
+  private readonly snapshots = new Map<Material, Material>();
+  /** Per renderer, the look-alike it draws with. */
   private readonly canonical: Material[] = [];
-  private readonly buckets = new Map<number, Material[]>();
-  private readonly byMesh = new Map<Mesh, BatchBuild[]>();
+  /** Opaque renderers by mesh and look; shadow casters by mesh (and look, when alpha tested); the blended ones. */
+  private mainGroups: Group[] = [];
+  private shadowGroups: Group[] = [];
+  private blendedIndices: number[] = [];
+
+  // ---- slots
+  private readonly slotOf = new Map<MeshRenderer, number>();
+  /** Per renderer index, its slot (valid while the groups are). */
+  private slots = new Uint32Array(0);
+  private readonly freeSlots: number[] = [];
+  /** Per slot: the world version it holds, and whether it was written last frame (its previous matrix catches up). */
+  private slotVersion = new Float64Array(64);
+  private slotMoved = new Uint8Array(64);
+  /** Per slot, its world-space bounding box as a center and half extents (six floats), updated with the slot. */
+  private slotBounds = new Float32Array(64 * 6);
+  /** Per slot, the local box (min, max) its world box was made from: a mesh's bounds can change in place. */
+  private slotLocal = new Float64Array(64 * 6).fill(NaN);
+  private hadPrevious = false;
+
+  // ---- per frame
+  private visible = new Uint8Array(0);
+  /** A run of written slots that follow each other: `writtenFrom` … `writtenTo` (−1: none open). */
+  private writtenFrom = -1;
+  private writtenTo = -1;
 
   /**
    * Builds the batches for `renderers` (each with a mesh and a material), seen from `eye` through `viewProj`.
@@ -86,144 +132,301 @@ export class DrawList {
    * drawn in every view.
    */
   build(renderers: readonly MeshRenderer[], viewProj: Readonly<Mat4>, eye: Readonly<Vec3>, shadowViews: readonly Readonly<Mat4>[] = [], cull = true): void {
-    this.main.length = this.transparent.length = this.shadows.length = 0;
-    this.objectCount = this.mainInstances = this.shadowInstances = this.culled = 0;
+    this.main.length = this.transparent.length = this.shadows.length = this.uploads.length = 0;
+    this.instanceCount = this.mainInstances = this.shadowInstances = this.culled = 0;
     this.materials.clear();
+    if (!this.groupsFit(renderers)) this.regroup(renderers);
+    this.writeSlots(renderers);
 
-    // Look-alike materials share the first one seen.
-    const canonical = this.canonical;
-    canonical.length = 0;
-    const buckets = this.buckets;
-    buckets.clear();
-    for (const r of renderers) {
-      const m = r.material!;
-      const hash = materialHash(m);
-      const bucket = buckets.get(hash);
-      if (!bucket) {
-        buckets.set(hash, [m]);
-        canonical.push(m);
-        continue;
-      }
-      let same = bucket.find((b) => b === m || materialsEqual(b, m));
-      if (!same) bucket.push((same = m));
-      canonical.push(same);
-    }
-
+    // The camera: cull every renderer once, then fill the opaque groups with the ones in view.
+    const n = renderers.length;
+    if (this.visible.length < n) this.visible = new Uint8Array(n);
+    const visible = this.visible;
     const view = frustumPlanes(viewProj, this.viewPlanes);
-    const builds = this.byMesh;
-    builds.clear();
-    const mainBuilds: BatchBuild[] = [];
+    for (let i = 0; i < n; i++) {
+      const inView = !cull || !this.outside(view, i);
+      visible[i] = inView ? 1 : 0;
+      if (!inView) this.culled++;
+    }
+    for (const g of this.mainGroups) this.emit(g, visible, this.main, g.material);
+
+    // Blended: farthest first (ties keep the renderers' order: the sort is stable); runs that look the same share a batch.
     const sorted = this.sorted;
-    sorted.length = 0;
-    for (let i = 0; i < renderers.length; i++) {
-      const r = renderers[i], mesh = r.mesh!;
-      const w = r.transform.worldMatrix;
-      const bounds = this.boundsOf(r);
-      const a = bounds?.min ?? mesh.boundsMin, b = bounds?.max ?? mesh.boundsMax;
-      if (cull && boxOutsideFrustum(view, w, a, b)) {
-        this.culled++;
-        continue;
-      }
-      if (canonical[i].blend === 'opaque') {
-        this.add(builds, mainBuilds, mesh, canonical[i], i);
-        continue;
-      }
+    for (const i of this.blendedIndices) {
+      if (!visible[i]) continue;
+      const r = renderers[i], w = r.transform.worldMatrix;
+      const { min: a, max: b } = this.boundsOf(r);
       const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, cz = (a[2] + b[2]) / 2;
       const dx = w[0] * cx + w[4] * cy + w[8] * cz + w[12] - eye[0];
       const dy = w[1] * cx + w[5] * cy + w[9] * cz + w[13] - eye[1];
       const dz = w[2] * cx + w[6] * cy + w[10] * cz + w[14] - eye[2];
       sorted.push({ index: i, distance: dx * dx + dy * dy + dz * dz });
     }
-    this.emit(mainBuilds, this.main, renderers);
-
-    // Farthest first (ties keep the renderers' order: the sort is stable); runs that look the same share a batch.
     sorted.sort((a, b) => b.distance - a.distance);
-    const blended: BatchBuild[] = [];
+    let last: MeshBatch | null = null;
     for (const { index } of sorted) {
-      const last = blended[blended.length - 1];
-      if (last && last.mesh === renderers[index].mesh && last.material === canonical[index]) last.items.push(index);
-      else blended.push({ mesh: renderers[index].mesh!, material: canonical[index], first: 0, count: 0, items: [index] });
+      const mesh = this.meshes[index], material = this.canonical[index];
+      if (last && last.mesh === mesh && last.material === material) last.count++;
+      else this.transparent.push((last = { mesh, material, first: this.instanceCount, count: 1 }));
+      this.pushInstance(this.slots[index]);
+      this.materials.add(material);
     }
     sorted.length = 0;
-    this.emit(blended, this.transparent, renderers);
-    this.mainInstances = this.objectCount;
+    this.mainInstances = this.instanceCount;
 
     for (const shadowViewProj of shadowViews) {
       const light = frustumPlanes(shadowViewProj, this.lightPlanes);
-      builds.clear();
-      const shadowBuilds: BatchBuild[] = [];
-      let anyMaterial: Material | null = null;
-      for (let i = 0; i < renderers.length; i++) {
-        const r = renderers[i], mesh = r.mesh!;
-        const m = canonical[i];
-        if (!r.castShadows || m.blend !== 'opaque') continue;
-        const bounds = this.boundsOf(r);
-        if (cull && boxOutsideFrustum(light, r.transform.worldMatrix, bounds?.min ?? mesh.boundsMin, bounds?.max ?? mesh.boundsMax)) continue;
-        // Only alpha-tested casters read their material; the others can share a batch whatever they look like.
-        this.add(builds, shadowBuilds, mesh, m.alphaCutoff > 0 ? m : (anyMaterial ??= m), i);
-      }
       const out: MeshBatch[] = [];
-      this.emit(shadowBuilds, out, renderers);
+      // Only alpha-tested casters read their material; the others can share one, whatever they look like.
+      let anyMaterial: Material | null = null;
+      for (const g of this.shadowGroups) {
+        const first = this.instanceCount;
+        for (const i of g.members) if (!cull || !this.outside(light, i)) this.pushInstance(this.slots[i]);
+        const count = this.instanceCount - first;
+        if (count === 0) continue;
+        const material = g.material.alphaCutoff > 0 ? g.material : (anyMaterial ??= g.material);
+        out.push({ mesh: g.mesh, material, first, count });
+        this.materials.add(material);
+      }
       this.shadows.push(out);
     }
-    this.shadowInstances = this.objectCount - this.mainInstances;
-    builds.clear();
-    buckets.clear();
-    canonical.length = 0;
+    this.shadowInstances = this.instanceCount - this.mainInstances;
   }
 
-  /** The posed bounds of a skinned renderer, or the morphed ones (a skinned and morphing one uses its pose's). */
-  private boundsOf(r: MeshRenderer): { min: Vec3; max: Vec3 } | null {
-    return this.skins?.get(r) ?? this.morphs?.get(r) ?? null;
-  }
-
-  private add(builds: Map<Mesh, BatchBuild[]>, order: BatchBuild[], mesh: Mesh, material: Material, index: number): void {
-    let list = builds.get(mesh);
-    if (!list) builds.set(mesh, (list = []));
-    for (const b of list) {
-      if (b.material === material) {
-        b.items.push(index);
-        return;
-      }
+  /** Whether the groups were made from these renderers, as they are now. */
+  private groupsFit(renderers: readonly MeshRenderer[]): boolean {
+    if (renderers.length !== this.renderers.length) return false;
+    for (let i = 0; i < renderers.length; i++) {
+      const r = renderers[i];
+      const m = r.material!;
+      if (r !== this.renderers[i] || r.mesh !== this.meshes[i] || m !== this.materialsOf[i] || r.castShadows !== this.casts[i]) return false;
     }
-    const b: BatchBuild = { mesh, material, first: 0, count: 0, items: [index] };
-    list.push(b);
-    order.push(b);
+    for (const [m, copy] of this.snapshots) if (!materialsEqual(m, copy)) return false;
+    return true;
   }
 
-  /** Writes the batches' instances into the object array and publishes them. */
-  private emit(builds: BatchBuild[], out: MeshBatch[], renderers: readonly MeshRenderer[]): void {
-    let total = 0;
-    for (const b of builds) total += b.items.length;
-    this.reserve(this.objectCount + total);
+  /** Makes the groups again, and gives renderers that are new slots (and frees the slots of the ones that are gone). */
+  private regroup(renderers: readonly MeshRenderer[]): void {
+    this.regroups++;
+    const n = renderers.length;
+    this.renderers.length = this.meshes.length = this.materialsOf.length = this.casts.length = this.canonical.length = 0;
+    this.snapshots.clear();
+    // Look-alike materials share the first one seen.
+    const buckets = new Map<number, Material[]>();
+    for (const r of renderers) {
+      const m = r.material!;
+      this.renderers.push(r);
+      this.meshes.push(r.mesh!);
+      this.materialsOf.push(m);
+      this.casts.push(r.castShadows);
+      if (!this.snapshots.has(m)) this.snapshots.set(m, m.clone());
+      const hash = materialHash(m);
+      const bucket = buckets.get(hash);
+      if (!bucket) {
+        buckets.set(hash, [m]);
+        this.canonical.push(m);
+        continue;
+      }
+      let same = bucket.find((b) => b === m || materialsEqual(b, m));
+      if (!same) bucket.push((same = m));
+      this.canonical.push(same);
+    }
+
+    const byKey = new Map<Mesh, Map<Material | null, Group>>();
+    const group = (list: Group[], mesh: Mesh, key: Material | null, material: Material, i: number) => {
+      let forMesh = byKey.get(mesh);
+      if (!forMesh) byKey.set(mesh, (forMesh = new Map()));
+      let g = forMesh.get(key);
+      if (!g) {
+        forMesh.set(key, (g = { mesh, material, members: [] }));
+        list.push(g);
+      }
+      g.members.push(i);
+    };
+    this.mainGroups = [];
+    this.blendedIndices = [];
+    for (let i = 0; i < n; i++) {
+      const m = this.canonical[i];
+      if (m.blend === 'opaque') group(this.mainGroups, this.meshes[i], m, m, i);
+      else this.blendedIndices.push(i);
+    }
+    byKey.clear();
+    this.shadowGroups = [];
+    for (let i = 0; i < n; i++) {
+      const m = this.canonical[i];
+      if (!this.casts[i] || m.blend !== 'opaque') continue;
+      group(this.shadowGroups, this.meshes[i], m.alphaCutoff > 0 ? m : null, m, i);
+    }
+
+    // Slots: renderers that are gone give theirs back, new ones take free ones first.
+    const present = new Set(renderers);
+    for (const [r, slot] of this.slotOf) {
+      if (present.has(r)) continue;
+      this.slotOf.delete(r);
+      this.freeSlots.push(slot);
+    }
+    // Lowest first, so the used slots stay packed toward the start.
+    this.freeSlots.sort((a, b) => b - a);
+    if (this.slots.length < n) this.slots = new Uint32Array(Math.max(n, this.slots.length * 2));
+    for (let i = 0; i < n; i++) {
+      let slot = this.slotOf.get(renderers[i]);
+      if (slot === undefined) {
+        slot = this.freeSlots.pop() ?? this.objectCount++;
+        this.slotOf.set(renderers[i], slot);
+        this.reserveSlots(this.objectCount);
+        // Whatever the slot held belongs to someone else.
+        this.slotVersion[slot] = -1;
+      }
+      this.slots[i] = slot;
+    }
+  }
+
+  /** Writes the slots whose Object changed, and records them in `uploads`. */
+  private writeSlots(renderers: readonly MeshRenderer[]): void {
+    const previous = this.previousWorld;
+    // Turning motion vectors on or off changes every slot's previous matrix.
+    const all = !!previous !== this.hadPrevious;
+    this.hadPrevious = !!previous;
     const data = this.objects, words = this.objectWords;
-    for (const b of builds) {
-      b.first = this.objectCount;
-      b.count = b.items.length;
-      for (const i of b.items) {
-        const t = renderers[i].transform;
-        const o = this.objectCount * OBJECT_FLOATS;
-        data.set(t.worldMatrix, o);
-        data.set(t.normalMatrix, o + 16);
-        data.set(this.previousWorld?.(renderers[i]) ?? t.worldMatrix, o + 32);
-        const skin = this.skins?.get(renderers[i]);
-        words[o + 48] = skin?.first ?? 0;
-        words[o + 49] = skin?.previous ?? 0;
-        const morph = this.morphs?.get(renderers[i]);
-        words[o + 50] = morph?.deltas ?? 0;
-        words[o + 51] = morph?.weights ?? 0;
-        this.objectCount++;
+    this.writtenFrom = -1;
+    for (let i = 0; i < renderers.length; i++) {
+      const r = renderers[i], t = r.transform, slot = this.slots[i];
+      const w = t.worldMatrix;
+      const skin = this.skins?.get(r) ?? null;
+      const morph = this.morphs?.get(r) ?? null;
+      const local = skin ?? morph ?? { min: r.mesh!.boundsMin, max: r.mesh!.boundsMax };
+      // Both checked: localChanged() also records the box.
+      const reshaped = this.localChanged(slot, local.min, local.max);
+      const moved = t._worldVersion !== this.slotVersion[slot] || reshaped;
+      // A slot written last frame is written again, so its previous matrix catches up with the one it has now.
+      if (!all && !moved && !skin && !morph && !(previous && this.slotMoved[slot])) {
+        this.slotMoved[slot] = 0;
+        this.closeRun();
+        continue;
       }
-      this.materials.add(b.material);
-      out.push({ mesh: b.mesh, material: b.material, first: b.first, count: b.count });
+      this.slotMoved[slot] = moved ? 1 : 0;
+      this.slotVersion[slot] = t._worldVersion;
+      const o = slot * OBJECT_FLOATS;
+      data.set(w, o);
+      data.set(t.normalMatrix, o + 16);
+      data.set(previous?.(r) ?? w, o + 32);
+      words[o + 48] = skin?.first ?? 0;
+      words[o + 49] = skin?.previous ?? 0;
+      words[o + 50] = morph?.deltas ?? 0;
+      words[o + 51] = morph?.weights ?? 0;
+      this.writeBounds(slot, w, local);
+      this.openRun(slot);
+    }
+    this.closeRun();
+    // Slots in `uploads` are in renderer order: merge them into ascending runs.
+    if (this.uploads.length > 1) {
+      this.uploads.sort((a, b) => a[0] - b[0]);
+      const merged: [number, number][] = [];
+      for (const [start, count] of this.uploads) {
+        const tail = merged[merged.length - 1];
+        if (tail && tail[0] + tail[1] >= start) tail[1] = Math.max(tail[1], start + count - tail[0]);
+        else merged.push([start, count]);
+      }
+      this.uploads.length = 0;
+      this.uploads.push(...merged);
     }
   }
 
-  private reserve(count: number): void {
-    if (count * OBJECT_FLOATS <= this.objects.length) return;
-    const grown = new Float32Array(new ArrayBuffer(2 ** Math.ceil(Math.log2(count)) * OBJECT_FLOATS * 4));
-    grown.set(this.objects.subarray(0, this.objectCount * OBJECT_FLOATS));
-    this.objects = grown;
-    this.objectWords = new Uint32Array(grown.buffer);
+  private openRun(slot: number): void {
+    if (this.writtenFrom >= 0 && slot === this.writtenTo + 1) {
+      this.writtenTo = slot;
+      return;
+    }
+    this.closeRun();
+    this.writtenFrom = this.writtenTo = slot;
+  }
+  private closeRun(): void {
+    if (this.writtenFrom < 0) return;
+    this.uploads.push([this.writtenFrom, this.writtenTo - this.writtenFrom + 1]);
+    this.writtenFrom = -1;
+  }
+
+  /** Whether renderer `i`'s world box lies entirely outside one of the planes. */
+  private outside(planes: Float32Array, i: number): boolean {
+    const b = this.slotBounds, o = this.slots[i] * 6;
+    const cx = b[o], cy = b[o + 1], cz = b[o + 2], ex = b[o + 3], ey = b[o + 4], ez = b[o + 5];
+    for (let p = 0; p < 24; p += 4) {
+      const a = planes[p], bb = planes[p + 1], c = planes[p + 2];
+      if (a * cx + bb * cy + c * cz + planes[p + 3] + ex * Math.abs(a) + ey * Math.abs(bb) + ez * Math.abs(c) < 0) return true;
+    }
+    return false;
+  }
+
+  /** Whether slot `slot`'s world box was made from another local box (and records this one). */
+  private localChanged(slot: number, min: Readonly<Vec3>, max: Readonly<Vec3>): boolean {
+    const l = this.slotLocal, o = slot * 6;
+    if (l[o] === min[0] && l[o + 1] === min[1] && l[o + 2] === min[2] && l[o + 3] === max[0] && l[o + 4] === max[1] && l[o + 5] === max[2]) return false;
+    l[o] = min[0]; l[o + 1] = min[1]; l[o + 2] = min[2]; l[o + 3] = max[0]; l[o + 4] = max[1]; l[o + 5] = max[2];
+    return true;
+  }
+
+  /**
+   * Slot `slot`'s world box: the local box `min`…`max` through `w`, as an axis-aligned box. A little looser than the
+   * transformed box for a turned object, so culling by it stays on the safe side.
+   */
+  private writeBounds(slot: number, w: Readonly<Mat4>, { min, max }: { min: Readonly<Vec3>; max: Readonly<Vec3> }): void {
+    const cx = (min[0] + max[0]) / 2, cy = (min[1] + max[1]) / 2, cz = (min[2] + max[2]) / 2;
+    const ex = (max[0] - min[0]) / 2, ey = (max[1] - min[1]) / 2, ez = (max[2] - min[2]) / 2;
+    const b = this.slotBounds, o = slot * 6;
+    b[o] = w[0] * cx + w[4] * cy + w[8] * cz + w[12];
+    b[o + 1] = w[1] * cx + w[5] * cy + w[9] * cz + w[13];
+    b[o + 2] = w[2] * cx + w[6] * cy + w[10] * cz + w[14];
+    b[o + 3] = Math.abs(w[0]) * ex + Math.abs(w[4]) * ey + Math.abs(w[8]) * ez;
+    b[o + 4] = Math.abs(w[1]) * ex + Math.abs(w[5]) * ey + Math.abs(w[9]) * ez;
+    b[o + 5] = Math.abs(w[2]) * ex + Math.abs(w[6]) * ey + Math.abs(w[10]) * ez;
+  }
+
+  /** The renderer's bounds: its mesh's, the posed ones of a skinned renderer, or the morphed ones. */
+  private boundsOf(r: MeshRenderer): { min: Readonly<Vec3>; max: Readonly<Vec3> } {
+    const b = this.skins?.get(r) ?? this.morphs?.get(r);
+    return b ?? { min: r.mesh!.boundsMin, max: r.mesh!.boundsMax };
+  }
+
+  /** The group's members that `visible` marks, as a batch drawn with `material`. */
+  private emit(g: Group, visible: Uint8Array, out: MeshBatch[], material: Material): void {
+    const first = this.instanceCount;
+    for (const i of g.members) if (visible[i]) this.pushInstance(this.slots[i]);
+    const count = this.instanceCount - first;
+    if (count === 0) return;
+    out.push({ mesh: g.mesh, material, first, count });
+    this.materials.add(material);
+  }
+
+  private pushInstance(slot: number): void {
+    if (this.instanceCount === this.instances.length) {
+      const grown = new Uint32Array(new ArrayBuffer(this.instances.length * 2 * 4));
+      grown.set(this.instances);
+      this.instances = grown;
+    }
+    this.instances[this.instanceCount++] = slot;
+  }
+
+  private reserveSlots(count: number): void {
+    if (count * OBJECT_FLOATS > this.objects.length) {
+      const grown = new Float32Array(new ArrayBuffer(2 ** Math.ceil(Math.log2(count)) * OBJECT_FLOATS * 4));
+      grown.set(this.objects);
+      this.objects = grown;
+      this.objectWords = new Uint32Array(grown.buffer);
+    }
+    if (count > this.slotVersion.length) {
+      const size = 2 ** Math.ceil(Math.log2(count));
+      const version = new Float64Array(size).fill(-1);
+      version.set(this.slotVersion);
+      this.slotVersion = version;
+      const moved = new Uint8Array(size);
+      moved.set(this.slotMoved);
+      this.slotMoved = moved;
+      const bounds = new Float32Array(size * 6);
+      bounds.set(this.slotBounds);
+      this.slotBounds = bounds;
+      const local = new Float64Array(size * 6).fill(NaN);
+      local.set(this.slotLocal);
+      this.slotLocal = local;
+    }
   }
 }

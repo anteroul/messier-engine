@@ -25,6 +25,11 @@ Add a line under **Unreleased** with every user-visible change.
   each cluster's point and spot lights every frame. In Lanternfall's benchmark (RX 6600, 1920 × 1080) every lantern in
   view now lights (about 160 used to go dark), the GPU's time per frame drops from 6.4 to 3.0 ms, and the slowest 1% of
   frames from 33 to 120 fps.
+- Less CPU time preparing each frame's draws: every mesh keeps its place in the GPU's instance data and is only
+  written again when it moves or changes, which meshes batch together is worked out again only when the scene's meshes
+  or their materials change, and each view culls by world-space boxes kept with that data. In Lanternfall's benchmark
+  the CPU's culling and batching takes 1.4 ms a frame instead of 3.9, and the frame rate goes from about 190 to 370
+  fps.
 
 ### Fixed
 

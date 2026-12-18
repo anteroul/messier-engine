@@ -28,13 +28,15 @@ const SPECULAR_LEVELS = 6.0;
 @group(1) @binding(5) var occlusionTex: texture_2d<f32>;
 @group(1) @binding(6) var emissiveTex: texture_2d<f32>;
 
-// One entry per instance; a batch's instances are consecutive, starting at the draw's first instance.
+// One entry per renderer (its slot, DrawList.objects), looked up through `instances` below.
 @group(2) @binding(0) var<storage, read> objects: array<Object>;
 // Every skinned instance's joint matrices (its palette), at the offsets in its Object's skin.
 @group(2) @binding(1) var<storage, read> jointMatrices: array<mat4x4f>;
 // Morph target offsets of every morphing mesh, and the morphing instances' weights (morph() in meshData.wgsl).
 @group(2) @binding(2) var<storage, read> morphDeltas: array<vec4f>;
 @group(2) @binding(3) var<storage, read> morphWeights: array<f32>;
+// The slots this frame draws (DrawList.instances): an instance's Object is objects[instances[instance_index]].
+@group(2) @binding(4) var<storage, read> instances: array<u32>;
 
 struct VSIn {
   @location(0) position: vec3f,
@@ -55,7 +57,7 @@ struct VSOut {
 
 @vertex
 fn vs_main(in: VSIn, @builtin(instance_index) instance: u32) -> VSOut {
-  let object = objects[instance];
+  let object = objects[instances[instance]];
   let m = morph(object, in.vertex, in.position, in.normal);
   return vertexOut(object, vec4f(m.position, 1.0), vec4f(m.previous, 1.0), m.normal, in.uv);
 }
@@ -63,7 +65,7 @@ fn vs_main(in: VSIn, @builtin(instance_index) instance: u32) -> VSOut {
 // Skinned meshes (the `skinned` variant): the joints move the vertex in the object's space, then it's drawn as usual.
 @vertex
 fn vs_skinned(in: VSIn, @location(3) joints: vec4u, @location(4) weights: vec4f, @builtin(instance_index) instance: u32) -> VSOut {
-  let object = objects[instance];
+  let object = objects[instances[instance]];
   let skin = SkinIn(joints, weights);
   let m = morph(object, in.vertex, in.position, in.normal);
   let now = skinMatrix(object.skin.x, skin);

@@ -241,6 +241,9 @@ export class Renderer {
   private objectBuffer: GPUBuffer | null = null;
   private objectBindGroup: GPUBindGroup | null = null;
   private objectCapacity = 0;
+  /** The slots the frame draws (DrawList.instances), which the vertex stages look objects up through. */
+  private instanceBuffer: GPUBuffer | null = null;
+  private instanceCapacity = 0;
   /** Skinned renderers' joint matrices (the object group's binding 1), in matrices. */
   private jointBuffer: GPUBuffer | null = null;
   private jointCapacity = 0;
@@ -347,6 +350,7 @@ export class Renderer {
         { binding: 1, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: 64 } },
         { binding: 2, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: 16 } },
         { binding: 3, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: 4 } },
+        { binding: 4, visibility: VS, buffer: { type: 'read-only-storage', minBindingSize: 4 } },
       ],
     });
     this.shadowFrameLayout = device.createBindGroupLayout({
@@ -762,22 +766,30 @@ export class Renderer {
   }
 
   /**
-   * The object, joint and morph storage buffers, grown to hold `objects` instances, `joints` matrices and the morph
-   * data (the delta buffer follows MorphBuffers.deltas' size).
+   * The object, instance, joint and morph storage buffers, grown to hold `objects` slots, `instances` drawn instances,
+   * `joints` matrices and the morph data (the delta buffer follows MorphBuffers.deltas' size). Returns whether the
+   * object buffer is new, and so holds none of the slots.
    */
-  private ensureObjectCapacity(objects: number, joints: number): void {
+  private ensureObjectCapacity(objects: number, instances: number, joints: number): boolean {
     const morphs = this.morphs;
     const deltaBytes = morphs.deltas.byteLength;
     if (
-      objects <= this.objectCapacity && joints <= this.jointCapacity && morphs.weightCount <= this.morphWeightCapacity &&
-      this.morphDeltaBuffer?.size === deltaBytes && this.objectBindGroup
-    ) return;
+      objects <= this.objectCapacity && instances <= this.instanceCapacity && joints <= this.jointCapacity &&
+      morphs.weightCount <= this.morphWeightCapacity && this.morphDeltaBuffer?.size === deltaBytes && this.objectBindGroup
+    ) return false;
     const grow = (n: number, min: number) => Math.max(min, 2 ** Math.ceil(Math.log2(Math.max(1, n))));
     const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+    let fresh = false;
     if (objects > this.objectCapacity || !this.objectBuffer) {
       this.objectCapacity = grow(objects, 64);
       this.objectBuffer?.destroy();
       this.objectBuffer = this.device.createBuffer({ label: 'objects', size: this.objectCapacity * OBJECT_SIZE, usage });
+      fresh = true;
+    }
+    if (instances > this.instanceCapacity || !this.instanceBuffer) {
+      this.instanceCapacity = grow(instances, 256);
+      this.instanceBuffer?.destroy();
+      this.instanceBuffer = this.device.createBuffer({ label: 'instances', size: this.instanceCapacity * 4, usage });
     }
     if (joints > this.jointCapacity || !this.jointBuffer) {
       this.jointCapacity = grow(joints, 64);
@@ -803,8 +815,10 @@ export class Renderer {
         { binding: 1, resource: { buffer: this.jointBuffer } },
         { binding: 2, resource: { buffer: this.morphDeltaBuffer } },
         { binding: 3, resource: { buffer: this.morphWeightBuffer } },
+        { binding: 4, resource: { buffer: this.instanceBuffer } },
       ],
     });
+    return fresh;
   }
 
   private uploadOverlay(overlay: OverlayBuilder): void {
@@ -1173,8 +1187,13 @@ export class Renderer {
     }
     profiler.end();
     stats.culled = list.culled;
-    this.ensureObjectCapacity(list.objectCount, this.skins.count);
-    if (list.objectCount > 0) device.queue.writeBuffer(this.objectBuffer!, 0, list.objects, 0, list.objectCount * OBJECT_FLOATS);
+    // Only the slots that changed go up, unless the buffer is new.
+    if (this.ensureObjectCapacity(list.objectCount, list.instanceCount, this.skins.count)) {
+      if (list.objectCount > 0) device.queue.writeBuffer(this.objectBuffer!, 0, list.objects, 0, list.objectCount * OBJECT_FLOATS);
+    } else {
+      for (const [first, count] of list.uploads) device.queue.writeBuffer(this.objectBuffer!, first * OBJECT_SIZE, list.objects, first * OBJECT_FLOATS, count * OBJECT_FLOATS);
+    }
+    if (list.instanceCount > 0) device.queue.writeBuffer(this.instanceBuffer!, 0, list.instances, 0, list.instanceCount);
     if (this.skins.count > 0) device.queue.writeBuffer(this.jointBuffer!, 0, this.skins.data, 0, this.skins.count * 16);
     const morphs = this.morphs;
     if (morphs.repacked) device.queue.writeBuffer(this.morphDeltaBuffer!, 0, morphs.deltas, 0, morphs.deltaCount * 4);

@@ -24,6 +24,13 @@ const { Gizmo } = await import('@root/src/editor/gizmo.ts');
 const { buildDemoScene } = await import('@root/src/demo.ts');
 const { Renderer, Scene, Camera, CameraComponent, GameObject, OverlayBuilder, loadGLTF, loadOBJ, quat, mat4, vec3, raycastScene, worldBounds, boxCorners } = engine;
 
+// Seeded, so frame.png is the same from run to run (the demo's flickering light is random) and a refactor of the
+// renderer can be checked to leave it pixel-identical.
+{
+  let seed = 1;
+  Math.random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+}
+
 let failures = 0;
 const check = (name: string, ok: boolean, info = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' — ' + info : ''}`);
