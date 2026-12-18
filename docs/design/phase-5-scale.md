@@ -1,6 +1,6 @@
 # Phase 5: Scale
 
-**Status:** plan, not started. Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
+**Status:** step 0 done (the Lanternfall greybox and its baseline row); step 1 next. Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
 occlusion culling; terrain + foliage), plus two proposed additions (fog, HDR skies). The measuring stick is
 [Lanternfall](lanternfall.md).
 
@@ -38,6 +38,11 @@ Lanternfall's plan, step 1: the valley ground, about 600 placeholder lanterns as
 moon, and the benchmark flight. No workarounds, so the row shows what the engine does today. Today that means 128
 lights in view at most, chosen by relevance (`selectLights()` in `culling.ts`), and every lit pixel looping over all
 of them.
+
+**Done:** `src/lanternfall/` and `examples/Lanternfall/` (640 lanterns, 4,000 tufts), the `Benchmark` scene, and
+`tests/benchmark/run.mjs` (`npm run bench` in `tests/`). Baseline on an RX 6600 at 1920 × 1080 in headless Chrome:
+about 140 fps on average but 33 fps in the slowest 1%, CPU 6.6 ms a frame (5.9 of them in `render > prepare`), GPU
+6.4 ms (5.4 in `main`), about 83 lights drawn and 98 more in view dropped per frame. Two runs agree within 2%.
 
 ## 1. Clustered forward lighting
 

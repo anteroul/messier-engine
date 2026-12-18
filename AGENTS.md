@@ -760,6 +760,18 @@ constants at the top of `scene.ts`. The player presses only lightly on moving bo
 them under. After changing the builder or its scripts, run `npm run generate:waterworks` and commit in
 `examples/Waterworks/`; `tests/unit/waterworks.test.ts` plays every obstacle and fails while the folder is stale.
 
+**Change the Lanternfall example.** `buildLanternfallProject()` (`src/lanternfall/`, engine-only) builds
+`examples/Lanternfall/` (its own git repository), a night valley sized past the renderer's limits on purpose: Phase 5
+is measured with it (`docs/design/lanternfall.md`, `docs/design/phase-5-scale.md`). The ground is chunks of
+`public/models/lanternfall.glb` (`scripts/generate-lanternfall-glb.mjs`, `npm run generate:lanternfall-glb`), cut from
+the heightfield in `valley.ts`, which the builder also stands lanterns and grass on (`groundHeight()` interpolates as
+the chunks' triangles do). Lanterns and tufts are prefab instances. The `Benchmark` scene loads `Valley` additively and
+flies a fixed path, recording the profiler; `tests/benchmark/run.mjs` (`npm run bench` in `tests/`) builds the game,
+plays it in headless Chromium on the machine's GPU and prints a row for the example's `BENCHMARK.md` (kept by the
+generator, like `FRICTION.md`): add one before and after each Phase 5 step. After changing the builder, its scripts or
+the kit, run `npm run generate:lanternfall` and commit in `examples/Lanternfall/`; `tests/unit/lanternfall.test.ts`
+checks the content, flies the benchmark and fails while the folder is stale.
+
 **Change the command line.** `scripts/messier.mjs` is the `messier` CLI's Node side (arguments, the folder on disk,
 the TypeScript checker, Dawn's WebGPU for screenshots, stdio, output); what it does to a project lives in `src/cli/`
 (engine imports only, no Node APIs; `src/cli/index.ts` is everything the script imports, bundled once so the engine's
