@@ -1,5 +1,6 @@
 import {
   CameraComponent,
+  Foliage,
   GameObject,
   Light,
   Material,
@@ -15,9 +16,9 @@ import { addScripts, group, hudText, lightObject, meshObject, seeded, type Scrip
 import { HALF_X, HALF_Z, SHRINE_Z, WATER_LEVEL, groundHeight, onTerraces, riverZ } from './valley';
 
 // Lanternfall's greybox: the valley (its ground from the kit, lanternfall.glb), about 600 lanterns that are all point
-// lights, thousands of grass tufts and the moon. It's sized past what the renderer handles today on purpose, so the
+// lights, tens of thousands of grass tufts (Foliage, culled on the GPU) and the moon. It's sized past what the renderer handles today on purpose, so the
 // benchmark shows where the limits are before Phase 5 moves them (docs/design/lanternfall.md, docs/design/phase-5-scale.md).
-// Lanterns and tufts are prefab instances, so the scene file stays a list of placements.
+// Lanterns are prefab instances, so the scene file stays a list of placements; the grass is one Foliage on the ground.
 //
 // Two scenes: Valley, to look around in with a free camera, and Benchmark, which loads Valley into itself and flies a
 // fixed path through it while the profiler records.
@@ -30,13 +31,13 @@ export interface LanternfallKit {
   part(name: string): GameObject;
 }
 
-/** Grass tufts scattered over the valley floor and the terraces. */
-export const GRASS_TUFTS = 4000;
+/** Grass tufts per square meter of the valley floor and the terraces (Foliage; steeper ground stays bare). */
+export const GRASS_DENSITY = 0.06;
 
 /** Lantern light: warm, short-ranged, and every one casts shadows (the renderer picks the ones that get a shadow map). */
 const LANTERN_COLOR: Vec3 = [1, 0.55, 0.22];
 
-export function buildLanternfallPrefabs(kit: LanternfallKit, makePrefab: PrefabMaker): void {
+export function buildLanternfallPrefabs(makePrefab: PrefabMaker): void {
   const paper = new Material('Lantern Paper', { baseColor: [0.9, 0.5, 0.25, 1], emissive: [1, 0.5, 0.2], emissiveStrength: 2.5, roughness: 0.9 });
   const wood = new Material('Lantern Wood', { baseColor: [0.2, 0.12, 0.07, 1], roughness: 0.8 });
   const stone = new Material('Lantern Stone', { baseColor: [0.35, 0.34, 0.32, 1], roughness: 0.95 });
@@ -63,9 +64,6 @@ export function buildLanternfallPrefabs(kit: LanternfallKit, makePrefab: PrefabM
   stoneLantern.add(lightObject('Light', stoneLight, [0, 1.3, 0], 8));
   makePrefab('Stone Lantern', stoneLantern);
 
-  const tuft = kit.part('Grass Tuft');
-  tuft.castShadows = false;
-  makePrefab('Grass Tuft', tuft);
 }
 
 /** The night: settings both scenes share (an additively loaded scene leaves its own settings behind). */
@@ -104,7 +102,7 @@ export function buildValley(scene: Scene, kit: LanternfallKit, scripts: ScriptLi
   };
 
   // ---- the ground and the river
-  scene.add(kit.part('Ground'));
+  const ground = scene.add(kit.part('Ground'));
   const water = meshObject('River', createPlane(1), new Material('River Water', { baseColor: [0.02, 0.05, 0.08, 0.85], roughness: 0.05, blend: 'alpha' }), [0, WATER_LEVEL, 0], [2 * HALF_X, 1, 2 * HALF_Z]);
   water.castShadows = false;
   scene.add(water);
@@ -133,18 +131,15 @@ export function buildValley(scene: Scene, kit: LanternfallKit, scripts: ScriptLi
     place('Stone Lantern', shrine, Math.cos(a) * 28, SHRINE_Z + 40 + Math.sin(a) * 28, (-a * 180) / Math.PI);
   }
 
-  // ---- grass: tufts on the valley floor and the terraces, clear of the river and off the steep hillside
-  const grass = scene.add(group('Grass'));
-  const scatter = seeded(11);
-  for (let placed = 0; placed < GRASS_TUFTS; ) {
-    const x = (scatter() * 2 - 1) * (HALF_X - 40);
-    const d = 18 + scatter() * 260;
-    const z = riverZ(x) + (scatter() < 0.5 ? -d : Math.min(d, 90));
-    const tuft = place('Grass Tuft', grass, x, z, scatter() * 360);
-    const s = 0.7 + scatter() * 0.8;
-    tuft.transform.scale = [s, s, s];
-    placed++;
-  }
+  // ---- grass: one Foliage over the ground's chunks, scattering the kit's tuft (an inactive child) on the valley floor and
+  // the terraces, clear of the river and off the steep hillside
+  const tuft = ground.add(kit.part('Grass Tuft'));
+  tuft.castShadows = false;
+  tuft.setActive(false);
+  ground.attachComponent(new Foliage({
+    source: 'Grass Tuft', density: GRASS_DENSITY, seed: 11, scaleMin: 0.7, scaleMax: 1.5, maxSlope: 22, minHeight: WATER_LEVEL + 0.4,
+    fadeStart: 50, fadeEnd: 110,
+  }));
 
   // ---- the moon: the shadow-casting directional light, which the night sky draws as its disc
   const moon = new Light('directional', [0.55, 0.65, 1], 0.35);

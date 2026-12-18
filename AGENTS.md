@@ -307,6 +307,21 @@ Engine.step(dt)                         src/engine/engine.ts
   (`BLEND_STATES`); with TAA they leave the velocity target alone. GPU buffers of systems that weren't drawn for a few
   frames are freed. Simulation is visual only and isn't deterministic across GPUs; nothing reads it back. The editor
   draws an icon per system (picking like a light's) and the selected one's emission shape.
+- **Foliage** (`foliage.ts`, `foliageRenderer.ts`, `shaders/foliageCull.wgsl`): a `Foliage` component scatters copies of
+  its `source` object's mesh and material (a path from its object, usually an inactive child) over the meshes of its
+  object and its active descendants (`surface()`, the source's subtree aside): `density` per m² per triangle, seeded by
+  the Foliage's seed and the renderer's and triangle's places, so the same settings and surface give the same instances
+  and only the settings are saved (`FOLIAGE_FIELDS`, `foliage` in scenes). `instances()` scatters again when its key
+  changes (the settings, the source's mesh, each surface renderer's mesh and `_worldVersion`). The copies never become
+  objects: `FoliageRenderer` uploads them (position and scale, rotation; 32 B each) when the scatter changes, and each
+  frame the `foliage` compute pass (a `sideEffect` declared before the shadow and main passes) culls each Foliage for the
+  camera and, with `castShadows`, the cascades (bounding sphere against the planes; thinned between `fadeStart` and
+  `fadeEnd` by the camera's distance and a per-instance hash), writing the survivors as `Object`s into a region per view
+  and counting them in that view's `drawIndexedIndirect` arguments (`clampCounts` keeps a count inside its region). The
+  main and cascade passes draw them with the ordinary mesh and shadow pipelines through an object bind group per view:
+  the region at a 256-byte-aligned offset and an identity instance list, so no `indirect-first-instance` is needed.
+  `cullFoliage()` is the pass's CPU reference (`tests/render` compares them); `RenderStats.foliage` counts scattered
+  instances, since how many are drawn isn't read back. Not yet: point/spot light shadows, wind, LOD.
 - **Audio** (`audio.ts`, `audioSource.ts`, `audioClip.ts`, `sfx.ts`): the `audio` singleton wraps one Web Audio
   context (master gain → compressor). Browsers only start audio after a user gesture and the engine never listens
   to the page, so the editor and `src/player.ts` call `audio.resume()` from their pointer/key handlers; before that
@@ -353,7 +368,9 @@ Engine.step(dt)                         src/engine/engine.ts
   into `local shadow map`), `environment capture` and `environment filter` (compute, only in frames whose sky
   changed); `particles` (compute, when a particle system has steps to run: it writes buffers, which the graph doesn't
   track, so it's a `sideEffect` declared before `main`); `light clustering` (compute, every frame, a `sideEffect`
-  declared before `main` for the same reason: fills the cluster light lists, see **Lights**); `main` (meshes
+  declared before `main` for the same reason: fills the cluster light lists, see **Lights**); `foliage` (compute, when
+  there's foliage, a `sideEffect` declared before the shadow passes: culls it into objects and indirect arguments, see
+  **Foliage**); `main` (meshes
   and sky as linear radiance into `hdr color`, cleared to alpha 0 so the tonemap knows where nothing was drawn; with
   TAA also `velocity`, `rg16float`); `taa` (TAA only: resolves `hdr color` into one of two persistent, imported
   history textures, reading the other); `bloom prefilter`, `bloom down 1`…, `bloom up …0` (only while
@@ -556,7 +573,8 @@ Engine.step(dt)                         src/engine/engine.ts
   - `Object` (model, normal matrix, previous model, then `vec4u` of the skin's joint offsets now and before and the morph
     delta and weight offsets, 208 B, `OBJECT_FLOATS`):
     one per renderer (its slot) in a storage buffer (`array<Object>`, looked up through `instances[instance_index]`), shared by the mesh and
-    shadow pipelines (declared in `meshData.wgsl`) ↔ `DrawList.writeSlots()` (the offsets through a `Uint32Array` view).
+    shadow pipelines (declared in `meshData.wgsl`) ↔ `DrawList.writeSlots()` (the offsets through a `Uint32Array` view), and
+    `foliageCull.wgsl`'s copy of the struct, which foliage instances are written as.
   - Skin vertex (24 B: joint indices `uint16x4`, weights `float32x4`): `SkinIn` in `meshData.wgsl` and the skinned
     variants' second vertex buffer in `pipelines.ts` ↔ `Skin.vertexData()`.
 - **Post-processing** (`postProcessing.ts`, `shaders/taa.wgsl`, `shaders/bloom.wgsl`): `scene.post` holds the
@@ -579,7 +597,8 @@ Engine.step(dt)                         src/engine/engine.ts
   `?raw` imports, and `tests/render/run.mjs` emulates that with an esbuild plugin. `particleSim.wgsl` is standalone, with
   an explicit layout (its uniform takes a dynamic offset per step). `clusters.wgsl` is standalone with an explicit
   layout and mirrors the `Light` struct; it and `mesh` get `CLUSTER_WGSL` (the grid's constants) prepended, `mesh`
-  before `common`.
+  before `common`. `foliageCull.wgsl` is standalone with an explicit layout and mirrors `meshData.wgsl`'s `Object`
+  (it writes them), and its fade hash matches `foliage.ts`'s `hash2()` bit for bit.
 - **Bind groups:** group 0 = frame (uniform, lights storage, shadow map,
   comparison sampler, sky texture, sky sampler, point/spot shadow map, its matrices storage, irradiance cube,
   specular cube, BRDF table, their sampler, the cluster light lists), group 1 = material, group 2 = objects (the slots, the joint matrices, the morph deltas, the morph weights and the frame's instance list, read-only storage). The frame

@@ -28,6 +28,7 @@ import {
   CharacterController,
   Joint,
   WaterVolume,
+  Foliage,
   ParticleSystem,
   Button,
   Toggle,
@@ -764,6 +765,21 @@ export class Editor {
    * Adds a water volume to `obj`, filling its mesh's bounds (a unit box without a mesh), or removes the one it has.
    * Undoable.
    */
+  setFoliage(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(Foliage);
+    if (on === !!existing) return;
+    const f = existing ?? new Foliage();
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !f.attached) obj.attachComponent(f, index);
+      else if (!attach && f.attached) obj.detachComponent(f);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    const label = `${on ? 'Add foliage to' : 'Remove foliage from'} ${obj.name}`;
+    this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
   setWaterVolume(obj: GameObject, on: boolean): void {
     const existing = obj.getComponent(WaterVolume);
     if (on === !!existing) return;
