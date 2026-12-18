@@ -23,6 +23,22 @@ struct Object {
   skin: vec4u,
 };
 
+// Foliage wind (foliage.ts): a foliage instance's skin.x holds its wind (world x and z sway per meter of height, two
+// halves) and skin.y its speed (cycles per second, f32 bits); 0 for everything else. Only the stages of meshes without
+// a skin call this: theirs is the only skin.x that isn't a joint offset. The sway grows with the vertex's height above
+// the mesh's origin (so the base stays put), leans mostly downwind, and its phase varies with the instance's place.
+fn windOffset(object: Object, local: vec3f, time: f32) -> vec3f {
+  if (object.skin.x == 0u) {
+    return vec3f(0.0);
+  }
+  let wind = unpack2x16float(object.skin.x);
+  let t = time * bitcast<f32>(object.skin.y) * 6.2831853;
+  let phase = dot(object.model[3].xz, vec2f(0.37, 0.53));
+  let sway = 0.35 + 0.65 * (sin(t + phase) * 0.7 + sin(t * 2.3 + phase * 1.7) * 0.3);
+  let height = max(local.y, 0.0) * length(object.model[1].xyz);
+  return vec3f(wind.x, 0.0, wind.y) * height * sway;
+}
+
 // Skinned vertices: up to four joints by weight (skin.ts). The skin matrix is a weighted sum of joint matrices,
 // each a joint's world matrix times its inverse bind matrix in the object's space.
 struct SkinIn {

@@ -20,7 +20,11 @@ import type { Mesh } from './mesh';
 /** Settings saved with a scene. Keep in sync with clone(). */
 export const FOLIAGE_FIELDS = [
   'source', 'density', 'seed', 'scaleMin', 'scaleMax', 'alignToNormal', 'maxSlope', 'minHeight', 'maxHeight', 'fadeStart', 'fadeEnd', 'castShadows',
+  'windStrength', 'windSpeed', 'windDirection',
 ] as const;
+
+/** The settings that decide where instances go (the rest, fade, shadows and wind, apply when they're drawn). */
+const SCATTER_FIELDS = ['source', 'density', 'seed', 'scaleMin', 'scaleMax', 'alignToNormal', 'maxSlope', 'minHeight', 'maxHeight'] as const;
 
 /** Floats per instance: world position, scale, then the rotation quaternion. */
 export const FOLIAGE_INSTANCE_FLOATS = 8;
@@ -70,6 +74,12 @@ export class Foliage extends Component {
   fadeStart = 60;
   fadeEnd = 100;
   castShadows = false;
+  /** How far the wind sways a point 1 m above the mesh's origin, in meters (0: still). */
+  windStrength = 0;
+  /** Sways per second. */
+  windSpeed = 0.6;
+  /** Degrees about the vertical: 0 blows toward +X, 90 toward −Z. */
+  windDirection = 0;
 
   private _scatter: FoliageInstances | null = null;
 
@@ -83,10 +93,10 @@ export class Foliage extends Component {
     return this.source ? resolvePath(this.gameObject, this.source) : null;
   }
 
-  /** The scattered mesh and its material, or null when the source has none. */
+  /** The scattered mesh and its material, or null when the source has none (or a skinned mesh, which can't be). */
   look(): { mesh: Mesh; material: Material } | null {
     const src = this.sourceObject();
-    return src?.mesh && src.material ? { mesh: src.mesh, material: src.material } : null;
+    return src?.mesh && src.material && !src.mesh.skin ? { mesh: src.mesh, material: src.material } : null;
   }
 
   /** The renderers scattered over: this object's and its descendants' that are active, outside the source's subtree. */
@@ -105,7 +115,7 @@ export class Foliage extends Component {
   instances(): FoliageInstances {
     const surface = this.surface();
     const look = this.look();
-    let key = FOLIAGE_FIELDS.map((f) => this[f]).join(',') + `|${look ? meshId(look.mesh) : 0}`;
+    let key = SCATTER_FIELDS.map((f) => this[f]).join(',') + `|${look ? meshId(look.mesh) : 0}`;
     for (const r of surface) {
       r.transform.worldMatrix; // brings the version up to date
       key += `|${objectId(r)}:${meshId(r.mesh!)}:${r.transform._worldVersion}`;

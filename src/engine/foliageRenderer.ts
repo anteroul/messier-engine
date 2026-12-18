@@ -15,8 +15,8 @@ export const MAX_FOLIAGE_VIEWS = 5;
  * regions stay under the 128 MB a storage binding may cover.
  */
 const MAX_VISIBLE = 1 << 16;
-/** The pass's uniform: 30 planes, the eye, the fade, the bounds and the counts (foliageCull.wgsl's Params). */
-const PARAMS_BYTES = (30 + 4) * 16;
+/** The pass's uniform: 30 planes, the eye, the fade, the bounds, the counts and the wind (foliageCull.wgsl's Params). */
+const PARAMS_BYTES = (30 + 5) * 16;
 const WORKGROUP = 64;
 
 /** What the renderer draws for one Foliage: per view, its region of `objects` and its indirect arguments. */
@@ -147,6 +147,8 @@ export class FoliageRenderer {
       const radius = Math.hypot(m.boundsMax[0] - c[0], m.boundsMax[1] - c[1], m.boundsMax[2] - c[2]);
       fv.set([c[0], c[1], c[2], radius], 128);
       fu.set([scatter.count, viewCount, regionSlots, 0], 132);
+      const toward = (f.windDirection * Math.PI) / 180;
+      fv.set([Math.cos(toward) * f.windStrength, -Math.sin(toward) * f.windStrength, f.windSpeed, 0], 136);
       device.queue.writeBuffer(gpu.params, 0, this.paramData);
       // Every view starts the frame with no instances.
       const args = new Uint32Array(MAX_FOLIAGE_VIEWS * 5);

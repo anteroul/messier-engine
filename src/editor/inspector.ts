@@ -1798,6 +1798,9 @@ export class InspectorPanel {
     num('Max height', 'maxHeight', { step: 0.5 });
     num('Fade start', 'fadeStart', { step: 1, min: 0 }, 'Distance from the camera where copies start thinning out');
     num('Fade end', 'fadeEnd', { step: 1, min: 0 }, 'Distance past which none are drawn');
+    num('Wind', 'windStrength', { step: 0.01, min: 0 }, 'How far the wind sways a point 1 m above the mesh\'s origin, in meters');
+    num('Wind speed', 'windSpeed', { step: 0.05, min: 0 }, 'Sways per second');
+    num('Wind toward °', 'windDirection', { step: 5 }, '0 blows toward +X, 90 toward −Z');
     const shadows = checkboxRow('Cast shadows', () => f.castShadows, this.undoable(f, FOLIAGE_FIELDS, 'foliage cast shadows', (v) => (f.castShadows = v)));
     s.body.append(shadows.row);
     this.add(shadows.binding);

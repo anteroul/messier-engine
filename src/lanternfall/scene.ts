@@ -138,7 +138,7 @@ export function buildValley(scene: Scene, kit: LanternfallKit, scripts: ScriptLi
   tuft.setActive(false);
   ground.attachComponent(new Foliage({
     source: 'Grass Tuft', density: GRASS_DENSITY, seed: 11, scaleMin: 0.7, scaleMax: 1.5, maxSlope: 22, minHeight: WATER_LEVEL + 0.4,
-    fadeStart: 50, fadeEnd: 110,
+    fadeStart: 50, fadeEnd: 110, windStrength: 0.08, windSpeed: 0.5, windDirection: 20,
   }));
 
   // ---- the moon: the shadow-casting directional light, which the night sky draws as its disc

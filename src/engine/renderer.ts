@@ -623,7 +623,7 @@ export class Renderer {
       device.createBindGroup({
         label: `shadow-frame ${i}`,
         layout: this.shadowFrameLayout,
-        entries: [{ binding: 0, resource: { buffer: this.shadowFrameBuffer, offset: i * SHADOW_SLOT_SIZE, size: 64 } }],
+        entries: [{ binding: 0, resource: { buffer: this.shadowFrameBuffer, offset: i * SHADOW_SLOT_SIZE, size: 80 } }],
       }));
   }
 
@@ -1126,8 +1126,14 @@ export class Renderer {
     stats.lights = lightObjects.length;
 
     const cascades = shadowIndex >= 0 ? computeCascades(camera, shadowDir, scene.shadowDistance, scene.shadowCascades, SHADOW_MAP_SIZE) : [];
-    cascades.forEach((c, i) => device.queue.writeBuffer(this.shadowFrameBuffer, i * SHADOW_SLOT_SIZE, c.viewProj));
-    localViews.forEach((v, i) => device.queue.writeBuffer(this.shadowFrameBuffer, (MAX_SHADOW_CASCADES + i) * SHADOW_SLOT_SIZE, v));
+    // Each shadow view's slot: its matrix, then the time (shadow.wgsl's ShadowFrame; foliage wind sways with it).
+    const shadowTime = new Float32Array([options.time ?? 0, 0, 0, 0]);
+    const writeShadowView = (slot: number, m: Readonly<Mat4>) => {
+      device.queue.writeBuffer(this.shadowFrameBuffer, slot * SHADOW_SLOT_SIZE, m as Float32Array<ArrayBuffer>);
+      device.queue.writeBuffer(this.shadowFrameBuffer, slot * SHADOW_SLOT_SIZE + 64, shadowTime);
+    };
+    cascades.forEach((c, i) => writeShadowView(i, c.viewProj));
+    localViews.forEach((v, i) => writeShadowView(MAX_SHADOW_CASCADES + i, v));
 
     // Frame uniforms (layout: shaders/common.wgsl).
     const fv = new Float32Array(this.frameData);

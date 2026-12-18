@@ -21,6 +21,8 @@ struct Params {
   bounds: vec4f,
   // x = instances, y = views, z = slots per view's region.
   counts: vec4u,
+  // xy = wind sway per meter of height along world x and z, z = its speed (cycles per second); see windOffset().
+  wind: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -70,7 +72,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   o.model = mat4x4f(vec4f(x * s, 0.0), vec4f(y * s, 0.0), vec4f(z * s, 0.0), vec4f(p.xyz, 1.0));
   o.normal = mat4x4f(vec4f(x / s, 0.0), vec4f(y / s, 0.0), vec4f(z / s, 0.0), vec4f(0.0, 0.0, 0.0, 1.0));
   o.prevModel = o.model;
-  o.skin = vec4u(0u);
+  // Foliage's skin.x and skin.y carry its wind (no foliage mesh has a skin); zw stay 0: no morphing.
+  o.skin = select(vec4u(0u), vec4u(pack2x16float(params.wind.xy), bitcast<u32>(params.wind.z), 0u, 0u), any(params.wind.xy != vec2f(0.0)));
 
   for (var v = 0u; v < params.counts.y; v++) {
     var inside = true;

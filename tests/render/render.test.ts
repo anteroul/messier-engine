@@ -2182,6 +2182,27 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   }
   check('the field shows in the frame', green > 500, `${green} green samples; near the camera ${JSON.stringify(lum([0, 0, 6]))}`);
 
+  // Wind: the field sways with time (the same frame twice otherwise).
+  const frameAt = async (time: number) => {
+    renderer.render(s, cam, { time });
+    const out = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: current! }, { buffer: out, bytesPerRow: bpr }, [W, H]);
+    device.queue.submit([enc.finish()]);
+    await out.mapAsync(GPUMapMode.READ);
+    const bytes = new Uint8Array(out.getMappedRange()).slice();
+    out.destroy();
+    return bytes;
+  };
+  const changed = (x: Uint8Array, y: Uint8Array) => x.reduce((n, v, i) => n + (Math.abs(v - y[i]) > 8 ? 1 : 0), 0);
+  const still = changed(await frameAt(0), await frameAt(0.7));
+  foliage.windStrength = 0.3;
+  device.pushErrorScope('validation');
+  const windy = changed(await frameAt(0), await frameAt(0.7));
+  const windErr = await device.popErrorScope();
+  foliage.windStrength = 0;
+  check('wind sways foliage over time; still foliage stays put', !windErr && still === 0 && windy > 1000, windErr?.message ?? `${still} / ${windy} bytes changed`);
+
   // Casting shadows: the same instances go into the cascades too.
   foliage.castShadows = true;
   device.pushErrorScope('validation');

@@ -40,6 +40,13 @@ for (let i = 0; i < first.count; i++) {
 }
 check('instances stand on the surface, upright, scaled between scaleMin and scaleMax', inside && upright && scaled);
 check('the same key while nothing changed', foliage.instances() === first);
+foliage.windStrength = 0.2;
+foliage.fadeEnd = 150;
+foliage.castShadows = true;
+check('wind, the fade and shadows don\'t scatter again', foliage.instances() === first);
+foliage.windStrength = 0;
+foliage.fadeEnd = 100;
+foliage.castShadows = false;
 foliage.seed = 8;
 const reseeded = foliage.instances();
 check('another seed scatters elsewhere', reseeded !== first && reseeded.data[0] !== first.data[0]);
@@ -91,11 +98,15 @@ step.setActive(false);
 check('inactive parts of the surface aren\'t scattered over', heights().every((y) => Math.abs(y - 5) > 0.1));
 
 // ---- saved and loaded
-const data = serializeScene(scene, []);
-const loaded = new Scene();
-applySceneData(loaded, data, { mesh: () => createPlane(20, 10), texture: () => null } as never, []);
-const back = loaded.findByName('Ground')?.getComponent(Foliage);
-eq('settings round-trip', back && { source: back.source, density: back.density, seed: back.seed, fadeEnd: back.fadeEnd }, { source: 'Tuft', density: 2, seed: 7, fadeEnd: 100 });
+foliage.windStrength = 0.15;
+foliage.windDirection = 30;
+const windy = serializeScene(scene, []);
+foliage.windStrength = 0;
+foliage.windDirection = 0;
+const loadedWindy = new Scene();
+applySceneData(loadedWindy, windy, { mesh: () => createPlane(20, 10), texture: () => null } as never, []);
+const back = loadedWindy.findByName('Ground')?.getComponent(Foliage);
+eq('settings round-trip', back && { source: back.source, density: back.density, seed: back.seed, fadeEnd: back.fadeEnd, wind: back.windStrength, toward: back.windDirection }, { source: 'Tuft', density: 2, seed: 7, fadeEnd: 100, wind: 0.15, toward: 30 });
 const copy = foliage.clone();
 eq('clone() copies the settings', [copy.source, copy.density, copy.seed], ['Tuft', 2, 7]);
 
