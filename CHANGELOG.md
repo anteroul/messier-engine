@@ -22,6 +22,8 @@ Add a line under **Unreleased** with every user-visible change.
   blend over a terrain where they're painted: **＋ Layer** in its section, then 🖌 on a layer and drag. Without layers
   the object's material colors it, as before. `.terrain` files gain the painted weights (version 2; version 1 still
   opens).
+- Lanternfall's valley is a terrain now (heights and four painted layers in one `.terrain` asset, with a collider), and
+  its benchmark flight passes low through the grass.
 
 ### Added
 

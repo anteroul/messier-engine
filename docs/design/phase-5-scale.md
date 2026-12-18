@@ -259,7 +259,13 @@ end).
 in the `.terrain` file, version 2). The `terrain` variant: `fs_terrain` samples the splat map and the layer textures and
 then lights the surface with the same code as every mesh (`shade()` is now sampling plus `lit()`), with a group 1 of the
 terrain's own; the demo frame stayed pixel-identical through that split. The editor paints a layer with the shared
-brush, one undo step per stroke. Next: Lanternfall's valley on a terrain.
+brush, one undo step per stroke.
+
+**Terrain, part 4 (done): Lanternfall's valley on a terrain.** The 96 mesh chunks of the kit became one terrain asset
+(256 cells over 1,536 m) with four layers painted by rule (grass, the terraces' mud, rock on steep ground, the shrine's
+stone), a terrain collider, and the grass Foliage over it; the kit went from 1.26 MB to 2 KB. The benchmark flight
+gained a low pass through the grass. 446–457 fps, CPU 1.9 ms (the chunk renderers and the terrain's upkeep add about
+0.15 ms to `render > prepare`; each of the flight's 180 detail changes regroups the draw list), GPU 1.5 ms.
 
 **Foliage, done first (before terrain):** `Foliage` (`foliage.ts`) scatters its source object's mesh over the meshes of
 its object instead of a terrain's density maps, so it works on any ground today and a terrain can be its surface later.

@@ -1,6 +1,10 @@
 import {
   CameraComponent,
   Foliage,
+  RigidBody,
+  Terrain,
+  TerrainLayer,
+  type TerrainData,
   GameObject,
   Light,
   Material,
@@ -13,7 +17,7 @@ import {
   type Vec3,
 } from '../engine';
 import { addScripts, group, hudText, lightObject, meshObject, seeded, type ScriptList } from '../demos/shared';
-import { HALF_X, HALF_Z, SHRINE_Z, WATER_LEVEL, groundHeight, onTerraces, riverZ } from './valley';
+import { HALF_X, LAYERS, SHRINE_Z, TERRAIN_SIZE, WATER_LEVEL, groundHeight, onTerraces, riverZ } from './valley';
 
 // Lanternfall's greybox: the valley (its ground from the kit, lanternfall.glb), about 600 lanterns that are all point
 // lights, tens of thousands of grass tufts (Foliage, culled on the GPU) and the moon. It's sized past what the renderer handles today on purpose, so the
@@ -32,7 +36,7 @@ export interface LanternfallKit {
 }
 
 /** Grass tufts per square meter of the valley floor and the terraces (Foliage; steeper ground stays bare). */
-export const GRASS_DENSITY = 0.06;
+export const GRASS_DENSITY = 0.035;
 
 /** Lantern light: warm, short-ranged, and every one casts shadows (the renderer picks the ones that get a shadow map). */
 const LANTERN_COLOR: Vec3 = [1, 0.55, 0.22];
@@ -88,7 +92,7 @@ function night(scene: Scene): void {
 /** A point on the ground at (x, z), `up` meters above it. */
 const onGround = (x: number, z: number, up = 0): Vec3 => [x, groundHeight(x, z) + up, z];
 
-export function buildValley(scene: Scene, kit: LanternfallKit, scripts: ScriptList): void {
+export function buildValley(scene: Scene, kit: LanternfallKit, data: TerrainData, scripts: ScriptList): void {
   const script = addScripts(scene, scripts);
   night(scene);
 
@@ -101,9 +105,17 @@ export function buildValley(scene: Scene, kit: LanternfallKit, scripts: ScriptLi
     return o;
   };
 
-  // ---- the ground and the river
-  const ground = scene.add(kit.part('Ground'));
-  const water = meshObject('River', createPlane(1), new Material('River Water', { baseColor: [0.02, 0.05, 0.08, 0.85], roughness: 0.05, blend: 'alpha' }), [0, WATER_LEVEL, 0], [2 * HALF_X, 1, 2 * HALF_Z]);
+  // ---- the ground (a terrain with the valley's layers) and the river
+  const ground = scene.add(new GameObject('Ground'));
+  const terrain = ground.attachComponent(new Terrain({ data, size: TERRAIN_SIZE }));
+  terrain.layers = [
+    new TerrainLayer({ name: LAYERS[0], color: [0.16, 0.22, 0.1], roughness: 0.95 }),
+    new TerrainLayer({ name: LAYERS[1], color: [0.18, 0.15, 0.09], roughness: 0.6 }),
+    new TerrainLayer({ name: LAYERS[2], color: [0.2, 0.19, 0.18], roughness: 0.9 }),
+    new TerrainLayer({ name: LAYERS[3], color: [0.3, 0.29, 0.27], roughness: 0.85 }),
+  ];
+  ground.rigidBody = new RigidBody('static', { shape: 'terrain' });
+  const water = meshObject('River', createPlane(1), new Material('River Water', { baseColor: [0.02, 0.05, 0.08, 0.85], roughness: 0.05, blend: 'alpha' }), [0, WATER_LEVEL, 0], [TERRAIN_SIZE, 1, TERRAIN_SIZE]);
   water.castShadows = false;
   scene.add(water);
 
@@ -131,7 +143,7 @@ export function buildValley(scene: Scene, kit: LanternfallKit, scripts: ScriptLi
     place('Stone Lantern', shrine, Math.cos(a) * 28, SHRINE_Z + 40 + Math.sin(a) * 28, (-a * 180) / Math.PI);
   }
 
-  // ---- grass: one Foliage over the ground's chunks, scattering the kit's tuft (an inactive child) on the valley floor and
+  // ---- grass: one Foliage over the terrain, scattering the kit's tuft (an inactive child) on the valley floor and
   // the terraces, clear of the river and off the steep hillside
   const tuft = ground.add(kit.part('Grass Tuft'));
   tuft.castShadows = false;
@@ -173,7 +185,10 @@ export function benchmarkPath(): [Vec3, Vec3][] {
     [onGround(-660, r(-660, -30), 10), onGround(-560, r(-560, 0), 2)],
     [onGround(-520, r(-520, -24), 8), onGround(-420, r(-420, 0), 2)],
     [onGround(-380, r(-380, -22), 8), onGround(-280, r(-280, 0), 2)],
-    [onGround(-240, r(-240, -26), 10), onGround(-140, r(-140, -40), 4)],
+    [onGround(-250, r(-250, -30), 6), onGround(-140, r(-140, -40), 3)],
+    // Low over the valley floor, through the grass.
+    [onGround(-215, r(-215, -45), 3.5), onGround(-120, r(-120, -50), 1.5)],
+    [onGround(-180, r(-180, -55), 3), onGround(-90, r(-90, -80), 1.5)],
     [onGround(-150, r(-150, -150), 18), onGround(-60, r(-60, -260), 6)],
     [onGround(-20, r(-20, -300), 30), onGround(0, r(0, 60), 10)],
     [onGround(10, r(10, -120), 35), onGround(0, r(0, 140), 20)],

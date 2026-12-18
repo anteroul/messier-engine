@@ -14,7 +14,9 @@ import { sceneManager, type SceneSource } from '@root/src/engine/sceneManager.ts
 import type { Engine } from '@root/src/engine/engine.ts';
 import { vec3 } from '@root/src/engine/math.ts';
 import { Foliage, FOLIAGE_INSTANCE_FLOATS } from '@root/src/engine/foliage.ts';
-import { WATER_LEVEL, groundHeight } from '@root/src/lanternfall/valley.ts';
+import { SHRINE_Z, WATER_LEVEL, groundHeight, riverZ } from '@root/src/lanternfall/valley.ts';
+import { Terrain } from '@root/src/engine/terrain.ts';
+import { initPhysics } from '@root/src/engine/physics.ts';
 import { buildLanternfallProject } from '@root/src/lanternfall/index.ts';
 
 // The Lanternfall example project (the greybox: a night valley sized past today's renderer limits, and the benchmark
@@ -29,9 +31,11 @@ const readModelFile = async (uri: string) => {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 };
 
+// The valley's ground is a terrain with a collider: Rapier must be loaded before its scene steps.
+await initPhysics();
 const built = await buildLanternfallProject(readModelFile);
 eq('scenes, in build order', built.buildScenes().map((s) => s.name), ['Valley', 'Benchmark']);
-eq('assets: the kit and the prefabs', built.assets.map((a) => a.path).sort(), ['models/lanternfall.glb', 'prefabs/Lantern.prefab', 'prefabs/Stone Lantern.prefab']);
+eq('assets: the kit and the prefabs', built.assets.map((a) => a.path).sort(), ['models/lanternfall.glb', 'prefabs/Lantern.prefab', 'prefabs/Stone Lantern.prefab', 'terrain/Valley.terrain']);
 
 // ---- as a project folder: it opens like any project, and its scripts type-check against the script types
 const types = spawnSync(process.execPath, [`${root}/scripts/messier-types.mjs`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
@@ -81,9 +85,16 @@ const offGround = [...lanterns.children.flatMap((c) => c.children)].filter((o) =
   return Math.abs(y - groundHeight(x, z)) > 1e-3;
 });
 eq('lanterns stand on the ground mesh', offGround.length, 0);
-const chunks = valley.findByName('Ground')!.children.filter((c) => c.activeSelf);
-eq('the ground: 12 × 8 chunks from the kit', chunks.length, 96);
-check('…that are meshes from lanternfall.glb', chunks.every((c) => c.mesh?.ref && 'asset' in c.mesh.ref), JSON.stringify(chunks[0].mesh?.ref));
+const terrain = valley.findByName('Ground')!.getComponent(Terrain)!;
+check('the ground is a terrain from its asset, with the valley\'s four layers and a collider', terrain.data?.resolution === 256 && terrain.data.ref && 'asset' in terrain.data.ref &&
+  terrain.layers.map((l) => l.name).join() === 'Grass,Terraces,Rock,Shrine Stone' && valley.findByName('Ground')!.rigidBody?.shape === 'terrain');
+const weightOf = (x: number, z: number, layer: number) => {
+  const d = terrain.data!, n = d.resolution, cell = terrain.size / n;
+  const i = Math.round((x + terrain.size / 2) / cell), j = Math.round((z + terrain.size / 2) / cell);
+  return d.splat![(j * (n + 1) + i) * 4 + layer];
+};
+check('its layers are painted by rule: grass by the river, mud on the terraces, stone at the shrine', weightOf(0, riverZ(0) - 30, 0) > 200 && weightOf(-200, riverZ(-200) - 200, 1) > 200 && weightOf(0, SHRINE_Z + 40, 3) > 200,
+  JSON.stringify([weightOf(0, riverZ(0) - 30, 0), weightOf(-200, riverZ(-200) - 200, 1), weightOf(0, SHRINE_Z + 40, 3)]));
 const moon = valley.query(Light).filter((l) => l.type === 'directional');
 check('the moon is the shadow-casting directional light', moon.length === 1 && moon[0].castShadows);
 

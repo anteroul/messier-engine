@@ -1,29 +1,25 @@
-// The shape of Lanternfall's valley: a seeded heightfield on a regular grid, shared by the kit generator
-// (scripts/generate-lanternfall-glb.mjs, which turns it into the ground chunks of lanternfall.glb) and the scene
-// builder (which stands lanterns and grass on it). Plain math, no engine imports, so both can run it.
+import { TERRAIN_LAYERS, Terrain, TerrainData } from '../engine/terrain';
+
+// The shape of Lanternfall's valley: a seeded heightfield turned into a terrain (TERRAIN_RESOLUTION cells over
+// TERRAIN_SIZE meters, centered on the origin) with its splat layers painted by rule: grass, the terraces' mud, rock on
+// steep ground, the shrine's stone. The builder stands lanterns on it with `groundHeight()`, which reads the terrain as it
+// draws, so they sit on the drawn surface.
 //
 // The valley runs along X. A river winds down its middle at y ≈ −2; north of it (+Z) the hillside climbs about 300 m
-// to the shrine ridge, south of it (−Z) rice terraces step up the other side. Heights are sampled at the grid's
-// points, and `groundHeight()` interpolates them the way the ground mesh's triangles do, so what stands on it sits on
-// the drawn surface.
+// to the shrine ridge, south of it (−Z) rice terraces step up the other side.
 
-/** Grid spacing, in meters. */
-export const CELL = 8;
-/** Cells per ground chunk, each way: a chunk is CHUNK × CELL = 128 m square. */
-export const CHUNK = 16;
-/** Chunks along X and Z. */
-export const CHUNKS_X = 12;
-export const CHUNKS_Z = 8;
-/** The valley's half sizes: it covers −HALF_X … HALF_X by −HALF_Z … HALF_Z. */
-export const HALF_X = (CHUNKS_X * CHUNK * CELL) / 2;
-export const HALF_Z = (CHUNKS_Z * CHUNK * CELL) / 2;
-/** Grid points along X and Z. */
-export const POINTS_X = CHUNKS_X * CHUNK + 1;
-export const POINTS_Z = CHUNKS_Z * CHUNK + 1;
+/** The valley's half sizes: where its lanterns and the flight go, −HALF_X … HALF_X by −HALF_Z … HALF_Z. */
+export const HALF_X = 768;
+export const HALF_Z = 512;
+/** The terrain: square, a little past the valley's ends. */
+export const TERRAIN_SIZE = 1536;
+export const TERRAIN_RESOLUTION = 256;
 /** The river's water surface. */
 export const WATER_LEVEL = -1;
-/** Where the shrine's plateau starts (z) and its height. */
+/** Where the shrine's plateau starts (z). */
 export const SHRINE_Z = 400;
+/** The splat layers, in order. */
+export const LAYERS = ['Grass', 'Terraces', 'Rock', 'Shrine Stone'] as const;
 
 /** The river's center line: its z at `x`. */
 export function riverZ(x: number): number {
@@ -77,56 +73,45 @@ export function fieldHeight(x: number, z: number): number {
   return channel + slope + (steps - slope) * blend + rough * (1 - blend * 0.8) * smoothstep(20, 60, -d);
 }
 
-let grid: Float32Array | null = null;
+let valley: TerrainData | null = null;
 
-/** The heights at the grid's points, row by row along X (index `iz * POINTS_X + ix`). */
-export function gridHeights(): Float32Array {
-  if (grid) return grid;
-  grid = new Float32Array(POINTS_X * POINTS_Z);
-  for (let iz = 0; iz < POINTS_Z; iz++) {
-    for (let ix = 0; ix < POINTS_X; ix++) grid[iz * POINTS_X + ix] = fieldHeight(ix * CELL - HALF_X, iz * CELL - HALF_Z);
+/** The valley as terrain data: heights from fieldHeight() at the grid's points, and the layers' weights by rule. */
+export function valleyTerrain(): TerrainData {
+  if (valley) return valley;
+  const n = TERRAIN_RESOLUTION, cell = TERRAIN_SIZE / n, half = TERRAIN_SIZE / 2;
+  const d = new TerrainData('Valley', n);
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) d.heights[j * (n + 1) + i] = fieldHeight(-half + i * cell, -half + j * cell);
+  const w = d.splatWeights();
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const x = -half + i * cell, z = -half + j * cell;
+      // Slope from the neighbouring points: 0 level, 1 at 45°.
+      const sx = (d.at(i + 1, j) - d.at(i - 1, j)) / (2 * cell), sz = (d.at(i, j + 1) - d.at(i, j - 1)) / (2 * cell);
+      const slope = Math.hypot(sx, sz);
+      const rock = smoothstep(0.45, 0.8, slope);
+      const stone = (1 - smoothstep(60, 90, Math.abs(x))) * smoothstep(SHRINE_Z - 10, SHRINE_Z + 10, z);
+      const terrace = onTerraces(x, z) && z < riverZ(x) - 40 ? 1 : 0;
+      const weights = [1, terrace, rock, stone];
+      // Later layers cover earlier ones.
+      for (let k = 1; k < TERRAIN_LAYERS; k++) for (let m = 0; m < k; m++) weights[m] *= 1 - weights[k];
+      const sum = weights.reduce((a, b) => a + b, 0) || 1;
+      const o = (j * (n + 1) + i) * TERRAIN_LAYERS;
+      let left = 255;
+      for (let k = 0; k < TERRAIN_LAYERS; k++) {
+        const v = k === TERRAIN_LAYERS - 1 ? left : Math.round((weights[k] / sum) * 255);
+        w[o + k] = Math.min(left, v);
+        left -= w[o + k];
+      }
+    }
   }
-  return grid;
+  valley = d;
+  return d;
 }
 
-/**
- * The ground's height at (x, z) as the ground mesh draws it: each cell is split into two triangles along the diagonal
- * from its (−x, −z) corner to its (+x, +z) corner, as `groundChunk()` triangulates.
- */
+let reader: Terrain | null = null;
+
+/** The ground's height at (x, z), as the terrain's full-detail triangles have it. */
 export function groundHeight(x: number, z: number): number {
-  const h = gridHeights();
-  const fx = Math.min(POINTS_X - 1.0001, Math.max(0, (x + HALF_X) / CELL));
-  const fz = Math.min(POINTS_Z - 1.0001, Math.max(0, (z + HALF_Z) / CELL));
-  const ix = Math.floor(fx), iz = Math.floor(fz);
-  const tx = fx - ix, tz = fz - iz;
-  const at = (dx: number, dz: number) => h[(iz + dz) * POINTS_X + ix + dx];
-  const h00 = at(0, 0), h11 = at(1, 1);
-  return tx >= tz ? h00 + (at(1, 0) - h00) * tx + (h11 - at(1, 0)) * tz : h00 + (at(0, 1) - h00) * tz + (h11 - at(0, 1)) * tx;
-}
-
-/** A ground chunk's geometry, in world coordinates: positions, normals (from the field's slope), uvs, indices. */
-export function groundChunk(cx: number, cz: number): { positions: number[]; normals: number[]; uvs: number[]; indices: number[] } {
-  const h = gridHeights();
-  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
-  const height = (ix: number, iz: number) => h[Math.min(POINTS_Z - 1, Math.max(0, iz)) * POINTS_X + Math.min(POINTS_X - 1, Math.max(0, ix))];
-  for (let j = 0; j <= CHUNK; j++) {
-    for (let i = 0; i <= CHUNK; i++) {
-      const ix = cx * CHUNK + i, iz = cz * CHUNK + j;
-      positions.push(ix * CELL - HALF_X, height(ix, iz), iz * CELL - HALF_Z);
-      // Central differences across chunk borders too, so neighbouring chunks shade seamlessly.
-      const nx = height(ix - 1, iz) - height(ix + 1, iz), nz = height(ix, iz - 1) - height(ix, iz + 1), ny = 2 * CELL;
-      const l = Math.hypot(nx, ny, nz);
-      normals.push(nx / l, ny / l, nz / l);
-      uvs.push(ix / 4, iz / 4);
-    }
-  }
-  const row = CHUNK + 1;
-  for (let j = 0; j < CHUNK; j++) {
-    for (let i = 0; i < CHUNK; i++) {
-      const a = j * row + i, b = a + 1, c = a + row, d = c + 1;
-      // Counterclockwise seen from above (+Y), split along a–d as groundHeight() assumes.
-      indices.push(a, d, b, a, c, d);
-    }
-  }
-  return { positions, normals, uvs, indices };
+  reader ??= new Terrain({ data: valleyTerrain(), size: TERRAIN_SIZE });
+  return reader.heightAt(x, z);
 }
