@@ -1815,6 +1815,24 @@ export class InspectorPanel {
     const shadows = checkboxRow('Cast shadows', () => f.castShadows, this.undoable(f, FOLIAGE_FIELDS, 'foliage cast shadows', (v) => (f.castShadows = v)));
     s.body.append(shadows.row);
     this.add(shadows.binding);
+    // Painting where it grows: the density mask.
+    const painting = ed.foliagePaint === f;
+    const paintRow = row(
+      'Mask',
+      button(painting ? 'Stop painting' : '🖌 Paint', () => ed.setFoliagePaint(painting ? null : f), painting ? 'btn btn-small active' : 'btn btn-small'),
+      ...(f.mask ? [button('Clear', () => ed.clearFoliageMask(f), 'btn btn-small')] : []),
+    );
+    paintRow.title = 'Paint where copies grow: drag over the surface in the viewport';
+    s.body.append(paintRow);
+    if (painting) {
+      const brush = ed.paintBrush;
+      const size = numberRow('Brush size', () => brush.radius, (v) => (brush.radius = Math.max(0.1, v)), { step: 0.5, min: 0.1 });
+      const strength = numberRow('Strength', () => brush.strength, (v) => (brush.strength = Math.min(1, Math.max(0, v))), { step: 0.05, min: 0, max: 1 });
+      const erase = checkboxRow('Erase', () => brush.erase, (v) => (brush.erase = v));
+      s.body.append(size.row, strength.row, erase.row);
+      this.add(size.binding, strength.binding, erase.binding);
+      s.body.append(el('p', { class: 'hint', text: 'Drag over the surface to paint copies in (or, with Erase, out). Alt orbits, Shift pans, Esc stops.' }));
+    }
     const look = f.look();
     const status = !f.source
       ? 'Pick the object whose mesh and material to scatter (an inactive child works).'

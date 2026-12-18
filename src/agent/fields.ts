@@ -320,6 +320,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       f('windDirection', 'number', 'Degrees about the vertical: 0 blows toward +X, 90 toward -Z'),
       f('lodSource', 'string', "Path to an object with a simpler mesh drawn instead past lodDistance ('' for none)"),
       f('lodDistance', 'number', 'Distance from the camera past which copies draw the LOD mesh', positive),
+      f('mask', 'string', "Where copies grow, painted in the editor's Foliage inspector (encoded); '' grows them everywhere"),
+      f('maskArea', 'numbers', 'The mask\'s world rectangle: min x, min z, max x, max z'),
     ],
     get: (o) => o.getComponent(Foliage),
     create: () => new Foliage(),

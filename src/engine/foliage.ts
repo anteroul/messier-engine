@@ -20,11 +20,14 @@ import type { Mesh } from './mesh';
 /** Settings saved with a scene. Keep in sync with clone(). */
 export const FOLIAGE_FIELDS = [
   'source', 'density', 'seed', 'scaleMin', 'scaleMax', 'alignToNormal', 'maxSlope', 'minHeight', 'maxHeight', 'fadeStart', 'fadeEnd', 'castShadows',
-  'windStrength', 'windSpeed', 'windDirection', 'lodSource', 'lodDistance',
+  'windStrength', 'windSpeed', 'windDirection', 'lodSource', 'lodDistance', 'mask', 'maskArea',
 ] as const;
 
+/** Cells along each side of a density mask made by painting. */
+export const MASK_SIZE = 256;
+
 /** The settings that decide where instances go (the rest, fade, shadows and wind, apply when they're drawn). */
-const SCATTER_FIELDS = ['source', 'lodSource', 'density', 'seed', 'scaleMin', 'scaleMax', 'alignToNormal', 'maxSlope', 'minHeight', 'maxHeight'] as const;
+const SCATTER_FIELDS = ['source', 'lodSource', 'maskArea', 'density', 'seed', 'scaleMin', 'scaleMax', 'alignToNormal', 'maxSlope', 'minHeight', 'maxHeight'] as const;
 
 /** Floats per instance: world position, scale, then the rotation quaternion. */
 export const FOLIAGE_INSTANCE_FLOATS = 8;
@@ -84,6 +87,17 @@ export class Foliage extends Component {
   lodSource = '';
   /** Meters from the camera past which copies draw the LOD mesh, in every view (shadows switch with the camera's). */
   lodDistance = 40;
+  /**
+   * Where copies grow, painted in the editor: a square grid of density factors (0…255) over `maskArea`, encoded by
+   * encodeMask(). Empty: everywhere. Outside the area the mask's edge cells apply.
+   */
+  mask = '';
+  /** The mask's world rectangle: min x, min z, max x, max z. */
+  maskArea = [0, 0, 0, 0];
+
+  private _maskSource = '';
+  private _maskGrid: MaskGrid | null = null;
+  private _maskVersion = 0;
 
   private _scatter: FoliageInstances | null = null;
 
@@ -126,7 +140,8 @@ export class Foliage extends Component {
   instances(): FoliageInstances {
     const surface = this.surface();
     const look = this.look();
-    let key = SCATTER_FIELDS.map((f) => this[f]).join(',') + `|${look ? meshId(look.mesh) : 0}`;
+    const mask = this.maskGrid();
+    let key = SCATTER_FIELDS.map((f) => this[f]).join(',') + `|${look ? meshId(look.mesh) : 0}|${mask ? this._maskVersion : 0}`;
     for (const r of surface) {
       r.transform.worldMatrix; // brings the version up to date
       key += `|${objectId(r)}:${meshId(r.mesh!)}:${r.transform._worldVersion}`;
@@ -135,12 +150,156 @@ export class Foliage extends Component {
     return this._scatter;
   }
 
+  /** The decoded mask, or null when there's none (or it doesn't decode). Decoded again when `mask` changes. */
+  maskGrid(): MaskGrid | null {
+    if (this.mask !== this._maskSource) {
+      this._maskSource = this.mask;
+      this._maskGrid = this.mask ? decodeMask(this.mask) : null;
+      this._maskVersion++;
+    }
+    return this._maskGrid;
+  }
+
+  /** The density factor at world (x, z): 0…1, bilinear between cells; 1 without a mask. */
+  maskAt(x: number, z: number): number {
+    const grid = this.maskGrid();
+    return grid ? sampleMask(grid, this.maskArea, x, z) : 1;
+  }
+
+  /**
+   * Paints the mask with a soft round brush: toward full density (or, with `erase`, none) by up to `strength` (0…1)
+   * at the center, fading to nothing at `radius` meters. Without a mask yet, makes one full everywhere over the
+   * surface's bounds first.
+   */
+  paint(x: number, z: number, radius: number, strength: number, erase: boolean): void {
+    let grid = this.maskGrid();
+    if (!grid) {
+      this.maskArea = surfaceArea(this.surface());
+      grid = { size: MASK_SIZE, cells: new Uint8Array(MASK_SIZE * MASK_SIZE).fill(255) };
+    }
+    const [x0, z0, x1, z1] = this.maskArea;
+    const n = grid.size;
+    const cw = (x1 - x0) / n, ch = (z1 - z0) / n;
+    if (!(cw > 0 && ch > 0)) return;
+    const target = erase ? 0 : 255;
+    const ia = Math.max(0, Math.floor((x - radius - x0) / cw)), ib = Math.min(n - 1, Math.ceil((x + radius - x0) / cw));
+    const ja = Math.max(0, Math.floor((z - radius - z0) / ch)), jb = Math.min(n - 1, Math.ceil((z + radius - z0) / ch));
+    let changed = false;
+    for (let j = ja; j <= jb; j++) {
+      for (let i = ia; i <= ib; i++) {
+        const d = Math.hypot(x0 + (i + 0.5) * cw - x, z0 + (j + 0.5) * ch - z) / Math.max(radius, 1e-6);
+        if (d >= 1) continue;
+        const k = Math.min(1, Math.max(0, strength)) * (1 - d * d) * (1 - d * d);
+        const c = j * n + i, v = grid.cells[c];
+        const next = Math.round(v + (target - v) * k);
+        if (next !== v) {
+          grid.cells[c] = next;
+          changed = true;
+        }
+      }
+    }
+    if (!changed && this.mask) return;
+    this.mask = this._maskSource = encodeMask(grid);
+    this._maskGrid = grid;
+    this._maskVersion++;
+  }
+
   clone(): Foliage {
     const f = new Foliage();
     for (const k of FOLIAGE_FIELDS) (f as unknown as Record<string, unknown>)[k] = this[k];
+    f.maskArea = [...this.maskArea];
     f.enabled = this.enabled;
     return f;
   }
+}
+
+/** A density mask: `size` × `size` factors (0…255), row by row along x, rows along z. */
+export interface MaskGrid {
+  size: number;
+  cells: Uint8Array;
+}
+
+/**
+ * A mask as text: its size, then its cells run-length encoded (a value byte and a varint run each) in base64, as in
+ * "256:…". Painted masks are mostly long runs, so they stay small in a scene file.
+ */
+export function encodeMask(grid: MaskGrid): string {
+  const out: number[] = [];
+  const c = grid.cells;
+  for (let i = 0; i < c.length; ) {
+    let run = 1;
+    while (i + run < c.length && c[i + run] === c[i]) run++;
+    out.push(c[i]);
+    for (let r = run; ; r >>>= 7) {
+      if (r < 128) {
+        out.push(r);
+        break;
+      }
+      out.push((r & 127) | 128);
+    }
+    i += run;
+  }
+  let binary = '';
+  for (let i = 0; i < out.length; i += 4096) binary += String.fromCharCode(...out.slice(i, i + 4096));
+  return `${grid.size}:${btoa(binary)}`;
+}
+
+/** encodeMask()'s inverse, or null for text that isn't a whole mask. */
+export function decodeMask(text: string): MaskGrid | null {
+  const colon = text.indexOf(':');
+  const size = Number(text.slice(0, colon));
+  if (colon < 0 || !Number.isInteger(size) || size < 1 || size > 4096) return null;
+  let binary: string;
+  try {
+    binary = atob(text.slice(colon + 1));
+  } catch {
+    return null;
+  }
+  const cells = new Uint8Array(size * size);
+  let at = 0;
+  for (let i = 0; i < binary.length && at <= cells.length; ) {
+    const value = binary.charCodeAt(i++);
+    let run = 0;
+    for (let shift = 0; i < binary.length; shift += 7) {
+      const b = binary.charCodeAt(i++);
+      run |= (b & 127) << shift;
+      if (b < 128) break;
+    }
+    if (at + run > cells.length) return null;
+    cells.fill(value, at, at + run);
+    at += run;
+  }
+  return at === cells.length ? { size, cells } : null;
+}
+
+/** The mask's factor (0…1) at world (x, z) over `area` [min x, min z, max x, max z]: bilinear, edges clamped. */
+export function sampleMask(grid: MaskGrid, area: readonly number[], x: number, z: number): number {
+  const n = grid.size;
+  const fx = Math.min(n - 1, Math.max(0, ((x - area[0]) / (area[2] - area[0] || 1)) * n - 0.5));
+  const fz = Math.min(n - 1, Math.max(0, ((z - area[1]) / (area[3] - area[1] || 1)) * n - 0.5));
+  const i = Math.min(n - 2, Math.floor(fx)), j = Math.min(n - 2, Math.floor(fz));
+  if (n === 1) return grid.cells[0] / 255;
+  const tx = fx - i, tz = fz - j, c = grid.cells;
+  const a = c[j * n + i] + (c[j * n + i + 1] - c[j * n + i]) * tx;
+  const b = c[(j + 1) * n + i] + (c[(j + 1) * n + i + 1] - c[(j + 1) * n + i]) * tx;
+  return (a + (b - a) * tz) / 255;
+}
+
+/** The world x/z rectangle the renderers' bounds cover. */
+function surfaceArea(surface: readonly MeshRenderer[]): number[] {
+  const area = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of surface) {
+    const w = r.transform.worldMatrix, lo = r.mesh!.boundsMin, hi = r.mesh!.boundsMax;
+    for (let k = 0; k < 8; k++) {
+      const p = [k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]];
+      const x = w[0] * p[0] + w[4] * p[1] + w[8] * p[2] + w[12], z = w[2] * p[0] + w[6] * p[1] + w[10] * p[2] + w[14];
+      area[0] = Math.min(area[0], x);
+      area[1] = Math.min(area[1], z);
+      area[2] = Math.max(area[2], x);
+      area[3] = Math.max(area[3], z);
+    }
+  }
+  return Number.isFinite(area[0]) ? area : [0, 0, 0, 0];
 }
 
 /** A deterministic hash of two integers to an unsigned 32-bit integer. */
@@ -185,6 +344,7 @@ export function scatterFoliage(f: Foliage, surface: readonly MeshRenderer[]): Om
   const minUp = Math.cos((Math.min(90, Math.max(0, f.maxSlope)) * Math.PI) / 180);
   const lo = Math.min(f.scaleMin, f.scaleMax), hi = Math.max(f.scaleMin, f.scaleMax);
   const density = Math.max(0, f.density);
+  const mask = f.maskGrid();
   const p0 = [0, 0, 0], p1 = [0, 0, 0], p2 = [0, 0, 0], n0 = [0, 0, 0], n1 = [0, 0, 0], n2 = [0, 0, 0];
   surface.forEach((r, ri) => {
     if (capped || density === 0) return;
@@ -211,7 +371,8 @@ export function scatterFoliage(f: Foliage, surface: readonly MeshRenderer[]): Om
       const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
       const area = Math.hypot(cx, cy, cz) / 2;
       const expected = area * density;
-      const random = generator(hash2(hash2(f.seed, ri), t / 3));
+      const triangleSeed = hash2(hash2(f.seed, ri), t / 3);
+      const random = generator(triangleSeed);
       const n = Math.floor(expected) + (random() < expected - Math.floor(expected) ? 1 : 0);
       if (n === 0) continue;
       normal(idx[t], n0);
@@ -232,6 +393,9 @@ export function scatterFoliage(f: Foliage, surface: readonly MeshRenderer[]): Om
         const nl = Math.hypot(nx, ny, nz) || 1;
         nx /= nl; ny /= nl; nz /= nl;
         if (ny < minUp || py < f.minHeight || py > f.maxHeight) continue;
+        // The mask thins copies out where it's painted down, by a number of the copy's own (not the generator's, so
+        // copies where the mask is full stay exactly where they were without it).
+        if (mask && hash2(triangleSeed ^ 0x6a09e667, k) / 4294967296 >= sampleMask(mask, f.maskArea, px, pz)) continue;
         if (count === MAX_FOLIAGE_INSTANCES) {
           capped = true;
           break;
