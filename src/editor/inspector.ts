@@ -128,6 +128,8 @@ import {
   WATER_FIELDS,
   FOLIAGE_FIELDS,
   Foliage,
+  TERRAIN_FIELDS,
+  Terrain,
 } from '../engine';
 import type { Command } from './history';
 import {
@@ -750,8 +752,10 @@ export class InspectorPanel {
     if (character) out.push(this.buildCharacter(obj, character));
     const water = obj.getComponent(WaterVolume);
     const foliage = obj.getComponent(Foliage);
+    const terrain = obj.getComponent(Terrain);
     if (water) out.push(this.buildWater(obj, water));
     if (foliage) out.push(this.buildFoliage(obj, foliage));
+    if (terrain) out.push(this.buildTerrain(obj, terrain));
     const particles = obj.getComponent(ParticleSystem);
     if (particles) out.push(this.buildParticles(obj, particles));
     const surface = obj.getComponent(NavMeshSurface);
@@ -1761,6 +1765,26 @@ export class InspectorPanel {
     s.body.append(center.row, size.row, density.row, linDrag.row, angDrag.row, flow.row);
     this.add(center.bindings, size.bindings, density.binding, linDrag.binding, angDrag.binding, flow.bindings);
     s.body.append(el('p', { class: 'hint', text: 'Dynamic bodies in the box float or sink by their mass for their size, slowed by drag and carried by the flow. The surface is the top of the box.' }));
+    return s.root;
+  }
+
+  private buildTerrain(obj: GameObject, t: Terrain): HTMLElement {
+    const ed = this.editor;
+    const s = section('Terrain', button('✕', () => ed.removeTerrain(obj), 'btn btn-small'));
+    const size = numberRow('Size', () => t.size, this.undoable(t, TERRAIN_FIELDS, 'terrain size', (v) => (t.size = Math.max(0.01, v))), { step: 1, min: 0.01 });
+    size.row.title = 'Width and depth in meters, centered on the object';
+    const tile = numberRow('Texture scale', () => t.textureScale, this.undoable(t, TERRAIN_FIELDS, 'terrain texture scale', (v) => (t.textureScale = Math.max(0.01, v))), { step: 0.5, min: 0.01 });
+    tile.row.title = 'Meters per repeat of the material\'s textures';
+    s.body.append(size.row, tile.row);
+    this.add(size.binding, tile.binding);
+    const d = t.data;
+    const info = d
+      ? (() => {
+          const [lo, hi] = d.range();
+          return `${d.name}: ${d.resolution} × ${d.resolution} cells of ${(t.size / d.resolution).toFixed(2)} m, heights ${lo.toFixed(1)} to ${hi.toFixed(1)} m.`;
+        })()
+      : 'No heights: give it a .terrain asset (＋ Add → Terrain makes one).';
+    s.body.append(el('p', { class: 'hint', text: `${info}${obj.rigidBody?.shape === 'terrain' ? '' : ' A static Rigid Body with the terrain shape makes it solid.'}` }));
     return s.root;
   }
 

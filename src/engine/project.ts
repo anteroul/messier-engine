@@ -8,6 +8,7 @@ import { bytesResolver, isAudioFile, isImageFile, loadAudioClip, loadImageTextur
 import { AudioClip, type ClipRef } from './audioClip';
 import { applySceneData, collectAssetIds, instantiatePrefab, sceneAssetIds, tagAssetResources, upgradeSceneData, type SceneData, type SceneResources } from './serialize';
 import { isAnimFile, readAnimationClip } from './animFile';
+import { decodeTerrain, isTerrainFile, type TerrainData } from './terrain';
 import { isPrefabFile, readPrefab, type PrefabData } from './prefab';
 import { isObject } from './data';
 import { copyAction, inputSettingsJSON, readInputSettings, type InputSettings } from './inputActions';
@@ -348,6 +349,7 @@ interface LoadedResources {
   meshes: Mesh[];
   textures: Texture[];
   animations: AnimationClip[];
+  terrains?: TerrainData[];
   /** A model asset's loaded hierarchy (null for images). */
   model: GameObject | null;
 }
@@ -404,6 +406,10 @@ export class ProjectResources implements SceneResources, PrefabSource {
         const texture = await loadImageTexture(main.name, main.bytes.slice().buffer);
         texture.ref = { asset: assetId, index: 0 };
         this.assets.set(assetId, { meshes: [], textures: [texture], animations: [], model: null });
+      } else if (isTerrainFile(main.name)) {
+        const data = decodeTerrain(main.bytes, asset.name);
+        data.ref = { asset: assetId, index: 0 };
+        this.assets.set(assetId, { meshes: [], textures: [], animations: [], terrains: [data], model: null });
       } else if (isAnimFile(main.name)) {
         const clip = readAnimationClip(main.bytes, asset.name, (w) => warnings.push(w));
         clip.ref = { asset: assetId, index: 0 };
@@ -459,7 +465,7 @@ export class ProjectResources implements SceneResources, PrefabSource {
   }
 
   /** Makes meshes, textures and animations of an asset imported in this session resolvable without reloading it. */
-  register(assetId: string, resources: { meshes: Mesh[]; textures: Texture[]; animations?: AnimationClip[] }, model: GameObject | null = null): void {
+  register(assetId: string, resources: { meshes: Mesh[]; textures: Texture[]; animations?: AnimationClip[]; terrains?: TerrainData[] }, model: GameObject | null = null): void {
     this.assets.set(assetId, { animations: [], ...resources, model });
   }
 
@@ -487,6 +493,10 @@ export class ProjectResources implements SceneResources, PrefabSource {
 
   texture(ref: ResourceRef): Texture | null {
     return 'asset' in ref ? (this.assets.get(ref.asset)?.textures[ref.index] ?? null) : null;
+  }
+
+  terrain(ref: ResourceRef): TerrainData | null {
+    return 'asset' in ref ? (this.assets.get(ref.asset)?.terrains?.[ref.index] ?? null) : null;
   }
 
   animation(ref: ResourceRef): AnimationClip | null {

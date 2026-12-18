@@ -21,6 +21,7 @@ import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
 import { PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from './particles';
 import { FOLIAGE_FIELDS, Foliage } from './foliage';
+import { TERRAIN_FIELDS, Terrain, type TerrainData } from './terrain';
 import { STREAMER_FIELDS, SceneStreamer } from './streaming';
 import {
   NAV_AGENT_FIELDS, NAV_GEOMETRIES, NAV_INCLUDES, NAV_OBSTACLE_FIELDS, NAV_OBSTACLE_SHAPES, NAV_SURFACE_FIELDS, NavMeshAgent, NavMeshObstacle, NavMeshSurface,
@@ -83,6 +84,8 @@ export interface ObjectData {
   particles?: Json;
   /** Foliage settings (FOLIAGE_FIELDS); what it scatters is its source object's mesh and material. */
   foliage?: Json;
+  /** Terrain settings (TERRAIN_FIELDS) and `data`, a ref to its `.terrain` asset. */
+  terrain?: Json;
   /** UI widgets (gameUI.ts) and the layout of an object's 2D children; widgets' images are refs. */
   button?: Json;
   toggle?: Json;
@@ -132,6 +135,8 @@ export interface SceneResources {
   clip?(ref: ClipRef): AudioClip | null;
   /** Animation clips; without it, animators load without their clips (with a warning). */
   animation?(ref: ResourceRef): AnimationClip | null;
+  /** Terrain heights; without it, terrains load without their data (with a warning). */
+  terrain?(ref: ResourceRef): TerrainData | null;
 }
 
 export function isClipRef(v: unknown): v is ClipRef {
@@ -440,6 +445,12 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (water) d.waterVolume = pickData(water, WATER_FIELDS);
   const foliage = o.getComponent(Foliage);
   if (foliage) d.foliage = pickData(foliage, FOLIAGE_FIELDS);
+  const terrain = o.getComponent(Terrain);
+  if (terrain) {
+    d.terrain = pickData(terrain, TERRAIN_FIELDS);
+    if (terrain.data?.ref) d.terrain.data = copyRef(terrain.data.ref);
+    else if (terrain.data) warnings.push(`${o.name}: terrain "${terrain.data.name}" was created at runtime and can't be saved`);
+  }
   const particles = o.getComponent(ParticleSystem);
   if (particles) {
     d.particles = pickData(particles, PARTICLE_FIELDS);
@@ -640,6 +651,15 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   if (isObject(d.characterController)) o.attachComponent(assignKnown(new CharacterController(), d.characterController, CHARACTER_FIELDS));
   if (isObject(d.waterVolume)) o.attachComponent(assignKnown(new WaterVolume(), d.waterVolume, WATER_FIELDS));
   if (isObject(d.foliage)) o.attachComponent(assignKnown(new Foliage(), d.foliage, FOLIAGE_FIELDS));
+  if (isObject(d.terrain)) {
+    const t = assignKnown(new Terrain(), d.terrain, TERRAIN_FIELDS);
+    const ref = d.terrain.data;
+    if (ref !== undefined) {
+      t.data = isResourceRef(ref) ? (res.terrain?.(ref) ?? null) : null;
+      if (!t.data) warnings.push(`${o.name}: terrain data not found`);
+    }
+    o.attachComponent(t);
+  }
   if (isObject(d.particles)) {
     const ps = assignKnown(new ParticleSystem(), d.particles, PARTICLE_FIELDS);
     if (!PARTICLE_SHAPES.includes(ps.shape)) ps.shape = 'cone';

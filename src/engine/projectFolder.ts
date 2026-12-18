@@ -1,6 +1,7 @@
 import { Project, ProjectResources, type Asset, type ProjectScene } from './project';
 import { tagAssetResources, upgradeSceneData, type SceneData } from './serialize';
 import { isAnimFile } from './animFile';
+import { isTerrainFile } from './terrain';
 import { isPrefabFile } from './prefab';
 import { isObject } from './data';
 import { copyAction, inputSettingsJSON, readInputSettings } from './inputActions';
@@ -41,7 +42,7 @@ export interface FolderIO {
   stat(path: string): Promise<{ size: number; modified: number } | null>;
 }
 
-export type AssetKind = 'model' | 'image' | 'sound' | 'prefab' | 'animation' | 'other';
+export type AssetKind = 'model' | 'image' | 'sound' | 'prefab' | 'animation' | 'terrain' | 'other';
 
 export function assetKind(path: string): AssetKind {
   const ext = extension(path);
@@ -50,6 +51,7 @@ export function assetKind(path: string): AssetKind {
   if (isAudioFile(path)) return 'sound';
   if (isPrefabFile(path)) return 'prefab';
   if (isAnimFile(path)) return 'animation';
+  if (isTerrainFile(path)) return 'terrain';
   return 'other';
 }
 
