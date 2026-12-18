@@ -20,6 +20,7 @@ import { JOINT_FIELDS, JOINT_TYPES, Joint } from './joint';
 import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
 import { PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from './particles';
+import { FOLIAGE_FIELDS, Foliage } from './foliage';
 import { STREAMER_FIELDS, SceneStreamer } from './streaming';
 import {
   NAV_AGENT_FIELDS, NAV_GEOMETRIES, NAV_INCLUDES, NAV_OBSTACLE_FIELDS, NAV_OBSTACLE_SHAPES, NAV_SURFACE_FIELDS, NavMeshAgent, NavMeshObstacle, NavMeshSurface,
@@ -80,6 +81,8 @@ export interface ObjectData {
   waterVolume?: Json;
   /** ParticleSystem fields plus `texture` (a ref to an image asset). */
   particles?: Json;
+  /** Foliage settings (FOLIAGE_FIELDS); what it scatters is its source object's mesh and material. */
+  foliage?: Json;
   /** UI widgets (gameUI.ts) and the layout of an object's 2D children; widgets' images are refs. */
   button?: Json;
   toggle?: Json;
@@ -435,6 +438,8 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (character) d.characterController = pickData(character, CHARACTER_FIELDS);
   const water = o.getComponent(WaterVolume);
   if (water) d.waterVolume = pickData(water, WATER_FIELDS);
+  const foliage = o.getComponent(Foliage);
+  if (foliage) d.foliage = pickData(foliage, FOLIAGE_FIELDS);
   const particles = o.getComponent(ParticleSystem);
   if (particles) {
     d.particles = pickData(particles, PARTICLE_FIELDS);
@@ -634,6 +639,7 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   }
   if (isObject(d.characterController)) o.attachComponent(assignKnown(new CharacterController(), d.characterController, CHARACTER_FIELDS));
   if (isObject(d.waterVolume)) o.attachComponent(assignKnown(new WaterVolume(), d.waterVolume, WATER_FIELDS));
+  if (isObject(d.foliage)) o.attachComponent(assignKnown(new Foliage(), d.foliage, FOLIAGE_FIELDS));
   if (isObject(d.particles)) {
     const ps = assignKnown(new ParticleSystem(), d.particles, PARTICLE_FIELDS);
     if (!PARTICLE_SHAPES.includes(ps.shape)) ps.shape = 'cone';

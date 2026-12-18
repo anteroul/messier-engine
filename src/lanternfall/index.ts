@@ -57,7 +57,7 @@ export async function buildLanternfallProject(readModelFile: ResourceResolver): 
 
   const workshop = new Scene(scripts);
   workshop.prefabs = resources;
-  buildLanternfallPrefabs(kit, (name, source) => {
+  buildLanternfallPrefabs((name, source) => {
     workshop.add(source);
     const warnings: string[] = [];
     const data = prefabFromObject(source, resources, warnings);

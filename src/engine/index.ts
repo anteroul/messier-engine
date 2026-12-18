@@ -52,6 +52,7 @@ export { adapterName, type AdapterDescription } from './gpuAdapter';
 export * from './profiler';
 export * from './culling';
 export * from './clusters';
+export * from './foliage';
 export * from './batching';
 export * from './engine';
 export * from './sceneManager';

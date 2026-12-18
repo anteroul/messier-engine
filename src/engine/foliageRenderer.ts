@@ -1,0 +1,180 @@
+import foliageCullWGSL from './shaders/foliageCull.wgsl?raw';
+import { FOLIAGE_INSTANCE_FLOATS, Foliage } from './foliage';
+import type { FrameGraph } from './frameGraph';
+import type { Material } from './material';
+import type { Vec3 } from './math';
+import type { Mesh } from './mesh';
+import type { Scene } from './scene';
+
+/** Bytes per Object (meshData.wgsl), which the cull pass writes per drawn instance. */
+const OBJECT_BYTES = 208;
+/** Views a Foliage is culled for at most: the camera and four shadow cascades. */
+export const MAX_FOLIAGE_VIEWS = 5;
+/**
+ * Instances one view draws at most: its region of the object buffer (a view seeing more draws this many). Five views'
+ * regions stay under the 128 MB a storage binding may cover.
+ */
+const MAX_VISIBLE = 1 << 16;
+/** The pass's uniform: 30 planes, the eye, the fade, the bounds and the counts (foliageCull.wgsl's Params). */
+const PARAMS_BYTES = (30 + 4) * 16;
+const WORKGROUP = 64;
+
+/** What the renderer draws for one Foliage: per view, its region of `objects` and its indirect arguments. */
+export interface FoliageDraw {
+  mesh: Mesh;
+  material: Material;
+  /** The camera's region first, then a cascade's per view after it. */
+  views: number;
+  /** Slots per view's region (a multiple of 16, so each region starts on a 256-byte boundary). */
+  regionSlots: number;
+  objects: GPUBuffer;
+  /** Five u32 per view, the drawIndexedIndirect arguments. */
+  args: GPUBuffer;
+  /** Instances scattered (the upper bound of what the views draw). */
+  count: number;
+}
+
+interface FoliageGPU {
+  key: string;
+  count: number;
+  instances: GPUBuffer | null;
+  objects: GPUBuffer | null;
+  objectSlots: number;
+  args: GPUBuffer;
+  params: GPUBuffer;
+  group: GPUBindGroup | null;
+  lastFrame: number;
+}
+
+/**
+ * Draws Foliage (foliage.ts): uploads each one's instances when its scatter changes, and each frame culls them in the
+ * `foliage` compute pass into per-view regions of Objects that the mesh pipelines draw with drawIndexedIndirect.
+ */
+export class FoliageRenderer {
+  private readonly pipeline: GPUComputePipeline;
+  private readonly clampPipeline: GPUComputePipeline;
+  private readonly layout: GPUBindGroupLayout;
+  private readonly gpus = new Map<Foliage, FoliageGPU>();
+  private readonly paramData = new ArrayBuffer(PARAMS_BYTES);
+  private frame = 0;
+  private culled: { gpu: FoliageGPU; groups: number }[] = [];
+
+  constructor(private readonly device: GPUDevice) {
+    const storage = (type: GPUBufferBindingType): GPUBindGroupLayoutEntry['buffer'] => ({ type });
+    this.layout = device.createBindGroupLayout({
+      label: 'foliage cull',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: storage('read-only-storage') },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: storage('storage') },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: storage('storage') },
+      ],
+    });
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
+    const module = device.createShaderModule({ label: 'foliage cull', code: foliageCullWGSL });
+    this.pipeline = device.createComputePipeline({ label: 'foliage cull', layout, compute: { module, entryPoint: 'main' } });
+    this.clampPipeline = device.createComputePipeline({ label: 'foliage clamp', layout, compute: { module, entryPoint: 'clampCounts' } });
+  }
+
+  /**
+   * The frame's foliage: every live Foliage with something to scatter, culled for `views` (24 floats of planes each:
+   * the camera's, then the shadow cascades', which only casters use), fading by the distance from `eye`.
+   */
+  prepare(scene: Scene, eye: Readonly<Vec3>, views: readonly Float32Array[]): FoliageDraw[] {
+    const device = this.device;
+    this.frame++;
+    this.culled = [];
+    const draws: FoliageDraw[] = [];
+    for (const f of scene.query(Foliage)) {
+      const look = f.look();
+      if (!look || look.mesh.indices.length === 0) continue;
+      const scatter = f.instances();
+      if (scatter.count === 0) continue;
+      let gpu = this.gpus.get(f);
+      if (!gpu) {
+        gpu = {
+          key: '', count: 0, instances: null, objects: null, objectSlots: 0, group: null, lastFrame: 0,
+          args: device.createBuffer({ label: 'foliage args', size: MAX_FOLIAGE_VIEWS * 20, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }),
+          params: device.createBuffer({ label: 'foliage params', size: PARAMS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+        };
+        this.gpus.set(f, gpu);
+      }
+      gpu.lastFrame = this.frame;
+      if (gpu.key !== scatter.key) {
+        gpu.key = scatter.key;
+        gpu.count = scatter.count;
+        gpu.instances?.destroy();
+        gpu.instances = device.createBuffer({ label: 'foliage instances', size: scatter.count * FOLIAGE_INSTANCE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+        device.queue.writeBuffer(gpu.instances, 0, scatter.data, 0, scatter.count * FOLIAGE_INSTANCE_FLOATS);
+        gpu.group = null;
+      }
+      const viewCount = Math.min(MAX_FOLIAGE_VIEWS, f.castShadows ? views.length : 1);
+      const regionSlots = Math.ceil(Math.min(scatter.count, MAX_VISIBLE) / 16) * 16;
+      const slots = regionSlots * viewCount;
+      if (!gpu.objects || gpu.objectSlots < slots) {
+        gpu.objects?.destroy();
+        gpu.objectSlots = slots;
+        // COPY_SRC: the render test reads the culled objects back.
+        gpu.objects = device.createBuffer({ label: 'foliage objects', size: slots * OBJECT_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+        gpu.group = null;
+      }
+      gpu.group ??= device.createBindGroup({
+        label: 'foliage cull',
+        layout: this.layout,
+        entries: [
+          { binding: 0, resource: { buffer: gpu.params } },
+          { binding: 1, resource: { buffer: gpu.instances! } },
+          { binding: 2, resource: { buffer: gpu.objects } },
+          { binding: 3, resource: { buffer: gpu.args } },
+        ],
+      });
+
+      const fv = new Float32Array(this.paramData);
+      const fu = new Uint32Array(this.paramData);
+      for (let v = 0; v < viewCount; v++) fv.set(views[v], v * 24);
+      fv.set([eye[0], eye[1], eye[2], 0], 120);
+      fv.set([f.fadeStart, f.fadeEnd, 0, 0], 124);
+      const m = look.mesh;
+      const c: Vec3 = [(m.boundsMin[0] + m.boundsMax[0]) / 2, (m.boundsMin[1] + m.boundsMax[1]) / 2, (m.boundsMin[2] + m.boundsMax[2]) / 2];
+      const radius = Math.hypot(m.boundsMax[0] - c[0], m.boundsMax[1] - c[1], m.boundsMax[2] - c[2]);
+      fv.set([c[0], c[1], c[2], radius], 128);
+      fu.set([scatter.count, viewCount, regionSlots, 0], 132);
+      device.queue.writeBuffer(gpu.params, 0, this.paramData);
+      // Every view starts the frame with no instances.
+      const args = new Uint32Array(MAX_FOLIAGE_VIEWS * 5);
+      for (let v = 0; v < MAX_FOLIAGE_VIEWS; v++) args[v * 5] = m.indices.length;
+      device.queue.writeBuffer(gpu.args, 0, args);
+
+      this.culled.push({ gpu, groups: Math.ceil(scatter.count / WORKGROUP) });
+      draws.push({ mesh: m, material: look.material, views: viewCount, regionSlots, objects: gpu.objects, args: gpu.args, count: scatter.count });
+    }
+    // Foliage that's gone (or wasn't drawn for a while) frees its buffers.
+    for (const [f, gpu] of this.gpus) {
+      if (this.frame - gpu.lastFrame < 3) continue;
+      gpu.instances?.destroy();
+      gpu.objects?.destroy();
+      gpu.args.destroy();
+      gpu.params.destroy();
+      this.gpus.delete(f);
+    }
+    return draws;
+  }
+
+  /** Declares the pass. It writes buffers, which the graph doesn't track: declare it before the passes that draw them. */
+  addPass(graph: FrameGraph): void {
+    if (!this.culled.length) return;
+    const culled = this.culled;
+    graph.addComputePass('foliage', (pass) => {
+      pass.sideEffect();
+      return (pe) => {
+        for (const { gpu, groups } of culled) {
+          pe.setBindGroup(0, gpu.group!);
+          pe.setPipeline(this.pipeline);
+          pe.dispatchWorkgroups(groups);
+          pe.setPipeline(this.clampPipeline);
+          pe.dispatchWorkgroups(1);
+        }
+      };
+    });
+  }
+}

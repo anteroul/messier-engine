@@ -1,0 +1,126 @@
+import { check, eq } from './harness';
+import { GameObject, Scene } from '@root/src/engine/scene.ts';
+import { Material } from '@root/src/engine/material.ts';
+import { createCube, createPlane } from '@root/src/engine/primitives.ts';
+import { quat, vec3, mat4 } from '@root/src/engine/math.ts';
+import { Camera } from '@root/src/engine/camera.ts';
+import { frustumPlanes } from '@root/src/engine/culling.ts';
+import { FOLIAGE_INSTANCE_FLOATS, Foliage, cullFoliage, fadeAmount, fadeThreshold } from '@root/src/engine/foliage.ts';
+import { applySceneData, serializeScene } from '@root/src/engine/serialize.ts';
+
+// Foliage without the GPU: the seeded scatter over a surface (how many, where, which way up), what it's scattered
+// over, when it's scattered again, and the CPU reference of the cull pass.
+
+const scene = new Scene();
+const ground = scene.add(new GameObject('Ground'));
+ground.mesh = createPlane(20, 10); // 20 × 20 m, level, at y = 0
+ground.material = new Material('grass ground');
+const tuft = ground.add(new GameObject('Tuft'));
+tuft.mesh = createCube(0.2);
+tuft.material = new Material('tuft', { baseColor: [0.2, 0.5, 0.1, 1] });
+tuft.setActive(false);
+const foliage = ground.attachComponent(new Foliage({ source: 'Tuft', density: 2, seed: 7 }));
+scene.updateMatrices();
+
+// ---- the scatter
+const first = foliage.instances();
+check('about area × density instances', Math.abs(first.count - 800) < 80, `${first.count}`);
+eq('the source is what\'s scattered, and not scattered over', [foliage.look()?.mesh === tuft.mesh, foliage.surface().map((r) => r.gameObject.name)], [true, ['Ground']]);
+const again = new Foliage({ source: 'Tuft', density: 2, seed: 7 });
+ground.attachComponent(again);
+eq('the same settings and surface scatter the same instances', [...again.instances().data.subarray(0, again.instances().count * FOLIAGE_INSTANCE_FLOATS)], [...first.data.subarray(0, first.count * FOLIAGE_INSTANCE_FLOATS)]);
+ground.detachComponent(again);
+let inside = true, upright = true, scaled = true;
+for (let i = 0; i < first.count; i++) {
+  const o = i * FOLIAGE_INSTANCE_FLOATS, d = first.data;
+  if (Math.abs(d[o]) > 10 || Math.abs(d[o + 2]) > 10 || Math.abs(d[o + 1]) > 1e-5) inside = false;
+  const up = quat.rotateVec3([d[o + 4], d[o + 5], d[o + 6], d[o + 7]], [0, 1, 0]);
+  if (up[1] < 0.9999) upright = false;
+  if (d[o + 3] < 0.8 - 1e-6 || d[o + 3] > 1.2 + 1e-6) scaled = false;
+}
+check('instances stand on the surface, upright, scaled between scaleMin and scaleMax', inside && upright && scaled);
+check('the same key while nothing changed', foliage.instances() === first);
+foliage.seed = 8;
+const reseeded = foliage.instances();
+check('another seed scatters elsewhere', reseeded !== first && reseeded.data[0] !== first.data[0]);
+foliage.seed = 7;
+ground.transform.position = [0, 2, 0];
+scene.updateMatrices();
+const moved = foliage.instances();
+check('moving the surface scatters again, where it is now', Math.abs(moved.data[1] - 2) < 1e-5, `${moved.data[1]}`);
+ground.transform.position = [0, 0, 0];
+scene.updateMatrices();
+
+// ---- slopes and heights
+const hill = scene.add(new GameObject('Hill'));
+const ramp = hill.add(new GameObject('Ramp'));
+ramp.mesh = createPlane(10, 4);
+ramp.material = new Material('ramp');
+ramp.transform.rotation = quat.fromEulerDeg(0, 0, 40); // a 40° slope
+const step = hill.add(new GameObject('Step'));
+step.mesh = createPlane(10, 4);
+step.material = new Material('step');
+step.transform.position = [0, 5, 20];
+const stone = hill.add(new GameObject('Stone'));
+stone.mesh = createCube(0.3);
+stone.material = new Material('stone');
+stone.setActive(false);
+const onHill = hill.attachComponent(new Foliage({ source: 'Stone', density: 1, maxSlope: 35 }));
+scene.updateMatrices();
+const heights = () => {
+  const s = onHill.instances(), out: number[] = [];
+  for (let i = 0; i < s.count; i++) out.push(s.data[i * FOLIAGE_INSTANCE_FLOATS + 1]);
+  return out;
+};
+check('slopes steeper than maxSlope stay bare', heights().every((y) => Math.abs(y - 5) < 1e-4) && heights().length > 50, `${heights().length}`);
+onHill.maxSlope = 45;
+check('…gentler ones don\'t', heights().some((y) => Math.abs(y - 5) > 0.1));
+onHill.maxHeight = 4;
+check('nothing above maxHeight', heights().every((y) => y <= 4) && heights().length > 20);
+onHill.maxHeight = 10000;
+onHill.alignToNormal = 1;
+const leaned = onHill.instances();
+let leans = false;
+for (let i = 0; i < leaned.count; i++) {
+  const o = i * FOLIAGE_INSTANCE_FLOATS, d = leaned.data;
+  const up = quat.rotateVec3([d[o + 4], d[o + 5], d[o + 6], d[o + 7]], [0, 1, 0]);
+  if (Math.abs(up[1] - Math.cos((40 * Math.PI) / 180)) < 1e-3) leans = true;
+}
+check('alignToNormal 1 leans instances with the surface', leans);
+step.setActive(false);
+check('inactive parts of the surface aren\'t scattered over', heights().every((y) => Math.abs(y - 5) > 0.1));
+
+// ---- saved and loaded
+const data = serializeScene(scene, []);
+const loaded = new Scene();
+applySceneData(loaded, data, { mesh: () => createPlane(20, 10), texture: () => null } as never, []);
+const back = loaded.findByName('Ground')?.getComponent(Foliage);
+eq('settings round-trip', back && { source: back.source, density: back.density, seed: back.seed, fadeEnd: back.fadeEnd }, { source: 'Tuft', density: 2, seed: 7, fadeEnd: 100 });
+const copy = foliage.clone();
+eq('clone() copies the settings', [copy.source, copy.density, copy.seed], ['Tuft', 2, 7]);
+
+// ---- the CPU reference of the cull pass
+check('fade thresholds are spread over 0…1', (() => {
+  let sum = 0;
+  for (let i = 0; i < 10000; i++) sum += fadeThreshold(i);
+  return Math.abs(sum / 10000 - 0.5) < 0.02;
+})());
+eq('the fade: none before its start, all past its end', [fadeAmount(5, 10, 20), fadeAmount(15, 10, 20), fadeAmount(25, 10, 20)], [0, 0.5, 1]);
+const cam = new Camera();
+cam.position = [0, 3, 12];
+cam.target = [0, 0, 0];
+cam.aspect = 1;
+const planes = frustumPlanes(cam.viewProjection());
+const all = cullFoliage(first.data, first.count, planes, cam.position, 1000, 2000, [0, 0, 0], 0.2);
+const behind = new Camera();
+behind.position = [0, 3, 12];
+behind.target = [0, 3, 30];
+behind.aspect = 1;
+eq('looking away, none are in view', cullFoliage(first.data, first.count, frustumPlanes(behind.viewProjection()), behind.position, 1000, 2000, [0, 0, 0], 0.2).length, 0);
+check('looking at them, most are', all.length > first.count * 0.6 && all.length <= first.count, `${all.length} of ${first.count}`);
+const faded = cullFoliage(first.data, first.count, planes, cam.position, 10, 20, [0, 0, 0], 0.2);
+check('the fade thins them out with distance', faded.length < all.length * 0.8 && faded.length > all.length * 0.1, `${faded.length} of ${all.length}`);
+const near = cullFoliage(first.data, first.count, planes, cam.position, 0, 0.001, [0, 0, 0], 0.2);
+eq('a fade that ends at the camera leaves none', near.length, 0);
+void vec3;
+void mat4;

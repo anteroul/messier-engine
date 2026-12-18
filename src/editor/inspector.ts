@@ -126,6 +126,8 @@ import {
   TEXT2D_FIELDS,
   TOGGLE_FIELDS,
   WATER_FIELDS,
+  FOLIAGE_FIELDS,
+  Foliage,
 } from '../engine';
 import type { Command } from './history';
 import {
@@ -747,7 +749,9 @@ export class InspectorPanel {
     const character = obj.getComponent(CharacterController);
     if (character) out.push(this.buildCharacter(obj, character));
     const water = obj.getComponent(WaterVolume);
+    const foliage = obj.getComponent(Foliage);
     if (water) out.push(this.buildWater(obj, water));
+    if (foliage) out.push(this.buildFoliage(obj, foliage));
     const particles = obj.getComponent(ParticleSystem);
     if (particles) out.push(this.buildParticles(obj, particles));
     const surface = obj.getComponent(NavMeshSurface);
@@ -762,13 +766,14 @@ export class InspectorPanel {
     const scripts = ed.scene.scripts.scripts.filter((sc) => sc.ctor || !sc.exports);
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source && joint && character && water && particles && streamer && surface && agent && obstacle
+      source && joint && character && water && foliage && particles && streamer && surface && agent && obstacle
         ? null
         : el('optgroup', { label: 'Components' }, [
             source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
             joint ? null : el('option', { value: 'joint', text: 'Joint' }),
             character ? null : el('option', { value: 'character', text: 'Character Controller' }),
             water ? null : el('option', { value: 'water', text: 'Water Volume' }),
+            foliage ? null : el('option', { value: 'foliage', text: 'Foliage' }),
             particles ? null : el('option', { value: 'particles', text: 'Particle System' }),
             streamer ? null : el('option', { value: 'streamer', text: 'Scene Streamer' }),
             surface ? null : el('option', { value: 'nav-surface', text: 'NavMesh Surface' }),
@@ -788,6 +793,7 @@ export class InspectorPanel {
       else if (v === 'joint') ed.setJoint(obj, true);
       else if (v === 'character') ed.setCharacterController(obj, true);
       else if (v === 'water') ed.setWaterVolume(obj, true);
+      else if (v === 'foliage') ed.setFoliage(obj, true);
       else if (v === 'particles') ed.setParticleSystem(obj, true);
       else if (v === 'streamer') ed.setSceneStreamer(obj, true);
       else if (v === 'nav-surface' || v === 'nav-agent' || v === 'nav-obstacle') ed.setNavComponent(obj, v.slice(4) as 'surface' | 'agent' | 'obstacle', true);
@@ -1755,6 +1761,55 @@ export class InspectorPanel {
     s.body.append(center.row, size.row, density.row, linDrag.row, angDrag.row, flow.row);
     this.add(center.bindings, size.bindings, density.binding, linDrag.binding, angDrag.binding, flow.bindings);
     s.body.append(el('p', { class: 'hint', text: 'Dynamic bodies in the box float or sink by their mass for their size, slowed by drag and carried by the flow. The surface is the top of the box.' }));
+    return s.root;
+  }
+
+  private buildFoliage(obj: GameObject, f: Foliage): HTMLElement {
+    const ed = this.editor;
+    const s = section('Foliage', button('✕', () => ed.setFoliage(obj, false), 'btn btn-small'));
+    // Source: a path, picked from the objects with a mesh under this one (or typed).
+    const paths: string[] = [];
+    obj.traverse((o) => {
+      if (o === obj || !o.mesh) return;
+      const p = relativePath(obj, o);
+      if (p) paths.push(p);
+    });
+    const listId = `foliage-sources-${++jointListId}`;
+    const source = el('input', { class: 'text', type: 'text', list: listId, placeholder: 'an object with a mesh', spellcheck: 'false' });
+    source.addEventListener('change', this.undoable(f, FOLIAGE_FIELDS, 'foliage source', () => {
+      f.source = source.value.trim();
+      this.refresh();
+    }));
+    this.add({ sync: () => document.activeElement !== source && source.value !== f.source && (source.value = f.source) });
+    s.body.append(row('Source', source, el('datalist', { id: listId }, paths.map((p) => el('option', { value: p })))));
+    const num = (label: string, field: (typeof FOLIAGE_FIELDS)[number], opts: { step: number; min?: number; max?: number }, title?: string) => {
+      const n = numberRow(label, () => f[field] as number, this.undoable(f, FOLIAGE_FIELDS, `foliage ${label.toLowerCase()}`, (v) => ((f as unknown as Record<string, number>)[field] = v)), opts);
+      if (title) n.row.title = title;
+      s.body.append(n.row);
+      this.add(n.binding);
+    };
+    num('Density', 'density', { step: 0.05, min: 0 }, 'Copies per square meter of surface');
+    num('Seed', 'seed', { step: 1 });
+    num('Scale min', 'scaleMin', { step: 0.05, min: 0 });
+    num('Scale max', 'scaleMax', { step: 0.05, min: 0 });
+    num('Lean', 'alignToNormal', { step: 0.05, min: 0, max: 1 }, '0 stands copies upright, 1 leans them with the surface');
+    num('Max slope °', 'maxSlope', { step: 1, min: 0, max: 90 });
+    num('Min height', 'minHeight', { step: 0.5 });
+    num('Max height', 'maxHeight', { step: 0.5 });
+    num('Fade start', 'fadeStart', { step: 1, min: 0 }, 'Distance from the camera where copies start thinning out');
+    num('Fade end', 'fadeEnd', { step: 1, min: 0 }, 'Distance past which none are drawn');
+    const shadows = checkboxRow('Cast shadows', () => f.castShadows, this.undoable(f, FOLIAGE_FIELDS, 'foliage cast shadows', (v) => (f.castShadows = v)));
+    s.body.append(shadows.row);
+    this.add(shadows.binding);
+    const look = f.look();
+    const status = !f.source
+      ? 'Pick the object whose mesh and material to scatter (an inactive child works).'
+      : !f.sourceObject()
+        ? `No object at "${f.source}".`
+        : !look
+          ? `${f.sourceObject()!.name} has no mesh and material.`
+          : `${f.instances().count.toLocaleString()} copies of ${look.mesh.name} over ${f.surface().length} mesh${f.surface().length === 1 ? '' : 'es'}${f.instances().capped ? ' (the most one Foliage holds)' : ''}.`;
+    s.body.append(el('p', { class: 'hint', text: status }));
     return s.root;
   }
 

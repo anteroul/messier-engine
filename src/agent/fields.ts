@@ -17,6 +17,7 @@ import {
 } from '../engine/shapes2d';
 import { SKY_MODES } from '../engine/sky';
 import { WATER_FIELDS, WaterVolume } from '../engine/water';
+import { FOLIAGE_FIELDS, Foliage } from '../engine/foliage';
 import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
 import { STREAMER_FIELDS, SceneStreamer } from '../engine/streaming';
 import {
@@ -291,6 +292,32 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       }
       return water;
     },
+  },
+  {
+    key: 'foliage',
+    tool: 'set_foliage',
+    title: 'Foliage',
+    description:
+      "Scatters copies of the source object's mesh and material (source, a path from this object, often an inactive child) over the meshes " +
+      'of this object and everything under it: density per square meter, seeded, on slopes and heights in range. The copies are drawn ' +
+      "and culled on the GPU (not objects); the mesh's origin sits on the surface.",
+    saved: FOLIAGE_FIELDS,
+    fields: [
+      f('source', 'string', 'Path from this object to the object whose mesh and material are scattered'),
+      f('density', 'number', 'Copies per square meter of surface', positive),
+      f('seed', 'number', 'Seed of the scatter: another seed, other places'),
+      f('scaleMin', 'number', 'Smallest random scale', positive),
+      f('scaleMax', 'number', 'Largest random scale', positive),
+      f('alignToNormal', 'number', '0 stands copies upright, 1 leans them with the surface', { min: 0, max: 1 }),
+      f('maxSlope', 'number', 'Steeper surface (degrees from level) stays bare', { min: 0, max: 90 }),
+      f('minHeight', 'number', 'Lowest world height copies stand at'),
+      f('maxHeight', 'number', 'Highest world height copies stand at'),
+      f('fadeStart', 'number', 'Distance from the camera where copies start thinning out', positive),
+      f('fadeEnd', 'number', 'Distance past which none are drawn', positive),
+      f('castShadows', 'boolean', 'Whether the copies cast the sun\'s (cascaded) shadows'),
+    ],
+    get: (o) => o.getComponent(Foliage),
+    create: () => new Foliage(),
   },
   {
     key: 'particles',

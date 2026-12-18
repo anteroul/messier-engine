@@ -39,6 +39,7 @@ import { MeshPipelines, allMeshVariantKeys, meshVariantKey, type MeshPass, type 
 import type { Antialiasing, PostProcessing } from './postProcessing';
 import { CLUSTER_WGSL } from './clusters';
 import { LightClustering } from './lightClustering';
+import { FoliageRenderer, type FoliageDraw } from './foliageRenderer';
 
 /** Lights a frame draws at most. Each pixel only loops over the ones its cluster lists (clusters.ts). */
 export const MAX_LIGHTS = 4096;
@@ -111,6 +112,8 @@ export interface RenderStats {
   elements2D: number;
   /** Particle systems drawn (each one draw call). */
   particleSystems: number;
+  /** Foliage instances scattered (the GPU culls them: how many it draws isn't read back). */
+  foliage: number;
   /** Mesh pipelines built during the frame because they weren't prewarmed (each one a hitch). */
   pipelineBuilds: number;
 }
@@ -153,7 +156,7 @@ export class Renderer {
   readonly sampleCount = 4;
   width = 0;
   height = 0;
-  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, lightsDropped: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, pipelineBuilds: 0 };
+  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, lightsDropped: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, foliage: 0, pipelineBuilds: 0 };
   /** Skip meshes outside the camera's view (and, in the shadow passes, outside their cascade). */
   frustumCulling = true;
 
@@ -230,6 +233,12 @@ export class Renderer {
   /** The sky prefiltered for image-based lighting (see environment.ts). */
   private readonly environment: EnvironmentMaps;
   private readonly particles: ParticleRenderer;
+  private readonly foliage: FoliageRenderer;
+  /** This frame's foliage, with an object bind group per view (its region of the foliage's objects). */
+  private foliageDraws: { draw: FoliageDraw; groups: GPUBindGroup[] }[] = [];
+  /** 0, 1, 2…: the instance list foliage draws with (its objects are already in drawing order). */
+  private identityBuffer: GPUBuffer | null = null;
+  private identityCapacity = 0;
   private readonly shadowSampler: GPUSampler;
   private readonly skySampler: GPUSampler;
   /** One per shadow view (SHADOW_SLOTS): its matrix. */
@@ -595,6 +604,7 @@ export class Renderer {
     this.view2DGroups = [worldGroup, screenGroup];
 
     this.environment = new EnvironmentMaps(device, commonWGSL);
+    this.foliage = new FoliageRenderer(device);
     this.particles = new ParticleRenderer(
       device,
       this.frameLayout,
@@ -1032,7 +1042,7 @@ export class Renderer {
     camera.aspect = this.width / this.height;
     const device = this.device;
     const stats = this.stats;
-    stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.lights = stats.lightsDropped = stats.shadowCasters = stats.elements2D = stats.particleSystems = 0;
+    stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.lights = stats.lightsDropped = stats.shadowCasters = stats.elements2D = stats.particleSystems = stats.foliage = 0;
     const builds = this.meshPipelines.builds;
 
     // Gather live renderables and lights from the scene's component registry.
@@ -1206,6 +1216,10 @@ export class Renderer {
     const materialGroups = new Map<Material, GPUBindGroup>();
     for (const m of list.materials) materialGroups.set(m, this.prepareMaterial(m));
 
+    profiler.begin('foliage');
+    this.prepareFoliage(scene, camera, viewProj, cascades.map((c) => c.viewProj), materialGroups);
+    profiler.end();
+
     const overlay = options.overlay && !options.overlay.isEmpty ? options.overlay : null;
     if (overlay) this.uploadOverlay(overlay);
     profiler.end();
@@ -1233,6 +1247,8 @@ export class Renderer {
         environment = this.environment.bake(g, key, skyTexture, this.frameBuffer, this.frameSkyView, this.skySampler);
       }
     }
+    // Before the shadow and main passes, which draw what it writes.
+    this.foliage.addPass(g);
     cascades.forEach((_, i) => {
       g.addRenderPass(`shadow ${i}`, (pass) => {
         pass.depthAttachment(shadowMap, { depthClearValue: 1, depthLoadOp: 'clear', layer: i });
@@ -1538,6 +1554,65 @@ export class Renderer {
       pass.drawIndexed(b.mesh.indices.length, b.count, 0, 0, b.first);
       stats.shadowCasters += b.count;
     }
+    // Foliage that casts shadows, into the cascades (its view 1 + the cascade).
+    if (slot < MAX_SHADOW_CASCADES) for (const f of this.foliageDraws) if (slot + 1 < f.draw.views) this.drawFoliage(pass, f, slot + 1, 'shadow', 1, materialGroups, target);
+  }
+
+  /** One Foliage's instances in view `view`: its region of objects bound as group `objectSlot`, drawn indirectly. */
+  private drawFoliage(
+    pass: GPURenderPassEncoder,
+    f: { draw: FoliageDraw; groups: GPUBindGroup[] },
+    view: number,
+    kind: MeshPass,
+    objectSlot: number,
+    materialGroups: Map<Material, GPUBindGroup>,
+    target: RenderTarget,
+  ): void {
+    const d = f.draw;
+    const key = meshVariantKey(kind, d.material, d.mesh, target);
+    pass.setPipeline(this.meshPipelines.get(key));
+    if (kind === 'main') pass.setBindGroup(1, materialGroups.get(d.material)!);
+    else if (key.alphaTest) pass.setBindGroup(2, materialGroups.get(d.material)!);
+    pass.setBindGroup(objectSlot, f.groups[view]);
+    const gpu = d.mesh.gpu!;
+    pass.setVertexBuffer(0, gpu.vertexBuffer);
+    pass.setIndexBuffer(gpu.indexBuffer, 'uint32');
+    pass.drawIndexedIndirect(d.args, view * 20);
+    this.stats.drawCalls++;
+  }
+
+  /**
+   * The frame's foliage (FoliageRenderer.prepare): culled for the camera and, for casters, the cascades; the meshes and
+   * materials it draws with, and a bind group per view over its region of objects and the identity instance list.
+   */
+  private prepareFoliage(scene: Scene, camera: Camera, viewProj: Readonly<Mat4>, cascades: readonly Readonly<Mat4>[], materialGroups: Map<Material, GPUBindGroup>): void {
+    const draws = this.foliage.prepare(scene, camera.position, [frustumPlanes(viewProj), ...cascades.map((m) => frustumPlanes(m))]);
+    let slots = 0;
+    for (const d of draws) slots = Math.max(slots, d.regionSlots);
+    if (slots > this.identityCapacity) {
+      this.identityCapacity = 2 ** Math.ceil(Math.log2(slots));
+      this.identityBuffer?.destroy();
+      this.identityBuffer = this.device.createBuffer({ label: 'foliage instances', size: this.identityCapacity * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      this.device.queue.writeBuffer(this.identityBuffer, 0, Uint32Array.from({ length: this.identityCapacity }, (_, i) => i));
+    }
+    this.foliageDraws = draws.map((d) => {
+      this.ensureMesh(d.mesh);
+      if (!materialGroups.has(d.material)) materialGroups.set(d.material, this.prepareMaterial(d.material));
+      this.stats.foliage += d.count;
+      const groups = Array.from({ length: d.views }, (_, v) =>
+        this.device.createBindGroup({
+          label: 'foliage objects',
+          layout: this.objectLayout,
+          entries: [
+            { binding: 0, resource: { buffer: d.objects, offset: v * d.regionSlots * OBJECT_SIZE, size: d.regionSlots * OBJECT_SIZE } },
+            { binding: 1, resource: { buffer: this.jointBuffer! } },
+            { binding: 2, resource: { buffer: this.morphDeltaBuffer! } },
+            { binding: 3, resource: { buffer: this.morphWeightBuffer! } },
+            { binding: 4, resource: { buffer: this.identityBuffer!, size: d.regionSlots * 4 } },
+          ],
+        }));
+      return { draw: d, groups };
+    });
   }
 
   /** The main pass, as linear radiance: opaque meshes, the sky behind them, then blended meshes back to front. */
@@ -1571,6 +1646,12 @@ export class Renderer {
       stats.triangles += b.mesh.triangleCount * b.count;
     };
     for (const b of list.main) draw(b);
+    // Foliage, culled on the GPU (its view 0), then the scene's own objects again for what follows.
+    if (this.foliageDraws.length) {
+      for (const f of this.foliageDraws) this.drawFoliage(pass, f, 0, 'main', 2, materialGroups, target);
+      if (list.mainInstances > 0) pass.setBindGroup(2, this.objectBindGroup!);
+      currentPipeline = null;
+    }
 
     if (skyMode !== 'color') {
       pass.setPipeline(this.skyPipelines[antialiasing]);

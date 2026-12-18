@@ -1,7 +1,7 @@
 # Phase 5: Scale
 
-**Status:** steps 0 (the Lanternfall greybox and its baseline row) and 1 (clustered forward lighting) done; step 2 in
-progress (its CPU half, sub-steps 1 and 2, done). Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
+**Status:** steps 0 (the Lanternfall greybox and its baseline row) and 1 (clustered forward lighting) done; step 2's CPU
+half done; GPU culling built for foliage first (below, under step 4), since that's where the numbers said it pays. Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
 occlusion culling; terrain + foliage), plus two proposed additions (fog, HDR skies). The measuring stick is
 [Lanternfall](lanternfall.md).
 
@@ -164,6 +164,12 @@ longer waits on the CPU and clocks up, so GPU times are only comparable between 
 left of `cull + batch` is the per-view tests (about 5,500 renderers against 17 views) and the per-frame checks of the
 groups, which sub-step 3 moves to the GPU.
 
+**Reordered:** after the CPU half, `build()` took 1.3 ms for Lanternfall's 5,481 renderers and the frustum tests were
+only 0.3 ms of it (the rest is the per-frame change checks that keep the cached data exact), so culling MeshRenderers
+on the GPU would have saved about 0.3 ms. GPU culling went to foliage instead (step 4), whose instances never become
+renderers: there it removes the per-object CPU work entirely. Culling MeshRenderers on the GPU and occlusion stay on the
+list for when the numbers ask for them.
+
 **Risks:** TAA and occlusion both reproject; a fast camera cut needs `resetHistory()` to also reset the pyramid.
 Skinned and morphing instances cull by their posed bounds (`SkinPalettes`, `MorphBuffers`), which must reach the GPU
 pass. Debugging GPU culling is hard, so the CPU reference comparison comes before the switch.
@@ -236,6 +242,17 @@ spec in `src/agent/fields.ts` (`set_terrain`), as AGENTS.md's "Add a component t
 
 **Steps:** heightfield data, rendering and collider; raycasts and navmesh; sculpt and paint tools with undo; foliage
 scatter and drawing; a Lanternfall rebuild of the valley on terrain; benchmark row.
+
+**Foliage, done first (before terrain):** `Foliage` (`foliage.ts`) scatters its source object's mesh over the meshes of
+its object instead of a terrain's density maps, so it works on any ground today and a terrain can be its surface later.
+The GPU part (`foliageRenderer.ts`, `shaders/foliageCull.wgsl`) culls each Foliage's instances for the camera and the
+cascades, thins them by distance, and writes the survivors as `Object`s with indirect draw arguments, so the mesh and
+shadow pipelines draw them unchanged; one object bind group per view (its region at an aligned offset, an identity
+instance list) avoids needing `indirect-first-instance`. `cullFoliage()` is its CPU reference, and the render test's
+GPU and CPU sets matched exactly. In Lanternfall the 4,000 grass prefab instances became one Foliage of 49,920 tufts:
+559 fps (was about 370 with the CPU half), CPU 1.5 ms (was 2.5), `cull + batch` 0.57 ms (was 1.4), foliage 0.04 ms of
+CPU and 0.02 ms of GPU culling, and the scene file 404 KB (was 2.4 MB). Still to do: density maps and painting (with
+terrain), wind in the vertex stage, LOD for bigger plants, point/spot shadows, and reading back how many are drawn.
 
 **Risks:** editing large heightmaps in the browser costs memory; chunked storage keeps undo regions small.
 

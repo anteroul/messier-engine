@@ -13,8 +13,8 @@ import { profiler } from '@root/src/engine/profiler.ts';
 import { sceneManager, type SceneSource } from '@root/src/engine/sceneManager.ts';
 import type { Engine } from '@root/src/engine/engine.ts';
 import { vec3 } from '@root/src/engine/math.ts';
-import { GRASS_TUFTS } from '@root/src/lanternfall/scene.ts';
-import { groundHeight } from '@root/src/lanternfall/valley.ts';
+import { Foliage, FOLIAGE_INSTANCE_FLOATS } from '@root/src/engine/foliage.ts';
+import { WATER_LEVEL, groundHeight } from '@root/src/lanternfall/valley.ts';
 import { buildLanternfallProject } from '@root/src/lanternfall/index.ts';
 
 // The Lanternfall example project (the greybox: a night valley sized past today's renderer limits, and the benchmark
@@ -31,7 +31,7 @@ const readModelFile = async (uri: string) => {
 
 const built = await buildLanternfallProject(readModelFile);
 eq('scenes, in build order', built.buildScenes().map((s) => s.name), ['Valley', 'Benchmark']);
-eq('assets: the kit and the prefabs', built.assets.map((a) => a.path).sort(), ['models/lanternfall.glb', 'prefabs/Grass Tuft.prefab', 'prefabs/Lantern.prefab', 'prefabs/Stone Lantern.prefab']);
+eq('assets: the kit and the prefabs', built.assets.map((a) => a.path).sort(), ['models/lanternfall.glb', 'prefabs/Lantern.prefab', 'prefabs/Stone Lantern.prefab']);
 
 // ---- as a project folder: it opens like any project, and its scripts type-check against the script types
 const types = spawnSync(process.execPath, [`${root}/scripts/messier-types.mjs`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
@@ -66,13 +66,22 @@ const lights = valley.query(Light).filter((l) => l.type === 'point');
 check('about 600 lanterns, each a point light: far past the 128 a frame draws today', lights.length >= 600 && lights.length <= 700, `${lights.length}`);
 check('…along the river, on the terraces and at the shrine', lanterns.children.every((c) => c.children.length > 50), lanterns.children.map((c) => `${c.name} ${c.children.length}`).join(', '));
 check('every lantern light casts shadows', lights.every((l) => l.castShadows));
-eq('grass tufts', valley.findByName('Grass')!.children.length, GRASS_TUFTS);
-const offGround = [...lanterns.children.flatMap((c) => c.children), ...valley.findByName('Grass')!.children].filter((o) => {
+const grass = valley.findByName('Ground')!.getComponent(Foliage)!;
+const tufts = grass.instances();
+check('tens of thousands of grass tufts, scattered by a Foliage over the ground (not objects)', tufts.count > 20000 && tufts.count < 80000 && !tufts.capped && grass.look()?.mesh.name === 'Grass Tuft', `${tufts.count}`);
+let tuftsOff = 0, tuftsWet = 0;
+for (let i = 0; i < tufts.count; i++) {
+  const o = i * FOLIAGE_INSTANCE_FLOATS, [x, y, z] = [tufts.data[o], tufts.data[o + 1], tufts.data[o + 2]];
+  if (Math.abs(y - groundHeight(x, z)) > 1e-2) tuftsOff++;
+  if (y < WATER_LEVEL + 0.4) tuftsWet++;
+}
+eq('…standing on the ground mesh, none in the river', [tuftsOff, tuftsWet], [0, 0]);
+const offGround = [...lanterns.children.flatMap((c) => c.children)].filter((o) => {
   const [x, y, z] = o.transform.position;
   return Math.abs(y - groundHeight(x, z)) > 1e-3;
 });
-eq('lanterns and grass stand on the ground mesh', offGround.length, 0);
-const chunks = valley.findByName('Ground')!.children;
+eq('lanterns stand on the ground mesh', offGround.length, 0);
+const chunks = valley.findByName('Ground')!.children.filter((c) => c.activeSelf);
 eq('the ground: 12 × 8 chunks from the kit', chunks.length, 96);
 check('…that are meshes from lanternfall.glb', chunks.every((c) => c.mesh?.ref && 'asset' in c.mesh.ref), JSON.stringify(chunks[0].mesh?.ref));
 const moon = valley.query(Light).filter((l) => l.type === 'directional');

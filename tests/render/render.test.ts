@@ -1797,7 +1797,7 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   for (let i = 0; i < 20 && profiler.gpuSupported && profiler.gpu.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
   profiler.enabled = false;
   const names = profiler.sections.map((s: any) => `${s.depth}:${s.name}`);
-  check('profiler: the renderer reports its CPU sections', !profErr && names.join() === '0:render,1:prepare,2:cull + batch,1:2D,1:particles,1:passes' && profiler.cpuMs > 0,
+  check('profiler: the renderer reports its CPU sections', !profErr && names.join() === '0:render,1:prepare,2:cull + batch,2:foliage,1:2D,1:particles,1:passes' && profiler.cpuMs > 0,
     profErr?.message ?? `${names.join()} ${profiler.cpuMs.toFixed(2)} ms`);
   const gpuNames = profiler.gpu.map((g: any) => g.name).join();
   if (profiler.gpuSupported) {
@@ -2093,6 +2093,105 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
     }
   }
   writeFileSync(`${OUT}/clusters.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+
+// ---- foliage: a field of tufts on a ground plane, culled on the GPU. The objects it writes for the camera are the
+// instances the CPU reference (cullFoliage) keeps, the field shows in the frame, and casting shadows draws it into the
+// cascades. Saved as foliage.png.
+{
+  const { Material, Light, Foliage, cullFoliage, frustumPlanes, createPlane, createCube } = engine;
+  const device = renderer.device;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const cam = new Camera();
+  cam.position = [0, 6, 14];
+  cam.target = [0, 0, 0];
+  cam.aspect = W / H;
+  const s = new Scene();
+  s.background = [0, 0, 0];
+  s.ambientIntensity = 0.3;
+  const sun = new GameObject('Sun');
+  sun.light = new Light('directional', [1, 1, 1], 2);
+  sun.light.castShadows = true;
+  sun.transform.rotation = quat.lookRotation(vec3.normalize([0.3, -1, -0.4]));
+  s.add(sun);
+  const ground = s.add(new GameObject('Ground'));
+  ground.mesh = createPlane(30, 15);
+  ground.material = new Material('soil', { baseColor: [0.25, 0.2, 0.15, 1], roughness: 1 });
+  const tuft = ground.add(new GameObject('Tuft'));
+  tuft.mesh = createCube(0.25);
+  tuft.material = new Material('tuft', { baseColor: [0.1, 0.8, 0.1, 1], roughness: 1 });
+  tuft.setActive(false);
+  const foliage = ground.attachComponent(new Foliage({ source: 'Tuft', density: 3, fadeStart: 12, fadeEnd: 20 }));
+  s.updateMatrices();
+
+  device.pushErrorScope('validation');
+  const stats = { ...renderer.render(s, cam, { time: 0 }) };
+  const draw = (renderer as any).foliageDraws[0].draw;
+  const args = device.createBuffer({ size: 20, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const objects = device.createBuffer({ size: draw.regionSlots * 208, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const pixels = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const e = device.createCommandEncoder();
+  e.copyBufferToBuffer(draw.args, 0, args, 0, 20);
+  e.copyBufferToBuffer(draw.objects, 0, objects, 0, draw.regionSlots * 208);
+  e.copyTextureToBuffer({ texture: current! }, { buffer: pixels, bytesPerRow: bpr }, [W, H]);
+  device.queue.submit([e.finish()]);
+  await Promise.all([args.mapAsync(GPUMapMode.READ), objects.mapAsync(GPUMapMode.READ), pixels.mapAsync(GPUMapMode.READ)]);
+  const a = new Uint32Array(args.getMappedRange()).slice();
+  const obj = new Float32Array(objects.getMappedRange()).slice();
+  const px = new Uint8Array(pixels.getMappedRange()).slice();
+  args.destroy();
+  objects.destroy();
+  pixels.destroy();
+  const err = await device.popErrorScope();
+  const scatter = foliage.instances();
+  check('foliage renders without errors', !err && stats.foliage === scatter.count && scatter.count > 2000, err?.message ?? JSON.stringify(stats));
+
+  const m = tuft.mesh;
+  const center: [number, number, number] = [(m.boundsMin[0] + m.boundsMax[0]) / 2, (m.boundsMin[1] + m.boundsMax[1]) / 2, (m.boundsMin[2] + m.boundsMax[2]) / 2];
+  const radius = Math.hypot(m.boundsMax[0] - center[0], m.boundsMax[1] - center[1], m.boundsMax[2] - center[2]);
+  const cpu = cullFoliage(scatter.data, scatter.count, frustumPlanes(cam.viewProjection()), cam.position, 12, 20, center, radius);
+  // The GPU writes the survivors in no fixed order: compare them as sets of positions.
+  const key = (x: number, y: number, z: number) => `${x.toFixed(3)} ${y.toFixed(3)} ${z.toFixed(3)}`;
+  const want = new Set(cpu.map((i) => key(scatter.data[i * 8], scatter.data[i * 8 + 1], scatter.data[i * 8 + 2])));
+  const got = new Set<string>();
+  for (let k = 0; k < a[1]; k++) got.add(key(obj[k * 52 + 12], obj[k * 52 + 13], obj[k * 52 + 14]));
+  let missing = 0;
+  for (const w of want) if (!got.has(w)) missing++;
+  // Float32 on the GPU against float64 here: an instance right at a plane or the fade's edge may land on either side.
+  check('the GPU draws the instances the CPU reference keeps', a[0] === m.indices.length && Math.abs(a[1] - cpu.length) <= Math.max(2, cpu.length * 0.002) && missing <= Math.max(2, cpu.length * 0.002) && cpu.length > 300,
+    `${a[1]} drawn, ${cpu.length} by the CPU, ${missing} missing, of ${scatter.count}`);
+  check('…fewer than scattered: the fade and the frustum leave some out', a[1] < scatter.count * 0.9, `${a[1]} of ${scatter.count}`);
+
+  const bgra = (fakeContext as any).format === 'bgra8unorm';
+  const lum = (p: [number, number, number]) => {
+    const [x, y] = cam.worldToScreen(p, W, H)!;
+    const o = Math.round(y) * bpr + Math.round(x) * 4;
+    return [px[o + (bgra ? 2 : 0)], px[o + 1], px[o + (bgra ? 0 : 2)]];
+  };
+  let green = 0;
+  for (let y = 0; y < H; y += 4) for (let x = 0; x < W; x += 4) {
+    const o = y * bpr + x * 4;
+    if (px[o + 1] > px[o + (bgra ? 2 : 0)] * 1.5 && px[o + 1] > 40) green++;
+  }
+  check('the field shows in the frame', green > 500, `${green} green samples; near the camera ${JSON.stringify(lum([0, 0, 6]))}`);
+
+  // Casting shadows: the same instances go into the cascades too.
+  foliage.castShadows = true;
+  device.pushErrorScope('validation');
+  renderer.render(s, cam, { time: 0 });
+  const shadowErr = await device.popErrorScope();
+  check('foliage that casts shadows is culled for the cascades too', !shadowErr && (renderer as any).foliageDraws[0].draw.views > 1, shadowErr?.message ?? '');
+  const raw = Buffer.alloc((W * 4 + 1) * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const o = y * bpr + x * 4, d = y * (W * 4 + 1) + 1 + x * 4;
+      raw[d] = px[o + (bgra ? 2 : 0)];
+      raw[d + 1] = px[o + 1];
+      raw[d + 2] = px[o + (bgra ? 0 : 2)];
+      raw[d + 3] = 255;
+    }
+  }
+  writeFileSync(`${OUT}/foliage.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
 await new Promise((r) => setTimeout(r, 100));
