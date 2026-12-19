@@ -148,12 +148,19 @@ export function simplifyLevels(vertices: Float32Array, indices: Uint32Array, tar
 
   // Position ids: vertices at exactly the same place share one, so topology is by position (seams don't split it).
   const posId = new Uint32Array(n);
-  const byPos = new Map<string, number>();
+  // Welded by the positions' exact bits: a hash of them, then a check of the vertices in that bucket.
+  const bits = new Uint32Array(vertices.buffer, vertices.byteOffset, vertices.length);
+  const buckets = new Map<number, number[]>();
   for (let i = 0; i < n; i++) {
     const o = i * STRIDE;
-    const key = `${vertices[o]},${vertices[o + 1]},${vertices[o + 2]}`;
-    let id = byPos.get(key);
-    if (id === undefined) byPos.set(key, (id = i));
+    // −0 and 0 are the same place.
+    const x = bits[o] === 0x80000000 ? 0 : bits[o], y = bits[o + 1] === 0x80000000 ? 0 : bits[o + 1], z = bits[o + 2] === 0x80000000 ? 0 : bits[o + 2];
+    const hash = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0;
+    let list = buckets.get(hash);
+    if (!list) buckets.set(hash, (list = []));
+    let id = -1;
+    for (const j of list) if (vertices[j * STRIDE] === vertices[o] && vertices[j * STRIDE + 1] === vertices[o + 1] && vertices[j * STRIDE + 2] === vertices[o + 2]) id = j;
+    if (id < 0) list.push((id = i));
     posId[i] = id;
   }
   // Locked: on a border (an edge, by position, that only one triangle uses) or a seam (a position used by vertices
@@ -205,38 +212,52 @@ export function simplifyLevels(vertices: Float32Array, indices: Uint32Array, tar
   const target = new Int32Array(n).fill(-1);
   const heap = new Heap();
 
-  const triNormal = (a: number, b: number, c: number): [number, number, number] => {
-    const ux = px(b) - px(a), uy = py(b) - py(a), uz = pz(b) - pz(a);
-    const vx = px(c) - px(a), vy = py(c) - py(a), vz = pz(c) - pz(a);
-    return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  // A vertex has a handful of neighbours: small arrays searched linearly beat sets here.
+  const neighbours = (u: number): number[] => {
+    const out: number[] = [];
+    for (const t of around[u]) {
+      if (!alive[t]) continue;
+      for (let k = 0; k < 3; k++) {
+        const w = tris[t * 3 + k];
+        if (w !== u && !out.includes(w)) out.push(w);
+      }
+    }
+    return out;
   };
-  const neighbours = (u: number): Set<number> => {
-    const s = new Set<number>();
-    for (const t of around[u]) if (alive[t]) for (let k = 0; k < 3; k++) if (tris[t * 3 + k] !== u) s.add(tris[t * 3 + k]);
-    return s;
-  };
-  const neighbourPositions = (u: number): Set<number> => {
-    const s = new Set<number>();
-    for (const t of around[u]) if (alive[t]) for (let k = 0; k < 3; k++) if (tris[t * 3 + k] !== u) s.add(posId[tris[t * 3 + k]]);
-    return s;
+  const neighbourPositions = (u: number): number[] => {
+    const out: number[] = [];
+    for (const t of around[u]) {
+      if (!alive[t]) continue;
+      for (let k = 0; k < 3; k++) {
+        const w = tris[t * 3 + k];
+        if (w !== u && !out.includes(posId[w])) out.push(posId[w]);
+      }
+    }
+    return out;
   };
 
   /** Whether moving u onto v keeps every remaining triangle of u facing the same way and the surface a manifold. */
-  const valid = (u: number, v: number): boolean => {
-    const pu = neighbourPositions(u), pv = neighbourPositions(v);
+  const valid = (u: number, v: number, pu = neighbourPositions(u)): boolean => {
+    const pv = neighbourPositions(v);
     let shared = 0;
-    for (const p of pu) if (pv.has(p)) shared++;
+    for (const p of pu) if (pv.includes(p)) shared++;
     // An interior edge has exactly two triangles, so exactly two shared neighbours.
     if (shared !== 2) return false;
     for (const t of around[u]) {
       if (!alive[t]) continue;
       const a = tris[t * 3], b = tris[t * 3 + 1], c = tris[t * 3 + 2];
       if (a === v || b === v || c === v || posId[a] === posId[v] || posId[b] === posId[v] || posId[c] === posId[v]) continue;
-      const before = triNormal(a, b, c);
-      const after = triNormal(a === u ? v : a, b === u ? v : b, c === u ? v : c);
-      const lb = Math.hypot(...before), la = Math.hypot(...after);
+      // The triangle's normal before and after u moves to v (unnormalized), without allocating.
+      const a2 = a === u ? v : a, b2 = b === u ? v : b, c2 = c === u ? v : c;
+      let ux = px(b) - px(a), uy = py(b) - py(a), uz = pz(b) - pz(a);
+      let wx = px(c) - px(a), wy = py(c) - py(a), wz = pz(c) - pz(a);
+      const n0 = uy * wz - uz * wy, n1 = uz * wx - ux * wz, n2 = ux * wy - uy * wx;
+      ux = px(b2) - px(a2); uy = py(b2) - py(a2); uz = pz(b2) - pz(a2);
+      wx = px(c2) - px(a2); wy = py(c2) - py(a2); wz = pz(c2) - pz(a2);
+      const m0 = uy * wz - uz * wy, m1 = uz * wx - ux * wz, m2 = ux * wy - uy * wx;
+      const lb = Math.sqrt(n0 * n0 + n1 * n1 + n2 * n2), la = Math.sqrt(m0 * m0 + m1 * m1 + m2 * m2);
       if (la < 1e-12 * lb) return false;
-      if ((before[0] * after[0] + before[1] * after[1] + before[2] * after[2]) / (lb * la) < 0.2) return false;
+      if ((n0 * m0 + n1 * m1 + n2 * m2) < 0.2 * lb * la) return false;
     }
     return true;
   };
@@ -247,11 +268,12 @@ export function simplifyLevels(vertices: Float32Array, indices: Uint32Array, tar
     target[u] = -1;
     if (locked[u] || removed[u]) return;
     // Cheapest first (ties by index, for determinism); the first valid one wins.
-    const options = [...neighbours(u)].map((v) => ({ v, cost: Math.max(0, quadricError(quadrics, u * 10, px(v), py(v), pz(v))) }));
+    const options = neighbours(u).map((v) => ({ v, cost: Math.max(0, quadricError(quadrics, u * 10, px(v), py(v), pz(v))) }));
     options.sort((a, b) => a.cost - b.cost || a.v - b.v);
+    const pu = neighbourPositions(u);
     let best = Infinity, bestV = -1;
     for (const o of options) {
-      if (!valid(u, o.v)) continue;
+      if (!valid(u, o.v, pu)) continue;
       best = o.cost;
       bestV = o.v;
       break;
@@ -277,7 +299,7 @@ export function simplifyLevels(vertices: Float32Array, indices: Uint32Array, tar
     if (e > maxError) break;
     error = Math.max(error, e);
     // Collapse: u's triangles move onto v; the ones that had both die.
-    const touched = new Set<number>(neighbours(u));
+    const touched = neighbours(u);
     for (const t of around[u]) {
       if (!alive[t]) continue;
       let hasV = false;
@@ -291,6 +313,8 @@ export function simplifyLevels(vertices: Float32Array, indices: Uint32Array, tar
       around[v].push(t);
     }
     around[u] = [];
+    // Dead triangles would otherwise pile up in v's list and slow every later look at it.
+    around[v] = around[v].filter((t) => alive[t] === 1);
     removed[u] = 1;
     for (let k = 0; k < 10; k++) quadrics[v * 10 + k] += quadrics[u * 10 + k];
     for (const w of touched) plan(w);

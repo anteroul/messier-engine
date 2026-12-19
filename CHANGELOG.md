@@ -51,6 +51,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Changed
 
+- Levels of detail are built while a scene loads (and about a quarter faster), instead of stopping the first frame
+  that draws a large mesh with Level of detail on.
 - Built games are much smaller: a game whose scenes and scripts use no physics is built without the physics engine
   (about 550–700 kB instead of over 5 MB; Build Settings' **Physics: Always** and `messier build --physics always`
   include it anyway), and the project inside every game is compressed (the demo's page went from 6.1 to 5.3 MB).

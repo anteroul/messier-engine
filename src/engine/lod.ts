@@ -1,9 +1,11 @@
 import { Mesh } from './mesh';
+import { MeshRenderer } from './meshRenderer';
+import type { GameObject } from './scene';
 import { compactMesh, simplifyLevels } from './simplify';
 
 // Levels of detail: coarser copies of a mesh (simplify.ts) drawn in its place as it gets small on screen. A chain is
-// built the first time a renderer with `lod` on draws the mesh, and shared by every renderer of it; it isn't saved,
-// since the simplifier is deterministic.
+// built while the scene loads (prepareLods()), or else the first time a renderer with `lod` on draws the mesh, and
+// shared by every renderer of it; it isn't saved, since the simplifier is deterministic.
 
 /** Coarser levels a chain can have, each about half the triangles of the one before. */
 export const LOD_LEVELS = 3;
@@ -58,4 +60,23 @@ export function lodLevel(screenSize: number, levels: number, current: number): n
   if (wanted > current && x < current + 1 + 0.1) return Math.min(current, levels);
   if (wanted < current && x > current - 0.1) return Math.min(current, levels);
   return wanted;
+}
+
+/**
+ * Builds the chains of every mesh under `root` whose renderer has `lod` on (active or not: a pool object turned on
+ * later shouldn't stop a frame), so the first frame that draws them doesn't stop for it. Scene loads call it
+ * (ProjectResources.instantiate(), the editor after it opens a scene). It yields between meshes, so a loading bar keeps
+ * moving.
+ */
+export async function prepareLods(root: GameObject): Promise<void> {
+  const meshes = new Set<Mesh>();
+  root.traverse((o) => {
+    for (const c of o.components) if (c instanceof MeshRenderer && c.lod && c.mesh && !chains.has(c.mesh)) meshes.add(c.mesh);
+  });
+  let first = true;
+  for (const mesh of meshes) {
+    if (!first) await new Promise((r) => setTimeout(r, 0));
+    first = false;
+    meshLods(mesh);
+  }
 }
