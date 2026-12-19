@@ -22,6 +22,9 @@ Add a line under **Unreleased** with every user-visible change.
   blend over a terrain where they're painted: **＋ Layer** in its section, then 🖌 on a layer and drag. Without layers
   the object's material colors it, as before. `.terrain` files gain the painted weights (version 2; version 1 still
   opens).
+- HDR skies: `.hdr` (Radiance) panoramas import like other images and keep their full brightness, so a sun or moon
+  in the image glows and lights the scene as bright as it really is. Lanternfall's night sky is one, with a bright moon
+  and stars.
 - Fog: the scene's new **Fog** section (and `set_scene_settings`' `fog`) fades surfaces into a color with distance,
   optionally lying low with a height falloff; meshes, terrain, foliage, particles and gradient or image skies all fade
   by their own distance. Lanternfall's valley has night mist.

@@ -16,6 +16,7 @@ import { vec3 } from '@root/src/engine/math.ts';
 import { Foliage, FOLIAGE_INSTANCE_FLOATS } from '@root/src/engine/foliage.ts';
 import { SHRINE_Z, WATER_LEVEL, groundHeight, riverZ } from '@root/src/lanternfall/valley.ts';
 import { Terrain } from '@root/src/engine/terrain.ts';
+import { texelDirection } from '@root/src/lanternfall/sky.ts';
 import { initPhysics } from '@root/src/engine/physics.ts';
 import { buildLanternfallProject } from '@root/src/lanternfall/index.ts';
 
@@ -35,7 +36,7 @@ const readModelFile = async (uri: string) => {
 await initPhysics();
 const built = await buildLanternfallProject(readModelFile);
 eq('scenes, in build order', built.buildScenes().map((s) => s.name), ['Valley', 'Benchmark']);
-eq('assets: the kit and the prefabs', built.assets.map((a) => a.path).sort(), ['models/lanternfall.glb', 'prefabs/Lantern.prefab', 'prefabs/Stone Lantern.prefab', 'terrain/Valley.terrain']);
+eq('assets: the kit, the prefabs, the sky and the terrain', built.assets.map((a) => a.path).sort(), ['models/lanternfall.glb', 'prefabs/Lantern.prefab', 'prefabs/Stone Lantern.prefab', 'sky/Night.hdr', 'terrain/Valley.terrain']);
 
 // ---- as a project folder: it opens like any project, and its scripts type-check against the script types
 const types = spawnSync(process.execPath, [`${root}/scripts/messier-types.mjs`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
@@ -97,6 +98,18 @@ check('its layers are painted by rule: grass by the river, mud on the terraces, 
   JSON.stringify([weightOf(0, riverZ(0) - 30, 0), weightOf(-200, riverZ(-200) - 200, 1), weightOf(0, SHRINE_Z + 40, 3)]));
 const moon = valley.query(Light).filter((l) => l.type === 'directional');
 check('the moon is the shadow-casting directional light', moon.length === 1 && moon[0].castShadows);
+{
+  // The night sky: an HDR panorama asset whose moon (far brighter than white) is where the moon light comes from.
+  const sky = valley.sky;
+  const hdr = sky.texture?.hdr;
+  const moonDir = vec3.scale(moon[0].gameObject.transform.forward, -1);
+  let brightest = 0, at = -1;
+  if (hdr) for (let i = 0; i < hdr.width * hdr.height; i++) if (hdr.data[i * 4] > brightest) brightest = hdr.data[(at = i) * 4];
+  const d = hdr ? texelDirection(at % hdr.width, Math.floor(at / hdr.width)) : [0, 0, 0];
+  check('the sky is an .hdr panorama, with its moon far brighter than white where the moon light comes from',
+    sky.mode === 'image' && !!hdr && sky.texture?.ref && 'asset' in sky.texture.ref && brightest > 10 && vec3.dot(d as [number, number, number], moonDir) > 0.999,
+    JSON.stringify({ mode: sky.mode, brightest, d, moonDir }));
+}
 
 // ---- the free camera flies where it looks
 function frame(scene: Scene, dt = 1 / 60): void {

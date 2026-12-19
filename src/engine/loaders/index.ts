@@ -6,24 +6,28 @@ import { tagAssetResources } from '../serialize';
 import { loadAudioClip } from './audio';
 import { loadGLTF } from './gltf';
 import { loadOBJ } from './obj';
+import { decodeHDR } from './hdr';
 import { fileResolver, mimeFromName, recordingResolver, urlResolver, type MemoryFile, type ResourceResolver } from './resources';
 
 export { loadGLTF } from './gltf';
 export { loadOBJ } from './obj';
 export * from './resources';
 export * from './audio';
+export * from './hdr';
 
 export const MODEL_EXTENSIONS = ['glb', 'gltf', 'obj'];
 const extOf = (name: string) => name.split('?')[0].split('.').pop()?.toLowerCase() ?? '';
 const baseName = (name: string) => decodeURIComponent(name.split('?')[0].split('/').pop() ?? name).replace(/\.[^.]+$/, '');
 
 /** Image files that can be a project asset of their own (a sky panorama). */
-export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'];
+/** Image files a project can hold; `.hdr` (Radiance RGBE) ones keep their full brightness (Texture.hdr). */
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'hdr'];
 
 export const isImageFile = (name: string) => IMAGE_EXTENSIONS.includes(extOf(name));
 
 /** Decodes an image file into a texture named after the file. */
 export async function loadImageTexture(fileName: string, data: ArrayBuffer): Promise<Texture> {
+  if (extOf(fileName) === 'hdr') return Texture.fromHDR(decodeHDR(new Uint8Array(data)), baseName(fileName));
   return Texture.fromBlob(new Blob([data], { type: mimeFromName(fileName) }), baseName(fileName));
 }
 

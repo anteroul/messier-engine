@@ -15,6 +15,8 @@ import {
 import { benchmarkPath, buildBenchmark, buildLanternfallPrefabs, buildValley, type LanternfallKit } from './scene';
 import { lanternfallScripts } from './scripts';
 import { valleyTerrain } from './valley';
+import { nightPanorama } from './sky';
+import { encodeHDR, loadImageTexture } from '../engine/loaders';
 import { encodeTerrain } from '../engine/terrain';
 
 // The Lanternfall example project (greybox): a night valley sized past today's renderer limits, and the benchmark
@@ -31,6 +33,7 @@ export const LANTERNFALL_SCENES = ['Valley', 'Benchmark'] as const;
 /** Asset ids: fixed, so the folder doesn't change between builds. */
 const KIT_ID = 'lanternfall-kit';
 const TERRAIN_ID = 'lanternfall-valley';
+const SKY_ID = 'lanternfall-night-sky';
 const prefabId = (name: string) => `prefab-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
 /** Builds the project. `readModelFile` supplies lanternfall.glb by name. */
@@ -76,7 +79,13 @@ export async function buildLanternfallProject(readModelFile: ResourceResolver): 
   valley.ref = { asset: TERRAIN_ID, index: 0 };
   project.assets.push({ id: TERRAIN_ID, name: 'Valley', path: 'terrain/Valley.terrain', files: [{ name: 'Valley.terrain', bytes: encodeTerrain(valley) }] });
 
-  const builders = { Valley: (s: Scene) => buildValley(s, kit, valley, scriptList), Benchmark: (s: Scene) => buildBenchmark(s, scriptList) };
+  // The night sky: an HDR panorama with a bright moon, generated here (sky.ts) and kept as an image asset.
+  const skyFile = encodeHDR(nightPanorama());
+  const sky = await loadImageTexture('Night.hdr', skyFile.buffer);
+  sky.ref = { asset: SKY_ID, index: 0 };
+  project.assets.push({ id: SKY_ID, name: 'Night', path: 'sky/Night.hdr', files: [{ name: 'Night.hdr', bytes: skyFile }] });
+
+  const builders = { Valley: (s: Scene) => buildValley(s, kit, valley, sky, scriptList), Benchmark: (s: Scene) => buildBenchmark(s, sky, scriptList) };
   for (const name of LANTERNFALL_SCENES) {
     const scene = new Scene(scripts);
     scene.prefabs = resources;
