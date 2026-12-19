@@ -56,17 +56,19 @@ item to its design doc in `docs/design/` when it has one.
 - [x] Save data, tweens, timers
 - [x] Navmesh + pathfinding
 
-## Phase 5: Scale
+## Phase 5: Scale (done)
 
-Plan: [design/phase-5-scale.md](design/phase-5-scale.md). Measured with [Lanternfall](design/lanternfall.md)'s
-benchmark, whose greybox and baseline come first.
+Plan and measurements: [design/phase-5-scale.md](design/phase-5-scale.md) (its last section lists the loose ends).
+Measured with [Lanternfall](design/lanternfall.md)'s benchmark: from about 140 fps (33 in the slowest 1%) to about 500
+(120) on the same machine, with every lantern lighting.
 
-- [ ] Clustered forward lighting
-- [ ] GPU-driven + occlusion culling
-- [ ] LOD + compressed assets (KTX2 / meshopt)
-- [ ] Terrain + foliage
-- [x] Fog (distance and height)
-- [x] HDR skies (`.hdr` panoramas)
+- [x] Clustered forward lighting: up to 4,096 lights in view (0.16.0)
+- [x] GPU-driven + occlusion culling (0.16.0)
+- [x] LOD + compressed assets: automatic and hand-made levels of detail, KTX2 textures (and compressing them in builds),
+  meshopt geometry, builds without physics when unused, split builds (0.16.0)
+- [x] Terrain + foliage: sculpting and painted layers, scattered foliage with wind and a painted mask (0.16.0)
+- [x] Fog (distance and height) (0.16.0)
+- [x] HDR skies (`.hdr` panoramas) (0.16.0)
 
 ## Phase 6: Platform
 
