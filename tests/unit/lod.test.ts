@@ -91,3 +91,44 @@ import { createCube, createSphere } from '@root/src/engine/primitives.ts';
   applySceneData(loaded, JSON.parse(JSON.stringify(data)), new ProjectResources(new Project()), []);
   eq('and loaded back', loaded.root.children.map((o) => o.getComponent(MeshRenderer)!.lod), [true, false]);
 }
+
+// ---- built ahead: while a scene loads, not on the first frame that draws it
+{
+  const { prepareLods } = await import('@root/src/engine/lod.ts');
+  const { Mesh } = await import('@root/src/engine/mesh.ts');
+  const fresh = () => {
+    const m = createSphere(1, 40, 20);
+    return new Mesh('fresh', m.vertices, m.indices);
+  };
+  const scene = new Scene();
+  const on = scene.add(new GameObject('On')), pooled = scene.add(new GameObject('Pooled')), off = scene.add(new GameObject('Off'));
+  for (const o of [on, pooled, off]) {
+    o.mesh = fresh();
+    o.material = new Material('m');
+  }
+  on.getComponent(MeshRenderer)!.lod = true;
+  pooled.getComponent(MeshRenderer)!.lod = true;
+  pooled.setActive(false);
+  // A spy: meshLods() builds a chain at most once per mesh, so building ahead means the later call is instant.
+  await prepareLods(scene.root);
+  const t0 = performance.now();
+  const chains = [on, pooled].map((o) => meshLods(o.mesh!));
+  const later = performance.now() - t0;
+  check('prepareLods builds the chains of lod renderers ahead, inactive ones too, so drawing them later costs nothing', chains.every((c) => c.length === 3) && later < 5, `${later.toFixed(2)} ms`);
+
+  const { Project, ProjectResources } = await import('@root/src/engine/project.ts');
+  const { serializeScene } = await import('@root/src/engine/serialize.ts');
+  const { ScriptLibrary } = await import('@root/src/engine/scripting.ts');
+  const src = new Scene();
+  const rock = src.add(new GameObject('Rock'));
+  rock.mesh = createSphere(1, 44, 22);
+  rock.material = new Material('m');
+  rock.getComponent(MeshRenderer)!.lod = true;
+  const p = new Project();
+  p.scenes = [{ id: 's', name: 'Main', data: serializeScene(src, []) }];
+  const loaded = await new ProjectResources(p).instantiate(p.scenes[0], new ScriptLibrary());
+  const mesh = loaded.findByName('Rock')!.mesh!;
+  const t1 = performance.now();
+  const chain = meshLods(mesh);
+  check('a scene instantiated for play comes with its chains built', chain.length > 0 && performance.now() - t1 < 5);
+}

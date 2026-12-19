@@ -480,7 +480,8 @@ Engine.step(dt)                         src/engine/engine.ts
   Batches keep the order of their groups' first renderer. Levels of detail (`lod.ts`, `simplify.ts`): a renderer with
   `lod` on draws its mesh's chain (`meshLods()`: up to `LOD_LEVELS` coarser meshes, built on first use by a quadric
   edge-collapse simplifier that locks borders and seams, shared by every renderer of the mesh, not saved; none for
-  skinned or morphing meshes): each frame `chooseLevels()` picks a level per renderer from its world box's size on
+  skinned or morphing meshes; `prepareLods()` builds them while a scene loads, in `ProjectResources.instantiate()` and the
+  editor's prewarm, so the first frame that draws one doesn't stop): each frame `chooseLevels()` picks a level per renderer from its world box's size on
   screen (`lodScale`, the projection's cot(fov / 2); orthographic views stay at 0) with hysteresis per slot, a group
   becomes a batch per level in use, and shadow casters draw one level coarser. `renderer.frustumCulling` turns the culling off;
   `RenderStats` counts `instances` and `culled`. Neither file touches the GPU (`tests/unit/batching.test.ts`). A new
