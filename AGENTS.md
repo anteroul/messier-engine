@@ -564,10 +564,15 @@ Engine.step(dt)                         src/engine/engine.ts
   Apply / Revert replace instance objects (`swapObjects`, undoable); a prefab changed outside rebuilds the instances
   from their saved data and clears the undo history.
 - **Builds** (`src/editor/build.ts`, `src/gamePage.ts`, `src/player.ts`, `scripts/player-plugin.mjs`, `sceneManager.ts`):
-  `Project.build` holds the scene order/inclusion and title (saved in the manifest). Build fetches
-  `messier-player.js` (the plugin bundles `src/player.ts` with a nested Vite build: served by the dev server,
-  emitted by `vite build`, always minified and mangled) and writes a .zip with one `index.html`: that script
-  inline plus `project.subset(buildScenes()).encode()` as base64. The player compiles the scripts and plays the
+  `Project.build` holds the scene order/inclusion, title and `physics` (saved in the manifest). Build fetches
+  `messier-player.js`, or `messier-player-lite.js` when `projectUsesPhysics()` (`buildInfo.ts`: physics components in
+  the built scenes or any prefab, prefab overrides included, or a script mentioning physics; `build.physics: 'always'`
+  forces it) says the game doesn't need Rapier (the plugin bundles `src/player.ts` with a nested Vite build, the lite
+  one aliasing Rapier to `physicsStub.ts`, which throws on use and makes `physicsMissing()` true; served by the dev
+  server, emitted by `vite build`, always minified and mangled; only the full one carries Rapier's license notice),
+  and writes a .zip with one `index.html`: that script inline plus `project.subset(buildScenes()).encode()` deflated
+  by `compressProject()` (`CompressionStream('deflate-raw')`, named by the element's `data-encoding`, which the
+  player inflates with `DecompressionStream`) as base64. The player compiles the scripts and plays the
   scenes through `sceneManager` (showing a progress bar while they load: `#loading` in the page, `sceneManager.loadProgress`).
   `SceneSource.load(index, progress)` builds a fresh, not yet running scene (`ProjectResources.instantiate`, whose
   `prepare()` reports the fraction of assets loaded); `sceneManager` switches to it (`loadScene`, last call wins),

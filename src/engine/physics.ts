@@ -352,8 +352,16 @@ export function colliderCorners(c: WorldCollider): Vec3[] {
  */
 export function initPhysics(): Promise<void> {
   return (rapierInit ??= RAPIER.init().then(() => {
-    rapierReady = true;
+    rapierReady = !physicsMissing();
   }));
+}
+
+/**
+ * Whether this runtime was built without physics (a game none of whose scenes or scripts use it: the player bundle's
+ * Rapier is then a stub, physicsStub.ts).
+ */
+export function physicsMissing(): boolean {
+  return (RAPIER as unknown as Record<string, unknown>).missing === true;
 }
 
 let rapierInit: Promise<void> | null = null;
@@ -544,7 +552,9 @@ export class PhysicsWorld {
     const live = scene.query(RigidBody);
     const characters = scene.query(CharacterController);
     if (!live.length && !characters.length && !this._world) return null;
-    if (!rapierReady) throw new Error('Physics is not loaded: await initPhysics() before stepping a scene with rigid bodies');
+    if (!rapierReady) {
+      throw new Error(physicsMissing() ? 'Physics isn\'t included in this build: set Build Settings → Physics to "Always" to include it' : 'Physics is not loaded: await initPhysics() before stepping a scene with rigid bodies');
+    }
     const world = (this._world ??= new RAPIER.World(vec(this.gravity)));
     this._events ??= new RAPIER.EventQueue(true);
     world.gravity = vec(this.gravity);

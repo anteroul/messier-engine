@@ -65,4 +65,5 @@ export * from './loaders';
 export * from './serialize';
 export * from './prefab';
 export * from './project';
+export * from './buildInfo';
 export * from './projectFolder';

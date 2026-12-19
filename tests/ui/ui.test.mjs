@@ -2,7 +2,8 @@
 // server and checks editor state after each interaction. Screenshots go to
 // tests/.out/. Run via `npm run test:ui` (see tests/ui/run.mjs).
 import puppeteer from 'puppeteer-core';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { inflateRawSync } from 'node:zlib';
 import { startMockLLM } from './mockLLM.mjs';
 import { startBridge } from '../../scripts/bridge-server.mjs';
@@ -2588,6 +2589,37 @@ if (entries['index.html']) {
   check('built game reports script errors on the console', gameErrors.length > unexpected.length);
   check('built game: no other console errors/warnings', unexpected.length === 0, unexpected.join(' | '));
   await gamePage.close();
+}
+
+// --- A game without physics: the editor serves the runtime without Rapier, and a game built with it (the Material Lab,
+// by `messier build`) plays from file:// with no console errors
+{
+  const lite = await page.evaluate(async () => {
+    const res = await fetch(`${location.pathname.replace(/[^/]*$/, '')}messier-player-lite.js`);
+    const text = res.ok ? await res.text() : '';
+    return { ok: res.ok, size: text.length, apache: text.includes('Apache License') };
+  });
+  check('the editor serves the runtime without physics, much smaller and without Rapier\'s notice', lite.ok && !lite.apache && lite.size < 1.5e6, JSON.stringify(lite));
+  // The tests run from tests/; the repository is its parent.
+  const repo = join(process.cwd(), '..');
+  if (existsSync(`${repo}/examples/MaterialLab/project.json`)) {
+    mkdirSync(`${OUT}/game-lite`, { recursive: true });
+    const built = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/examples/MaterialLab`, '--out', `${OUT}/game-lite/index.html`], { cwd: repo, encoding: 'utf8' });
+    const litePage = await browser.newPage();
+    const liteErrors = [];
+    litePage.on('console', (m) => {
+      if (m.type() === 'error' || m.type() === 'warning') liteErrors.push(`${m.type()}: ${m.text()}`);
+    });
+    litePage.on('pageerror', (e) => liteErrors.push(`pageerror: ${e.message}`));
+    await litePage.goto(`file://${OUT}/game-lite/index.html`);
+    await litePage.waitForFunction(() => window.engine?.playing && window.engine.renderer.stats.drawCalls > 0, { timeout: 15000 }).catch(() => {});
+    await sleep(800);
+    const run = await litePage.evaluate(() => ({ playing: window.engine?.playing, draws: window.engine?.renderer.stats.drawCalls, scene: window.sceneManager?.activeSceneName }));
+    await litePage.screenshot({ path: `${OUT}/ui-game-lite.png` });
+    check('a game built without physics plays from file:// (compressed project, no Rapier)', built.status === 0 && /without physics/.test(built.stdout) && run.playing && run.draws > 0 && liteErrors.length === 0,
+      JSON.stringify({ out: built.stdout.trim() || built.stderr.trim(), run, liteErrors }));
+    await litePage.close();
+  }
 }
 
 // --- ☰ menu: rename the open scene in place, delete it

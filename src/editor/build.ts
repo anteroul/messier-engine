@@ -1,6 +1,6 @@
-import type { Project, ProjectScene } from '../engine';
+import { projectUsesPhysics, type Project, type ProjectScene } from '../engine';
 import type { Editor } from './editor';
-import { gameHTML, gameTitle, hasCamera } from '../gamePage';
+import { compressProject, gameHTML, gameTitle, hasCamera } from '../gamePage';
 import { createZip } from '../zip';
 
 // File → Build: a Unity-style Build Settings dialog (which scenes go in, in what order) and the export itself, a .zip
@@ -8,11 +8,14 @@ import { createZip } from '../zip';
 // project's built scenes, scripts and assets as an embedded .messier file. It opens straight from the file system.
 
 const PLAYER_URL = `${import.meta.env.BASE_URL}messier-player.js`;
+const PLAYER_LITE_URL = `${import.meta.env.BASE_URL}messier-player-lite.js`;
 
 export class BuildDialog {
   readonly root: HTMLElement;
   private readonly list: HTMLElement;
   private readonly titleInput: HTMLInputElement;
+  private readonly physicsSelect: HTMLSelectElement;
+  private readonly physicsHint: HTMLSpanElement;
   private readonly buildButton: HTMLButtonElement;
   private readonly status: HTMLElement;
   private dragged: string | null = null;
@@ -68,6 +71,27 @@ export class BuildDialog {
     });
     titleRow.append(titleLabel, this.titleInput);
 
+    // Physics: left out of games whose scenes and scripts don't use it, unless asked for.
+    const physicsRow = el('label', 'build-field');
+    const physicsLabel = el('span');
+    physicsLabel.textContent = 'Physics';
+    this.physicsSelect = el('select', 'build-physics');
+    for (const [value, text] of [['auto', 'When used'], ['always', 'Always']]) {
+      const o = el('option');
+      o.value = value;
+      o.textContent = text;
+      this.physicsSelect.append(o);
+    }
+    this.physicsSelect.addEventListener('change', () => {
+      const p = this.project;
+      if (this.physicsSelect.value === 'always') p.build.physics = 'always';
+      else delete p.build.physics;
+      this.editor.project.markChanged();
+      this.refresh();
+    });
+    this.physicsHint = el('span', 'build-physics-hint');
+    physicsRow.append(physicsLabel, this.physicsSelect, this.physicsHint);
+
     const footer = el('div', 'build-footer');
     this.status = el('span', 'build-status');
     this.status.setAttribute('role', 'status');
@@ -75,7 +99,7 @@ export class BuildDialog {
     this.buildButton.title = 'Download the game as a .zip';
     footer.append(this.status, button('Close', 'btn', () => this.close()), this.buildButton);
 
-    card.append(header, listTitle, this.list, hint, titleRow, footer);
+    card.append(header, listTitle, this.list, hint, titleRow, physicsRow, footer);
     this.root.append(card);
   }
 
@@ -104,6 +128,8 @@ export class BuildDialog {
     const p = this.project;
     this.titleInput.value = gameTitle(p);
     this.titleInput.placeholder = p.name;
+    this.physicsSelect.value = p.build.physics ?? 'auto';
+    this.physicsHint.textContent = projectUsesPhysics(p) ? 'included' : 'left out (4.4 MB smaller): nothing uses it';
     const entries = p.buildList();
     let index = 0;
     this.list.replaceChildren(
@@ -205,11 +231,14 @@ export class BuildDialog {
     this.buildButton.disabled = true;
     this.status.textContent = 'Building…';
     try {
-      const res = await fetch(PLAYER_URL);
-      if (!res.ok) throw new Error(`Could not get the game runtime (${PLAYER_URL}: HTTP ${res.status})`);
+      // Games that use no physics get the runtime without Rapier (4.4 MB smaller).
+      const physics = projectUsesPhysics(project, scenes);
+      const url = physics ? PLAYER_URL : PLAYER_LITE_URL;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Could not get the game runtime (${url}: HTTP ${res.status})`);
       const runtime = await res.text();
       const title = gameTitle(project);
-      const html = gameHTML(title, runtime, project.subset(scenes).encode());
+      const html = gameHTML(title, runtime, await compressProject(project.subset(scenes).encode()));
       const zip = await createZip([{ name: 'index.html', data: html }]);
       const file = `${fileSafe(title)}.zip`;
       download(zip, file, 'application/zip');
@@ -219,7 +248,7 @@ export class BuildDialog {
       if (broken.length) warnings.push(`${broken.map((s) => `${s.name}.ts`).join(', ')} ${broken.length > 1 ? 'have' : 'has'} errors`);
       if (noCamera.length) warnings.push(`${noCamera.join(', ')} ${noCamera.length > 1 ? 'have' : 'has'} no camera`);
       const size = zip.byteLength >= 1e6 ? `${(zip.byteLength / 1e6).toFixed(1)} MB` : `${Math.ceil(zip.byteLength / 1e3)} kB`;
-      this.status.textContent = `Built ${file} (${scenes.length} scene${scenes.length > 1 ? 's' : ''}, ${size})`;
+      this.status.textContent = `Built ${file} (${scenes.length} scene${scenes.length > 1 ? 's' : ''}, ${size}${physics ? '' : ', without physics'})`;
       this.editor.notify(`Built ${file}`, 'success');
       if (warnings.length) this.editor.notify(`Build warning: ${warnings.join('; ')}`, 'error');
       return true;

@@ -1,8 +1,10 @@
 // `messier build` and the MCP server's build_game: the same game File → Build makes (one index.html with the runtime
-// and the built scenes embedded), from a loaded project. The Node side supplies the runtime (messier-player.js).
+// and the built scenes embedded), from a loaded project. The Node side supplies the runtime (messier-player.js, or
+// messier-player-lite.js for a game without physics).
 import type { Project } from '../engine/project';
 import type { ScriptLibrary } from '../engine/scripting';
-import { gameHTML, gameTitle, hasCamera } from '../gamePage';
+import { projectUsesPhysics } from '../engine/buildInfo';
+import { compressProject, gameHTML, gameTitle, hasCamera } from '../gamePage';
 import { createZip } from '../zip';
 
 export interface BuiltGame {
@@ -11,21 +13,24 @@ export interface BuiltGame {
   scenes: string[];
   /** index.html. */
   html: string;
+  /** Whether the game includes physics (Rapier); without it the page is about 4.4 MB smaller. */
+  physics: boolean;
   /** What may be wrong with the game: scripts that don't compile, scenes without a camera. */
   warnings: string[];
 }
 
-export function buildGame(project: Project, scripts: ScriptLibrary, runtime: string): BuiltGame {
+export async function buildGame(project: Project, scripts: ScriptLibrary, runtime: (physics: boolean) => Promise<string>): Promise<BuiltGame> {
   const scenes = project.buildScenes();
   if (!scenes.length) throw new Error('The build includes no scenes (see the build settings in project.json)');
   const title = gameTitle(project);
-  const html = gameHTML(title, runtime, project.subset(scenes).encode());
+  const physics = projectUsesPhysics(project, scenes);
+  const html = gameHTML(title, await runtime(physics), await compressProject(project.subset(scenes).encode()));
   const warnings: string[] = [];
   const broken = scripts.scripts.filter((s) => s.compileError);
   if (broken.length) warnings.push(`${broken.map((s) => `${s.name}.ts`).join(', ')} ${broken.length > 1 ? "don't" : "doesn't"} compile`);
   const noCamera = scenes.filter((s) => !hasCamera(s.data.objects)).map((s) => s.name);
   if (noCamera.length) warnings.push(`${noCamera.join(', ')} ${noCamera.length > 1 ? 'have' : 'has'} no camera`);
-  return { title, scenes: scenes.map((s) => s.name), html, warnings };
+  return { title, scenes: scenes.map((s) => s.name), html, physics, warnings };
 }
 
 /** The game as a .zip holding index.html, as the editor downloads it. */
