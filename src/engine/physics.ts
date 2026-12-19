@@ -360,8 +360,11 @@ export function initPhysics(): Promise<void> {
  * Whether this runtime was built without physics (a game none of whose scenes or scripts use it: the player bundle's
  * Rapier is then a stub, physicsStub.ts).
  */
+const STUB_MARKER = 'missing';
+
 export function physicsMissing(): boolean {
-  return (RAPIER as unknown as Record<string, unknown>).missing === true;
+  // Read through a variable: the real package has no such export, and bundlers warn about a static one.
+  return (RAPIER as unknown as Record<string, unknown>)[STUB_MARKER] === true;
 }
 
 let rapierInit: Promise<void> | null = null;

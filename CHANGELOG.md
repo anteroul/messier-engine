@@ -22,6 +22,9 @@ Add a line under **Unreleased** with every user-visible change.
   blend over a terrain where they're painted: **＋ Layer** in its section, then 🖌 on a layer and drag. Without layers
   the object's material colors it, as before. `.terrain` files gain the painted weights (version 2; version 1 still
   opens).
+- KTX2 textures: `.ktx2` images (Basis Universal) import like PNGs, and glTF models using `KHR_texture_basisu` load;
+  they stay compressed on the GPU (BC7, ASTC or ETC2, whichever it takes), four times smaller than plain textures.
+  Games that use them carry the transcoder (about 1 MB); others don't.
 - Levels of detail: a mesh's **Level of detail** checkbox (or `update_object`'s `lod`) draws simplified copies of it
   as it gets small on screen, built automatically, with shadows one level coarser still. A field of spheres drops
   from 706,000 to 134,000 triangles and looks the same.

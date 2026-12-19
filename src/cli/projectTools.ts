@@ -5,6 +5,7 @@ import { applyPose, POSE_INPUT } from '../agent/animationTools';
 import { integer, number, object, string } from '../agent/schema';
 import type { AgentTool, ToolOutput } from '../agent/tools';
 import { buildGame, gameFileName, zipGame } from './build';
+import type { BasisFiles } from '../gamePage';
 import type { CheckReport } from './check';
 import { SCENE_TEMPLATES, templateScene, type SceneTemplate } from './newProject';
 import { RUN_INPUT, runScene, type InputStep } from './run';
@@ -16,6 +17,8 @@ export interface ProjectToolOptions {
   check(): Promise<CheckReport>;
   /** The game runtime for builds, with or without physics; without it there's no build_game. */
   runtime?(physics: boolean): Promise<string>;
+  /** Basis Universal's transcoder files, for builds of projects with KTX2 textures. */
+  basis?(): Promise<BasisFiles>;
   /** Makes WebGPU available (navigator.gpu), or throws saying why it can't; without it there's no screenshot. */
   gpu?(): Promise<void>;
 }
@@ -165,7 +168,7 @@ export function projectTools(session: ProjectSession, opts: ProjectToolOptions):
       mutates: false,
       scoped: false,
       async run(input) {
-        const game = await buildGame(session.project, session.scripts, runtime);
+        const game = await buildGame(session.project, session.scripts, runtime, () => (opts.basis ? opts.basis() : Promise.reject(new Error('This host has no KTX2 transcoder to put in the game'))));
         const out = typeof input.out === 'string' && input.out.trim() ? input.out.trim().replace(/\\/g, '/') : `build/${gameFileName(game.title, '.zip')}`;
         if (out.startsWith('/') || /^[A-Za-z]:/.test(out) || out.split('/').includes('..')) return { text: 'out must be a path inside the project folder', isError: true };
         const bytes = out.toLowerCase().endsWith('.html') ? new TextEncoder().encode(game.html) : await zipGame(game);

@@ -1,0 +1,227 @@
+{
+  "format": "messier-scene",
+  "version": 3,
+  "settings": {
+    "ambientColor": [
+      0.55,
+      0.62,
+      0.75
+    ],
+    "ambientIntensity": 0.25,
+    "background": [
+      0.06,
+      0.062,
+      0.065
+    ],
+    "exposure": 1,
+    "shadowDistance": 50,
+    "shadowCascades": 4,
+    "sky": {
+      "mode": "gradient",
+      "top": [
+        0.045,
+        0.11,
+        0.34
+      ],
+      "horizon": [
+        0.34,
+        0.4,
+        0.52
+      ],
+      "ground": [
+        0.05,
+        0.047,
+        0.043
+      ],
+      "sunSize": 1.2,
+      "sunGlow": 0.35,
+      "intensity": 1,
+      "rotation": 0,
+      "lighting": 1
+    },
+    "post": {
+      "antialiasing": "msaa",
+      "bloom": 0,
+      "bloomThreshold": 1,
+      "bloomScatter": 0.7
+    },
+    "physics": {
+      "gravity": [
+        0,
+        -9.81,
+        0
+      ],
+      "iterations": 4
+    }
+  },
+  "objects": [
+    {
+      "name": "Main Camera",
+      "position": [
+        0,
+        3,
+        8
+      ],
+      "rotation": [
+        -0.15086421301686437,
+        0,
+        0,
+        0.9885544948209997
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "castShadows": true,
+      "camera": {
+        "projection": "perspective",
+        "fovDeg": 60,
+        "orthoSize": 5,
+        "near": 0.1,
+        "far": 500,
+        "priority": 0
+      }
+    },
+    {
+      "name": "Sun",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        -0.40821789367673483,
+        0.23456971600980447,
+        -0.109381654946615,
+        0.875426098065593
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "castShadows": true,
+      "light": {
+        "type": "directional",
+        "color": [
+          1,
+          0.96,
+          0.9
+        ],
+        "intensity": 3,
+        "range": 12,
+        "innerAngle": 20,
+        "outerAngle": 30,
+        "castShadows": true
+      }
+    },
+    {
+      "name": "Ground",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "castShadows": true,
+      "mesh": {
+        "primitive": "plane",
+        "args": [
+          10,
+          1
+        ]
+      },
+      "material": {
+        "name": "Ground",
+        "baseColor": [
+          0.3,
+          0.32,
+          0.35,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.95,
+        "emissive": [
+          0,
+          0,
+          0
+        ],
+        "emissiveStrength": 1,
+        "normalScale": 1,
+        "occlusionStrength": 1,
+        "alphaCutoff": 0,
+        "doubleSided": false,
+        "unlit": false,
+        "blend": "opaque"
+      }
+    },
+    {
+      "name": "Cube",
+      "position": [
+        0,
+        0.5,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "castShadows": true,
+      "mesh": {
+        "primitive": "cube",
+        "args": [
+          1
+        ]
+      },
+      "material": {
+        "name": "Cube",
+        "baseColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "metallic": 0,
+        "roughness": 0.4,
+        "emissive": [
+          0,
+          0,
+          0
+        ],
+        "emissiveStrength": 1,
+        "normalScale": 1,
+        "occlusionStrength": 1,
+        "alphaCutoff": 0,
+        "doubleSided": false,
+        "unlit": false,
+        "blend": "opaque",
+        "baseColorTexture": {
+          "asset": "mxtreq490xyfy3",
+          "index": 0
+        }
+      }
+    }
+  ]
+}

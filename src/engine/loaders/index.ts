@@ -20,14 +20,18 @@ const extOf = (name: string) => name.split('?')[0].split('.').pop()?.toLowerCase
 const baseName = (name: string) => decodeURIComponent(name.split('?')[0].split('/').pop() ?? name).replace(/\.[^.]+$/, '');
 
 /** Image files that can be a project asset of their own (a sky panorama). */
-/** Image files a project can hold; `.hdr` (Radiance RGBE) ones keep their full brightness (Texture.hdr). */
-export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'hdr'];
+/**
+ * Image files a project can hold; `.hdr` (Radiance RGBE) ones keep their full brightness (Texture.hdr), `.ktx2` ones
+ * (Basis Universal) stay compressed on the GPU (Texture.compressed).
+ */
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'hdr', 'ktx2'];
 
 export const isImageFile = (name: string) => IMAGE_EXTENSIONS.includes(extOf(name));
 
 /** Decodes an image file into a texture named after the file. */
 export async function loadImageTexture(fileName: string, data: ArrayBuffer): Promise<Texture> {
   if (extOf(fileName) === 'hdr') return Texture.fromHDR(decodeHDR(new Uint8Array(data)), baseName(fileName));
+  if (extOf(fileName) === 'ktx2') return Texture.fromKTX2(new Uint8Array(data), baseName(fileName));
   return Texture.fromBlob(new Blob([data], { type: mimeFromName(fileName) }), baseName(fileName));
 }
 

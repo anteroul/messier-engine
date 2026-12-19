@@ -86,6 +86,18 @@ globalThis.OfflineAudioContext ??= class {
   }
 };
 const cli = await importTS(`export * from './src/cli/index.ts';`);
+/** Basis Universal's transcoder and its license (public/basis/), for games with KTX2 textures. */
+function basisFiles() {
+  const dir = join(root, 'public/basis');
+  return { script: readFileSync(join(dir, 'basis_transcoder.js'), 'utf8'), wasm: readFileSync(join(dir, 'basis_transcoder.wasm')), license: readFileSync(join(dir, 'LICENSE'), 'utf8') };
+}
+// KTX2 textures: Basis Universal's transcoder from the editor's public/basis/, read when the first one loads.
+cli.setTextureTranscoder(() =>
+  cli.createBasisTranscoder(
+    cli.basisFactory(readFileSync(join(root, 'public/basis/basis_transcoder.js'), 'utf8'), createRequire(import.meta.url)),
+    readFileSync(join(root, 'public/basis/basis_transcoder.wasm')),
+  ),
+);
 /** ensureGPU()'s work, once per process. */
 let gpuReady = null;
 globalThis.createImageBitmap = (source) => cli.decodeBitmap(source instanceof Blob ? source : new Blob([source]));
@@ -189,7 +201,7 @@ async function build() {
   await session.sync();
   const { bundlePlayer } = await import('./player-plugin.mjs');
   if (flags['--physics'] === 'always') session.project.build.physics = 'always';
-  const game = await cli.buildGame(session.project, session.scripts, (physics) => bundlePlayer(root, undefined, { physics }));
+  const game = await cli.buildGame(session.project, session.scripts, (physics) => bundlePlayer(root, undefined, { physics }), async () => basisFiles());
   const out = resolve(flags['--out'] ?? cli.gameFileName(game.title, '.zip'));
   const bytes = out.toLowerCase().endsWith('.html') ? Buffer.from(game.html) : await cli.zipGame(game);
   mkdirSync(dirname(out), { recursive: true });
@@ -362,6 +374,7 @@ function projectExtras(session, dir) {
   const runtimes = new Map();
   return cli.projectTools(session, {
     check: () => cli.checkProject(nodeFolder(dir), { typecheck, locateSyntaxError }),
+    basis: async () => basisFiles(),
     runtime: async (physics) => {
       const { bundlePlayer } = await import('./player-plugin.mjs');
       if (!runtimes.has(physics)) runtimes.set(physics, bundlePlayer(root, undefined, { physics }));

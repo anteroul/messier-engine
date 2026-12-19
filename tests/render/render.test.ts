@@ -2538,6 +2538,65 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   check('…and looks nearly the same', differing < W * H * 0.01, `${differing} pixels differ`);
 }
 
+// ---- KTX2 textures: each fixture (four flat quadrants: red, green, blue, white from the top left) through the device's
+// compressed format, then through the RGBA fallback, lands on screen in the right places.
+{
+  const { Material, Texture, createPlane, setTextureTranscoder, createBasisTranscoder, basisFactory } = engine;
+  const { createRequire } = await import('node:module');
+  const root = new URL('../..', import.meta.url).pathname;
+  setTextureTranscoder(() => createBasisTranscoder(basisFactory(readFileSync(`${root}public/basis/basis_transcoder.js`, 'utf8'), createRequire(import.meta.url)), readFileSync(`${root}public/basis/basis_transcoder.wasm`)));
+  const device = renderer.device;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const s = new Scene();
+  s.background = [0, 0, 0];
+  const quad = s.add(new GameObject('Quad'));
+  quad.mesh = createPlane(2);
+  quad.transform.setEulerDeg(90, 0, 0);
+  s.updateMatrices();
+  const cam = new Camera();
+  cam.position = [0, 0, 2.2];
+  cam.target = [0, 0, 0];
+  cam.aspect = W / H;
+  cam.fovDeg = 60;
+  const bgra = (fakeContext as any).format === 'bgra8unorm';
+  const shot = async (tex: InstanceType<typeof Texture>) => {
+    quad.material = new Material('KTX2', { unlit: true });
+    quad.material.baseColorTexture = tex;
+    renderer.render(s, cam, { time: 0 });
+    const buf = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const e = device.createCommandEncoder();
+    e.copyTextureToBuffer({ texture: current! }, { buffer: buf, bytesPerRow: bpr }, [W, H]);
+    device.queue.submit([e.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const px = new Uint8Array(buf.getMappedRange()).slice();
+    buf.destroy();
+    // The quad's corners: (−1, 1) top left … in its plane, rotated to face the camera.
+    return [[-0.5, 0.5], [0.5, 0.5], [-0.5, -0.5], [0.5, -0.5]].map(([x, y]) => {
+      const [sx, sy] = cam.worldToScreen([x, y, 0], W, H)!;
+      const o = Math.round(sy) * bpr + Math.round(sx) * 4;
+      return [px[o + (bgra ? 2 : 0)], px[o + 1], px[o + (bgra ? 0 : 2)]];
+    });
+  };
+  // Display values: unlit, tone mapped. Just check each quadrant's dominant channel (white: all high).
+  const looksRight = (q: number[][]) => q[0][0] > q[0][1] * 2 && q[1][1] > q[1][0] * 2 && q[2][2] > q[2][0] * 2 && Math.min(...q[3]) > 150;
+  const results: Record<string, unknown> = { device: renderer.compressedFormat };
+  let ok = true;
+  device.pushErrorScope('validation');
+  for (const name of ['etc1s', 'uastc']) {
+    const bytes = new Uint8Array(readFileSync(`${root}tests/fixtures/quadrants-${name}.ktx2`));
+    const compressed = await Texture.fromKTX2(bytes, name);
+    const native = await shot(compressed);
+    const fallback = await Texture.fromKTX2(bytes, `${name} rgba`);
+    (renderer as any).compressedFormat = 'rgba8';
+    const rgba = await shot(fallback);
+    (renderer as any).compressedFormat = results.device;
+    results[name] = { native, rgba, uploaded: compressed.gpu?.format, fallback: fallback.gpu?.format, levels: compressed.gpu?.mipLevelCount };
+    ok &&= looksRight(native) && looksRight(rgba) && compressed.gpu?.mipLevelCount === 7;
+  }
+  const err = await device.popErrorScope();
+  check(`KTX2 textures upload compressed (${renderer.compressedFormat} here) and as RGBA, all mips from the file, quadrants in place`, ok && !err, err?.message ?? JSON.stringify(results));
+}
+
 await new Promise((r) => setTimeout(r, 100));
 check('no uncaptured GPU errors', errors.length === 0, errors.join(' | '));
 console.log(failures ? `${failures} FAILURE(S)` : 'ALL PASSED');

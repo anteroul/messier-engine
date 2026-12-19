@@ -15,10 +15,19 @@ export const PLAYER_FILE = 'messier-player.js';
 export const PLAYER_LITE_FILE = 'messier-player-lite.js';
 export const LICENSES_FILE = 'THIRD-PARTY-LICENSES.txt';
 
-/** The licenses of the third-party code bundled into the editor and the player. */
-export function thirdPartyLicenses() {
+/** Rapier's notice, which the player with physics starts with. */
+export function rapierLicense() {
   const rapier = readFileSync(fileURLToPath(new URL('../node_modules/@dimforge/rapier3d-simd-compat/LICENSE', import.meta.url)), 'utf8');
   return `Messier includes Rapier (https://rapier.rs, @dimforge/rapier3d-simd-compat) by Dimforge, used under the\nApache License 2.0:\n\n${rapier.trim()}\n`;
+}
+
+/**
+ * The licenses of the third-party code shipped with the editor: Rapier, and Basis Universal's transcoder
+ * (public/basis/; games carry its license only when they inline it, see gameHTML()).
+ */
+export function thirdPartyLicenses() {
+  const basis = readFileSync(fileURLToPath(new URL('../public/basis/LICENSE', import.meta.url)), 'utf8');
+  return `${rapierLicense()}\nMessier includes the Basis Universal transcoder (https://github.com/BinomialLLC/basis_universal) by Binomial\nLLC, used under the Apache License 2.0:\n\n${basis.trim()}\n`;
 }
 
 /** @returns {import('vite').Plugin} */
@@ -93,6 +102,6 @@ export async function bundlePlayer(root = fileURLToPath(new URL('..', import.met
   const chunk = outputs.find((o) => o.type === 'chunk');
   if (!chunk || chunk.type !== 'chunk') throw new Error('Player bundle produced no code');
   if (!physics) return chunk.code;
-  const notice = thirdPartyLicenses().replaceAll('*/', '* /');
+  const notice = rapierLicense().replaceAll('*/', '* /');
   return `/*!\n${notice}*/\n${chunk.code}`;
 }

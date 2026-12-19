@@ -29,7 +29,7 @@ const CHUNK_BIN = 0x004e4942;
 
 const COMPONENT_COUNT: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
 const COMPONENT_SIZE: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
-const UNSUPPORTED_REQUIRED = ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_texture_basisu'];
+const UNSUPPORTED_REQUIRED = ['KHR_draco_mesh_compression', 'EXT_meshopt_compression'];
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -156,7 +156,9 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
             bytes = await resolve(img.uri);
             mime ||= mimeFromName(img.uri);
           }
-          return await Texture.fromBlob(new Blob([bytes], { type: mime }), img.name ?? img.uri ?? `image${index}`);
+          const name = img.name ?? img.uri ?? `image${index}`;
+          if (mime === 'image/ktx2' || /\.ktx2$/i.test(String(img.uri ?? ''))) return await Texture.fromKTX2(new Uint8Array(bytes), name);
+          return await Texture.fromBlob(new Blob([bytes], { type: mime }), name);
         } catch (err) {
           console.warn(`glTF: failed to load image ${index}`, err);
           return null;
@@ -169,8 +171,10 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
   const loadTexture = async (info: Json): Promise<Texture | null> => {
     if (!info) return null;
     const tex = json.textures?.[info.index];
-    if (!tex || tex.source === undefined) return null;
-    return loadImage(tex.source);
+    // KHR_texture_basisu: the KTX2 image (the plain `source`, if any, is a fallback for loaders without it).
+    const source = tex?.extensions?.KHR_texture_basisu?.source ?? tex?.source;
+    if (source === undefined) return null;
+    return loadImage(source);
   };
 
   // --- Materials ------------------------------------------------------------

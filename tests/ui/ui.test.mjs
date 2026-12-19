@@ -2620,6 +2620,27 @@ if (entries['index.html']) {
       JSON.stringify({ out: built.stdout.trim() || built.stderr.trim(), run, liteErrors }));
     await litePage.close();
   }
+  // A game with a KTX2 texture (tests/fixtures/ktx2-project): the transcoder comes inline, and the texture is
+  // uploaded compressed (BC7, ASTC or ETC2, whichever the GPU takes; RGBA without any).
+  mkdirSync(`${OUT}/game-ktx2`, { recursive: true });
+  const ktxBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/tests/fixtures/ktx2-project`, '--out', `${OUT}/game-ktx2/index.html`], { cwd: repo, encoding: 'utf8' });
+  const ktxPage = await browser.newPage();
+  const ktxErrors = [];
+  ktxPage.on('console', (m) => {
+    if (m.type() === 'error' || m.type() === 'warning') ktxErrors.push(`${m.type()}: ${m.text()}`);
+  });
+  ktxPage.on('pageerror', (e) => ktxErrors.push(`pageerror: ${e.message}`));
+  await ktxPage.goto(`file://${OUT}/game-ktx2/index.html`);
+  await ktxPage.waitForFunction(() => window.engine?.playing && window.engine.scene.findByName('Cube')?.material?.baseColorTexture?.gpu, { timeout: 15000 }).catch(() => {});
+  await sleep(500);
+  const ktx = await ktxPage.evaluate(() => {
+    const tex = window.engine?.scene.findByName('Cube')?.material?.baseColorTexture;
+    return { compressed: !!tex?.compressed, format: tex?.gpu?.format, levels: tex?.gpu?.mipLevelCount, device: window.engine?.renderer.compressedFormat };
+  });
+  await ktxPage.screenshot({ path: `${OUT}/ui-game-ktx2.png` });
+  check('a game with a KTX2 texture plays from file://, the texture compressed on the GPU', ktxBuilt.status === 0 && ktx.compressed && ktx.levels === 7 && (ktx.device === 'rgba8' || !ktx.format?.startsWith('rgba')) && ktxErrors.length === 0,
+    JSON.stringify({ out: ktxBuilt.stdout.trim() || ktxBuilt.stderr.trim(), ktx, ktxErrors }));
+  await ktxPage.close();
 }
 
 // --- ☰ menu: rename the open scene in place, delete it

@@ -11,5 +11,6 @@ export { screenshot, decodeBitmap } from './screenshot';
 export { buildGame, zipGame, gameFileName } from './build';
 export { newProject, agentsGuide, templateScene, SCENE_TEMPLATES } from './newProject';
 export { encodePNG, decodePNG } from './png';
+export { basisFactory, createBasisTranscoder, setTextureTranscoder } from '../engine/textureTranscoder';
 export { runTool } from '../agent/tools';
 export { TSCONFIG_TEXT, TYPES_PATH, writeProjectFolder, writeTypeFiles } from '../engine/projectFolder';

@@ -24,13 +24,27 @@ export async function compressProject(bytes: Uint8Array<ArrayBuffer>): Promise<{
   }
 }
 
+/** Basis Universal's transcoder, for games with KTX2 textures: basis_transcoder.js and .wasm, and its license. */
+export interface BasisFiles {
+  script: string;
+  wasm: Uint8Array;
+  license: string;
+}
+
 /**
  * The exported page. `runtime` is a classic script; `project` an encoded .messier project, as compressProject() gives
- * it (its encoding goes on the data element, for the player to undo).
+ * it (its encoding goes on the data element, for the player to undo). With `basis` (a project with KTX2 textures), the
+ * transcoder is inlined too: its script defines `BASIS`, its WebAssembly is in base64.
  */
-export function gameHTML(title: string, runtime: string, project: { bytes: Uint8Array; encoding: 'deflate-raw' | null }): string {
+export function gameHTML(title: string, runtime: string, project: { bytes: Uint8Array; encoding: 'deflate-raw' | null }, basis?: BasisFiles): string {
   // Inline scripts end at the first `</script`, wherever it is. In JS source, `<\/` means the same as `</`.
-  const script = runtime.replace(/<\/(script)/gi, '<\\/$1');
+  const inline = (code: string) => code.replace(/<\/(script)/gi, '<\\/$1');
+  const script = inline(runtime);
+  const transcoder = basis
+    ? `<script id="messier-basis" type="application/octet-stream">${bytesToBase64(basis.wasm)}</script>
+<script>/*!\nMessier includes the Basis Universal transcoder (https://github.com/BinomialLLC/basis_universal) by Binomial LLC,\nused under the Apache License 2.0:\n\n${basis.license.trim().replaceAll('*/', '* /')}\n*/\n${inline(basis.script)}</script>
+`
+    : '';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -57,7 +71,7 @@ canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-actio
 <div id="error" hidden></div>
 <div id="notice" role="status" hidden><span></span><button type="button" aria-label="Close">×</button></div>
 <script id="messier-project" type="application/octet-stream"${project.encoding ? ` data-encoding="${project.encoding}"` : ''}>${bytesToBase64(project.bytes)}</script>
-<script>${script}</script>
+${transcoder}<script>${script}</script>
 </body>
 </html>
 `;
