@@ -317,6 +317,10 @@ const fakeContext = {
 const canvas: any = { clientWidth: W, clientHeight: H, width: 0, height: 0, getContext: () => fakeContext };
 
 const renderer = await Renderer.create(canvas);
+// The checks below read RenderStats in the frame they render: the CPU path. GPU culling (counts a few frames late) has
+// its own block, which compares it with the CPU path.
+const gpuCullingAvailable = renderer.device.features.has('indirect-first-instance');
+renderer.gpuCulling = false;
 const errors: string[] = [];
 renderer.device.addEventListener('uncapturederror', (e: any) => errors.push(e.error.message));
 
@@ -2625,6 +2629,101 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   check('an LOD group draws its detailed level near, the coarse one farther, none beyond (cull)', near.instances === 1 && near.triangles === 2208 && far.instances === 1 && far.triangles === 12 && gone.instances === 0,
     JSON.stringify([near, far, gone].map((x) => [x.instances, x.triangles])));
 }
+
+// ---- GPU culling (meshCulling.ts) draws exactly what the CPU path draws: the same slots per mesh for the camera and for
+// every shadow cascade, levels of detail included, and the same pixels.
+if (gpuCullingAvailable) {
+  const { Material, Light, MeshRenderer, createSphere, createCube } = engine;
+  const device = renderer.device;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const s = new Scene();
+  s.ambientIntensity = 0.3;
+  const sun = s.add(new GameObject('Sun'));
+  sun.light = new Light('directional', [1, 1, 1], 2);
+  sun.light.castShadows = true;
+  sun.transform.rotation = quat.lookRotation(vec3.normalize([0.3, -1, -0.4]));
+  const ball = createSphere(1, 48, 24), box = createCube(1.5);
+  for (let z = 0; z < 16; z++) for (let x = -6; x <= 6; x++) {
+    const o = s.add(new GameObject(`Thing ${x} ${z}`));
+    o.mesh = (x + z) % 3 ? ball : box;
+    // Two looks: groups of well over GPU_GROUP_MIN, so both the camera's and the shadows' batches are culled on the GPU.
+    o.material = new Material('m', { baseColor: [0.8, z % 2 ? 0.3 : 0.6, 0.2, 1], roughness: 0.6 });
+    o.getComponent(MeshRenderer)!.lod = (x + z) % 2 === 0;
+    o.getComponent(MeshRenderer)!.castShadows = x % 4 !== 0;
+    o.transform.position = [x * 4, 0, -z * 7];
+  }
+  s.updateMatrices();
+  const cam = new Camera();
+  cam.position = [6, 4, 14];
+  cam.target = [0, 0, -40];
+  cam.aspect = W / H;
+  cam.far = 300;
+  const pixels = async () => {
+    const buf = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const e = device.createCommandEncoder();
+    e.copyTextureToBuffer({ texture: current! }, { buffer: buf, bytesPerRow: bpr }, [W, H]);
+    device.queue.submit([e.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const px = new Uint8Array(buf.getMappedRange()).slice();
+    buf.destroy();
+    return px;
+  };
+  const read = async (src: GPUBuffer, bytes: number) => {
+    const buf = device.createBuffer({ size: Math.ceil(bytes / 4) * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const e = device.createCommandEncoder();
+    e.copyBufferToBuffer(src, 0, buf, 0, Math.ceil(bytes / 4) * 4);
+    device.queue.submit([e.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const out = new Uint32Array(buf.getMappedRange().slice(0));
+    buf.destroy();
+    return out;
+  };
+  // What each view draws, as "mesh → sorted slots": meshes by identity (each level of detail is a mesh of its own).
+  const ids = new Map<unknown, number>();
+  const id = (m: unknown) => (ids.has(m) ? ids.get(m)! : (ids.set(m, ids.size), ids.size - 1));
+  const describe = (groups: [unknown, number[]][]) => {
+    const by = new Map<number, number[]>();
+    for (const [mesh, slots] of groups) by.set(id(mesh), [...(by.get(id(mesh)) ?? []), ...slots]);
+    return [...by].filter(([, v]) => v.length).sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}:${v.sort((x, y) => x - y).join(',')}`).join(' | ');
+  };
+  device.pushErrorScope('validation');
+  renderer.gpuCulling = false;
+  renderer.render(s, cam, { time: 0 });
+  const cpuPixels = await pixels();
+  const list = (renderer as any).drawList;
+  const cpuViews = [list.main, ...list.shadows].map((batches: { mesh: unknown; first: number; count: number }[]) =>
+    describe(batches.map((b) => [b.mesh, Array.from(list.instances.subarray(b.first, b.first + b.count)) as number[]])));
+  renderer.gpuCulling = true;
+  renderer.render(s, cam, { time: 0 });
+  const gpuPixels = await pixels();
+  const frame = (renderer as any).gpuCull;
+  const t = frame.tables;
+  const draws = t.main.length + frame.shadowViews * t.shadow.length;
+  const args = await read(frame.args, draws * 20);
+  const out = await read(frame.out, (t.mainSize + frame.shadowViews * t.shadowStride) * 4);
+  const slotsOf = (argIndex: number) => Array.from(out.subarray(args[argIndex * 5 + 4], args[argIndex * 5 + 4] + args[argIndex * 5 + 1]));
+  // What that frame drew: the large groups from the GPU's regions, the small ones still from the CPU list.
+  const cpuPart = (batches: { mesh: unknown; first: number; count: number }[]): [unknown, number[]][] =>
+    batches.map((b) => [b.mesh, Array.from(list.instances.subarray(b.first, b.first + b.count)) as number[]]);
+  const gpuViews = [
+    describe([...cpuPart(list.main), ...t.main.map((b: { mesh: unknown }, i: number) => [b.mesh, slotsOf(i)] as [unknown, number[]])]),
+    ...Array.from({ length: frame.shadowViews }, (_, v) =>
+      describe([...cpuPart(list.shadows[v]), ...t.shadow.map((b: { mesh: unknown }, i: number) => [b.mesh, slotsOf(t.main.length + v * t.shadow.length + i)] as [unknown, number[]])])),
+  ];
+  check('the comparison covers both: batches culled on the GPU for the camera and the shadows', t.main.length > 0 && t.shadow.length > 0, JSON.stringify([t.main.length, t.shadow.length]));
+  const err = await device.popErrorScope();
+  let worst = 0, differing = 0;
+  for (let i = 0; i < cpuPixels.length; i++) {
+    const d = Math.abs(cpuPixels[i] - gpuPixels[i]);
+    worst = Math.max(worst, d);
+    if (d > 2) differing++;
+  }
+  const same = cpuViews.length === gpuViews.length && cpuViews.every((v: string, i: number) => v === gpuViews[i]);
+  check(`GPU culling draws the same slots per mesh as the CPU path, for the camera and ${gpuViews.length - 1} shadow views (levels of detail included)`, !err && same && cpuViews[0].length > 0,
+    err?.message ?? JSON.stringify({ cpu: cpuViews.map((v: string) => v.slice(0, 120)), gpu: gpuViews.map((v: string) => v.slice(0, 120)) }));
+  check('…and the same picture', differing === 0, `${differing} values differ (worst ${worst})`);
+  renderer.gpuCulling = false;
+} else console.log('skip: no indirect-first-instance, GPU culling isn\'t used here');
 
 await new Promise((r) => setTimeout(r, 100));
 check('no uncaptured GPU errors', errors.length === 0, errors.join(' | '));

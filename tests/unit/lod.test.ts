@@ -132,3 +132,49 @@ import { createCube, createSphere } from '@root/src/engine/primitives.ts';
   const chain = meshLods(mesh);
   check('a scene instantiated for play comes with its chains built', chain.length > 0 && performance.now() - t1 < 5);
 }
+
+// ---- GPU culling's side of the draw list: opaque batches become tables, blended ones stay sorted on the CPU
+{
+  const { ENTRY_WORDS, NO_BATCH } = await import('@root/src/engine/batching.ts');
+  const scene = new Scene();
+  const sphere = createSphere(1, 48, 24), box = createCube(1);
+  const add = (name: string, mesh: typeof sphere, z: number, opts: { lod?: boolean; blend?: boolean; shadows?: boolean } = {}) => {
+    const o = scene.add(new GameObject(name));
+    o.mesh = mesh;
+    // A color of its own (by the name's length), so look-alikes don't merge where the checks don't want them to.
+    const shade = (name.charCodeAt(0) % 16 + name.length) / 32;
+    o.material = new Material(name, opts.blend ? { blend: 'alpha', baseColor: [shade, 1, 1, 0.5] } : { baseColor: [name === 'b' ? 0.5 : 1, shade, 1, 1] });
+    const r = o.getComponent(MeshRenderer)!;
+    r.lod = !!opts.lod;
+    r.castShadows = opts.shadows !== false;
+    o.transform.position = [0, 0, z];
+    return r;
+  };
+  // Groups of GPU_GROUP_MIN or more go to the GPU: sixteen spheres (with lod) and sixteen boxes that cast no shadow;
+  // one lone sphere stays on the CPU, and so do the blended panes.
+  const renderers = [
+    ...Array.from({ length: 16 }, (_, k) => add('a', sphere, -k, { lod: true })),
+    ...Array.from({ length: 16 }, (_, k) => add('c', box, -k, { shadows: false })),
+    add('lone', sphere, -2),
+    add('glass', box, 1, { blend: true }), add('glass2', box, -3, { blend: true }),
+  ];
+  scene.updateMatrices();
+  const cam = new Camera();
+  cam.position = [0, 0, 8];
+  cam.target = [0, 0, 0];
+  const list = new DrawList();
+  list.gpu = true;
+  list.build(renderers, cam.viewProjection(), cam.position, [cam.viewProjection()], true, 1.7);
+  const t = list.gpuCull;
+  // Shadow groups ignore the material: the lone sphere's shadow joins the sixteen others' (seventeen: on the GPU).
+  eq('only the lone sphere draws from the CPU (for the camera); every shadow is culled on the GPU', [list.main.map((b) => b.count), list.shadows.length, list.shadows[0].length], [[1], 1, 0]);
+  eq('blended ones stay on the CPU, farthest first', list.transparent.map((b) => b.count), [1, 1]);
+  eq('an entry per renderer of a large group, the lone sphere\'s for its shadow only', [t.entryCount, Array.from({ length: t.entryCount }, (_, i) => t.entries[i * ENTRY_WORDS + 1]).filter((b) => b === NO_BATCH).length], [33, 1]);
+  const entries = Array.from({ length: t.entryCount }, (_, i) => Array.from(t.entries.subarray(i * ENTRY_WORDS, i * ENTRY_WORDS + 6)));
+  check('entries: the spheres with their levels and lod on, the boxes without lod nor shadows', entries.filter((e) => e[2] === 3 && e[5] === 1).length === 16 && entries.filter((e) => e[2] === 0 && e[3] === NO_BATCH && e[5] === 0).length === 16,
+    JSON.stringify(entries));
+  check('batches: each large group\'s levels with a region of its own, on 64-slot boundaries', t.main.length === 5 && t.main.every((b) => b.region % 64 === 0) && new Set(t.main.map((b) => b.region)).size === 5 && t.mainSize >= 5 * 64,
+    JSON.stringify(t.main.map((b) => [b.region, b.capacity])));
+  check('the opaque materials are still listed for their uniforms', ['a', 'c', 'lone', 'glass', 'glass2'].every((n) => [...list.materials].some((m) => m.name === n)), [...list.materials].map((m) => m.name).join());
+  eq('new renderers\' slots are handed over once', [list.takeFreshSlots().length, list.takeFreshSlots().length], [35, 0]);
+}

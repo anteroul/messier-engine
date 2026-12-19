@@ -170,6 +170,18 @@ on the GPU would have saved about 0.3 ms. GPU culling went to foliage instead (s
 renderers: there it removes the per-object CPU work entirely. Culling MeshRenderers on the GPU and occlusion stay on the
 list for when the numbers ask for them.
 
+**Sub-steps 3 and 5 (done): GPU culling of MeshRenderers, shadow views included.** `DrawList` keeps slots and groups
+and, for groups of 16 or more renderers, tables of batches (a region per level of detail) and entries; the `mesh cull`
+compute pass tests every entry against the camera and the shadow views, picks its level of detail (step 3's selection,
+with the same hysteresis, state per slot on the GPU) and appends it to its batch with an atomic count in that draw's
+indirect arguments, drawn with `drawIndexedIndirect` (each region its first instance: `indirect-first-instance`, else
+the CPU path). The first version took every group and was slower: Lanternfall's 64 terrain chunks are groups of one,
+and an indirect draw costs encoding in each of 17 views even when empty (passes 0.32 → 1.34 ms, 372 fps). Keeping
+small groups on the CPU, where a group out of view costs no draw, fixed that: cull + batch 0.59 → 0.43 ms, passes 0.35,
+CPU 1.60 → 1.55 ms, 548 fps either way. The render test compares both paths slot for slot (camera and four cascades,
+LOD included) and pixel for pixel. Building it also fixed a CPU bug: a slot handed to a new renderer kept the previous
+one's level-of-detail state.
+
 **Risks:** TAA and occlusion both reproject; a fast camera cut needs `resetHistory()` to also reset the pyramid.
 Skinned and morphing instances cull by their posed bounds (`SkinPalettes`, `MorphBuffers`), which must reach the GPU
 pass. Debugging GPU culling is hard, so the CPU reference comparison comes before the switch.

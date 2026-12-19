@@ -43,6 +43,7 @@ import type { Antialiasing, PostProcessing } from './postProcessing';
 import { CLUSTER_WGSL } from './clusters';
 import { LightClustering } from './lightClustering';
 import { FoliageRenderer, type FoliageDraw } from './foliageRenderer';
+import { MeshCuller, type GpuCullFrame } from './meshCulling';
 import { TERRAIN_LAYERS, Terrain, type TerrainData } from './terrain';
 
 /** Lights a frame draws at most. Each pixel only loops over the ones its cluster lists (clusters.ts). */
@@ -197,6 +198,12 @@ export class Renderer {
   readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, lightsDropped: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, foliage: 0, foliageDrawn: -1, foliageShadows: -1, pipelineBuilds: 0 };
   /** Skip meshes outside the camera's view (and, in the shadow passes, outside their cascade). */
   frustumCulling = true;
+  /**
+   * Opaque mesh renderers culled on the GPU (meshCulling.ts) instead of in DrawList.build(): on by default where the
+   * device has `indirect-first-instance` (else ignored). RenderStats' instance, triangle and caster counts then come
+   * back a few frames late.
+   */
+  gpuCulling = true;
 
   private readonly context: GPUCanvasContext;
   /** Declares, orders and runs each frame's passes, and owns their transient textures (MSAA color, depth). */
@@ -276,6 +283,13 @@ export class Renderer {
   private readonly environment: EnvironmentMaps;
   private readonly particles: ParticleRenderer;
   private readonly foliage: FoliageRenderer;
+  private readonly meshCuller: MeshCuller;
+  /** The frame's GPU culling (null: the CPU path), and the objects' bind group whose instance list is its output. */
+  private gpuCull: GpuCullFrame | null = null;
+  private gpuObjectBindGroup: GPUBindGroup | null = null;
+  private gpuObjectKey: [GPUBindGroup | null, GPUBuffer | null] = [null, null];
+  /** The frame's cascade count, for a shadow pass's view among the culled ones. */
+  private frameCascades = 0;
   /** This frame's foliage, with object bind groups per view (its region of the foliage's objects). */
   private foliageDraws: FoliageFrame[] = [];
   /** Backward instance lists by length, for LOD levels (FoliageRenderer fills them from a region's end). */
@@ -340,7 +354,8 @@ export class Renderer {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('No suitable WebGPU adapter was found.');
     // Optional: lets the profiler time passes on the GPU, and KTX2 textures stay compressed on it.
-    const requiredFeatures = (['timestamp-query', ...COMPRESSION_FEATURES] as GPUFeatureName[]).filter((f) => adapter.features.has(f));
+    // `indirect-first-instance`: GPU culling's indirect draws each start at their own region (meshCulling.ts).
+    const requiredFeatures = (['timestamp-query', 'indirect-first-instance', ...COMPRESSION_FEATURES] as GPUFeatureName[]).filter((f) => adapter.features.has(f));
     const device = await adapter.requestDevice({ requiredFeatures });
     return new Renderer(canvas, device, describeAdapter(adapter));
   }
@@ -659,6 +674,7 @@ export class Renderer {
 
     this.environment = new EnvironmentMaps(device, commonWGSL);
     this.foliage = new FoliageRenderer(device);
+    this.meshCuller = new MeshCuller(device);
     this.particles = new ParticleRenderer(
       device,
       this.frameLayout,
@@ -1377,6 +1393,7 @@ export class Renderer {
     // Levels of detail by screen size: cot(fov / 2) turns a radius over a distance into a share of half the screen
     // (orthographic views keep level 0).
     const lodScale = camera.orthographic ? 0 : 1 / Math.tan(((camera.fovDeg * Math.PI) / 180) / 2);
+    list.gpu = this.gpuCulling && this.device.features.has('indirect-first-instance');
     list.build(draws, viewProj, camera.position, [...cascades.map((c) => c.viewProj), ...localViews], this.frustumCulling, lodScale);
     if (taa) {
       // Where each renderer was this frame, for the next frame's motion vectors.
@@ -1404,6 +1421,29 @@ export class Renderer {
     for (const b of list.main) this.ensureMesh(b.mesh);
     for (const b of list.transparent) this.ensureMesh(b.mesh);
     for (const casters of list.shadows) for (const b of casters) this.ensureMesh(b.mesh);
+    // GPU culling: the culler readies the frame from the list's tables, the views' planes and the camera.
+    this.frameCascades = cascades.length;
+    this.gpuCull = list.gpu ? this.meshCuller.prepare(list, [viewProj, ...cascades.map((c) => c.viewProj), ...localViews].map((m) => frustumPlanes(m)), camera.position, lodScale) : null;
+    if (this.gpuCull) {
+      for (const b of this.gpuCull.tables.main) this.ensureMesh(b.mesh);
+      for (const b of this.gpuCull.tables.shadow) this.ensureMesh(b.mesh);
+      if (this.gpuObjectKey[0] !== this.objectBindGroup || this.gpuObjectKey[1] !== this.gpuCull.out) {
+        this.gpuObjectKey = [this.objectBindGroup, this.gpuCull.out];
+        this.gpuObjectBindGroup = this.device.createBindGroup({
+          label: 'objects (culled on the GPU)',
+          layout: this.objectLayout,
+          entries: [
+            { binding: 0, resource: { buffer: this.objectBuffer! } },
+            { binding: 1, resource: { buffer: this.jointBuffer! } },
+            { binding: 2, resource: { buffer: this.morphDeltaBuffer! } },
+            { binding: 3, resource: { buffer: this.morphWeightBuffer! } },
+            { binding: 4, resource: { buffer: this.gpuCull.out } },
+          ],
+        });
+      }
+      // The small groups' renderers culled on the CPU, and the large groups' a few frames ago on the GPU.
+      stats.culled = list.culled + Math.max(0, this.meshCuller.counts.culled);
+    }
 
     const materialGroups = new Map<Material, GPUBindGroup>();
     for (const m of list.materials) materialGroups.set(m, this.prepareMaterial(m));
@@ -1439,8 +1479,9 @@ export class Renderer {
         environment = this.environment.bake(g, key, skyTexture, this.frameBuffer, this.frameSkyView, this.skySampler);
       }
     }
-    // Before the shadow and main passes, which draw what it writes.
+    // Before the shadow and main passes, which draw what they write.
     this.foliage.addPass(g);
+    if (this.gpuCull) this.meshCuller.addPass(g);
     cascades.forEach((_, i) => {
       g.addRenderPass(`shadow ${i}`, (pass) => {
         pass.depthAttachment(shadowMap, { depthClearValue: 1, depthLoadOp: 'clear', layer: i });
@@ -1529,7 +1570,10 @@ export class Renderer {
     profiler.begin('passes');
     g.execute();
     // The canvas's frames only: a thumbnail's counts would describe another view.
-    if (!target) this.foliage.readBack();
+    if (!target) {
+      this.foliage.readBack();
+      if (this.gpuCull) this.meshCuller.readBack();
+    }
     stats.foliageDrawn = this.foliage.drawn;
     stats.foliageShadows = this.foliage.drawnShadows;
     profiler.end();
@@ -1750,6 +1794,29 @@ export class Renderer {
       pass.drawIndexed(b.mesh.indices.length, b.count, 0, 0, b.first);
       stats.shadowCasters += b.count;
     }
+    // Culled on the GPU: this view's shadow batches, drawn indirectly from the culler's regions.
+    const gpu = this.gpuCull;
+    if (gpu && gpu.tables.shadow.length) {
+      const view = slot < MAX_SHADOW_CASCADES ? slot : this.frameCascades + slot - MAX_SHADOW_CASCADES;
+      if (view < gpu.shadowViews) {
+        pass.setBindGroup(1, this.gpuObjectBindGroup!);
+        gpu.tables.shadow.forEach((b, i) => {
+          const key = meshVariantKey('shadow', b.material, b.mesh, target);
+          const pipeline = this.meshPipelines.get(key);
+          if (pipeline !== currentPipeline) {
+            pass.setPipeline(pipeline);
+            currentPipeline = pipeline;
+          }
+          const mesh = b.mesh.gpu!;
+          if (key.alphaTest) pass.setBindGroup(2, materialGroups.get(b.material)!);
+          pass.setVertexBuffer(0, mesh.vertexBuffer);
+          if (key.skinned) pass.setVertexBuffer(1, mesh.skinBuffer);
+          pass.setIndexBuffer(mesh.indexBuffer, 'uint32');
+          pass.drawIndexedIndirect(gpu.args, gpu.shadowArgs(view, i));
+        });
+        if (slot === 0) stats.shadowCasters += Math.max(0, this.meshCuller.counts.shadowCasters);
+      }
+    }
     // Foliage that casts shadows: a cascade is its view 1 + the cascade, a point/spot layer its firstLocal + the layer.
     for (const f of this.foliageDraws) {
       const view = slot < MAX_SHADOW_CASCADES ? (slot + 1 < f.draw.firstLocal ? slot + 1 : -1) : f.draw.firstLocal + slot - MAX_SHADOW_CASCADES;
@@ -1890,6 +1957,30 @@ export class Renderer {
       stats.triangles += b.mesh.triangleCount * b.count;
     };
     for (const b of list.main) draw(b);
+    // Opaque renderers culled on the GPU: each batch drawn indirectly from its region (counts arrive a few frames late).
+    const gpu = this.gpuCull;
+    if (gpu) {
+      pass.setBindGroup(2, this.gpuObjectBindGroup!);
+      gpu.tables.main.forEach((b, i) => {
+        const key = meshVariantKey('main', b.material, b.mesh, target);
+        const pipeline = this.meshPipelines.get(key);
+        if (pipeline !== currentPipeline) {
+          pass.setPipeline(pipeline);
+          currentPipeline = pipeline;
+        }
+        const mesh = b.mesh.gpu!;
+        pass.setBindGroup(1, materialGroups.get(b.material)!);
+        pass.setVertexBuffer(0, mesh.vertexBuffer);
+        if (key.skinned) pass.setVertexBuffer(1, mesh.skinBuffer);
+        pass.setIndexBuffer(mesh.indexBuffer, 'uint32');
+        pass.drawIndexedIndirect(gpu.args, gpu.mainArgs(i));
+        stats.drawCalls++;
+      });
+      const counts = this.meshCuller.counts;
+      stats.instances += Math.max(0, counts.instances);
+      stats.triangles += Math.max(0, counts.triangles);
+      if (list.mainInstances > 0) pass.setBindGroup(2, this.objectBindGroup!);
+    }
     // Foliage, culled on the GPU (its view 0), then the scene's own objects again for what follows.
     if (this.foliageDraws.length) {
       for (const f of this.foliageDraws) this.drawFoliage(pass, f, 0, 'main', 2, materialGroups, target);

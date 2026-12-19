@@ -414,7 +414,8 @@ Engine.step(dt)                         src/engine/engine.ts
   (`createTexture`, sized from the output size that `resizeIfNeeded()` sets). The passes: `shadow 0`… (one per cascade, each attaching its `layer`), `light shadow 0`… (one per point/spot layer,
   into `local shadow map`), `environment capture` and `environment filter` (compute, only in frames whose sky
   changed); `particles` (compute, when a particle system has steps to run: it writes buffers, which the graph doesn't
-  track, so it's a `sideEffect` declared before `main`); `light clustering` (compute, every frame, a `sideEffect`
+  track, so it's a `sideEffect` declared before `main`); `mesh cull` (compute, when GPU culling has large groups, a
+  `sideEffect` before the shadow and main passes, see **Culling and instancing**); `light clustering` (compute, every frame, a `sideEffect`
   declared before `main` for the same reason: fills the cluster light lists, see **Lights**); `foliage` (compute, when
   there's foliage, a `sideEffect` declared before the shadow passes: culls it into objects and indirect arguments, see
   **Foliage**); `main` (meshes
@@ -477,7 +478,18 @@ Engine.step(dt)                         src/engine/engine.ts
   one (a terrain chunk changing level): `swapMesh()` puts it into the groups in place (`meshSwaps`).
   Each frame a view's batches are its groups' members in view, their slots side by side in `instances`, and a batch
   is one `drawIndexed` whose first instance is its offset there: the shaders read `objects[instances[instance_index]]`.
-  Batches keep the order of their groups' first renderer. Levels of detail (`lod.ts`, `simplify.ts`): a renderer with
+  GPU culling (`meshCulling.ts`, `shaders/meshCull.wgsl`; `renderer.gpuCulling`, on where the device has
+  `indirect-first-instance`): groups of `GPU_GROUP_MIN` (16) or more renderers skip the per-view tests and emission;
+  `DrawList.gpuCull` lists them as batches (per level of detail, a region of 64-slot multiples each) and entries (slot,
+  batches, lod), rebuilt on regroup, and the `mesh cull` compute pass (a `sideEffect` before the shadow and main passes)
+  tests each entry's slot box (`boundsData`, uploaded with the slots' dirty ranges) against the camera and every shadow
+  view, picks its level with the CPU's hysteresis (per-slot state on the GPU, zeroed for `takeFreshSlots()`), and
+  appends it to its batch's region with an atomic count in that draw's indirect arguments; the main and shadow passes
+  draw them with `drawIndexedIndirect` through a second object bind group whose instance list is the output. Small
+  groups (a group out of a view costs no draw on the CPU; an indirect draw costs encoding even when empty) and blended
+  renderers stay on the CPU. Counts reach `RenderStats` a few frames late (readback); `tests/render` compares both paths
+  slot for slot and pixel for pixel, and turns GPU culling off for its same-frame count checks.
+    Batches keep the order of their groups' first renderer. Levels of detail (`lod.ts`, `simplify.ts`): a renderer with
   `lod` on draws its mesh's chain (`meshLods()`: up to `LOD_LEVELS` coarser meshes, built on first use by a quadric
   edge-collapse simplifier that locks borders and seams, shared by every renderer of the mesh, not saved; none for
   skinned or morphing meshes; `prepareLods()` builds them while a scene loads, in `ProjectResources.instantiate()` and the
