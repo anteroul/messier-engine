@@ -3,8 +3,8 @@
 // messier-player-lite.js for a game without physics).
 import type { Project } from '../engine/project';
 import type { ScriptLibrary } from '../engine/scripting';
-import { projectUsesPhysics } from '../engine/buildInfo';
-import { compressProject, gameHTML, gameTitle, hasCamera } from '../gamePage';
+import { assetsUseKTX2, projectUsesPhysics } from '../engine/buildInfo';
+import { compressProject, gameHTML, gameTitle, hasCamera, type BasisFiles } from '../gamePage';
 import { createZip } from '../zip';
 
 export interface BuiltGame {
@@ -19,12 +19,18 @@ export interface BuiltGame {
   warnings: string[];
 }
 
-export async function buildGame(project: Project, scripts: ScriptLibrary, runtime: (physics: boolean) => Promise<string>): Promise<BuiltGame> {
+export async function buildGame(
+  project: Project,
+  scripts: ScriptLibrary,
+  runtime: (physics: boolean) => Promise<string>,
+  basis: () => Promise<BasisFiles>,
+): Promise<BuiltGame> {
   const scenes = project.buildScenes();
   if (!scenes.length) throw new Error('The build includes no scenes (see the build settings in project.json)');
   const title = gameTitle(project);
   const physics = projectUsesPhysics(project, scenes);
-  const html = gameHTML(title, await runtime(physics), await compressProject(project.subset(scenes).encode()));
+  const subset = project.subset(scenes);
+  const html = gameHTML(title, await runtime(physics), await compressProject(subset.encode()), assetsUseKTX2(subset.assets) ? await basis() : undefined);
   const warnings: string[] = [];
   const broken = scripts.scripts.filter((s) => s.compileError);
   if (broken.length) warnings.push(`${broken.map((s) => `${s.name}.ts`).join(', ')} ${broken.length > 1 ? "don't" : "doesn't"} compile`);

@@ -3,7 +3,8 @@
 // <script id="messier-project" type="application/octet-stream">.
 // It plays the project's scenes in order, starting with the first, through each scene's camera.
 import {
-  Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, input, save, sceneManager, setLayers2D, type SaveStorage,
+  Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, createBasisTranscoder, input, save, sceneManager, setLayers2D,
+  setTextureTranscoder, type SaveStorage,
 } from './engine';
 import { bindGamepads, bindPointer, bindTextInput, isGameTextInput } from './inputBinding';
 
@@ -12,6 +13,10 @@ const CAPTURED_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Ar
 
 async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
+  // Games with KTX2 textures carry Basis Universal's transcoder: its script defined BASIS, its WebAssembly is inline.
+  const basis = document.getElementById('messier-basis');
+  const BASIS = (globalThis as { BASIS?: Parameters<typeof createBasisTranscoder>[0] }).BASIS;
+  if (basis && BASIS) setTextureTranscoder(() => createBasisTranscoder(BASIS, base64ToBytes((basis.textContent ?? '').trim())));
   let project: Project;
   try {
     const element = document.getElementById('messier-project');

@@ -525,11 +525,18 @@ Engine.step(dt)                         src/engine/engine.ts
   `tagAssetResources()` in hierarchy order. Images (sky panoramas, textures loaded into a material) and sounds are
   single-file assets (index 0); the first file's extension tells `ProjectResources` the kind. A `Project` keeps every imported
   model's original files as an `Asset` and reloads them through the normal
-  loaders (`ProjectResources`, which also keeps each model's loaded hierarchy to clone), so loaders must stay
+  loaders (`ProjectResources`, which also keeps each model's loaded hierarchy to clone), so loaders must stay 
   deterministic. The glTF loader decodes `EXT_meshopt_compression` buffer views (`loaders/meshopt.ts`, our own decoder
   of the extension's bitstreams and filters; `tests/unit/meshopt.test.ts` checks it byte for byte against
   meshoptimizer, a dependency of `tests/` only) into buffers of their own before anything reads them, and skips
-  fallback buffers. On disk a project is a **folder** (`projectFolder.ts`): `project.json`, `scenes/<Name>.messier`
+  fallback buffers. KTX2 textures (`textureTranscoder.ts`; `.ktx2` image assets and glTF's `KHR_texture_basisu`) keep
+  their file in `Texture.compressed`; the renderer transcodes it at upload into `Renderer.compressedFormat` (BC7, ASTC
+  4×4 or ETC2 by the device features `Renderer.create` requests; RGBA without them or for sizes that aren't whole 4×4
+  blocks) and writes every mip level from the file (only an RGBA copy without mips gets them generated). The transcoder
+  is Basis Universal's WebAssembly build, vendored in `public/basis/` (Apache-2.0, see its README), which the engine
+  never loads itself: hosts register a loader with `setTextureTranscoder()` (the editor fetches it, `messier` and the
+  tests read it from disk through `basisFactory()`, a built game gets it inline from `gameHTML()` only when
+  `assetsUseKTX2()` says its assets need it, with the license). On disk a project is a **folder** (`projectFolder.ts`): `project.json`, `scenes/<Name>.messier`
   (one `SceneData` each), `scripts/<Name>.ts` and `assets/**`, where every file has a `<file>.meta` holding its id.
   In memory it's the same `Project`: a scene's id is its path, an asset's id is its meta id (and `Asset.path` its
   place under `assets/`), so refs and builds don't know about folders. Engine code reaches the folder only through

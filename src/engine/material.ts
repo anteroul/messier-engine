@@ -1,6 +1,7 @@
 import type { Vec3, Vec4 } from './math';
 import type { ResourceRef } from './mesh';
 import type { HdrImage } from './loaders/hdr';
+import { ktx2Info, loadTextureTranscoder, type CompressedFormat, type TextureTranscoder, type TranscodedImage } from './textureTranscoder';
 
 /**
  * An image uploaded with a full mip chain: as an sRGB texture for colors (base color, emissive), and as a linear one
@@ -17,6 +18,12 @@ export class Texture {
    * createImageBitmap, as under Node).
    */
   hdr: HdrImage | null = null;
+  /**
+   * A KTX2 texture's file and the transcoder that reads it (textureTranscoder.ts). The renderer transcodes it into the
+   * best compressed format the GPU takes, once per format (`images`), and uploads every mip level from the file.
+   * `source` is then only a preview for thumbnails (a bare size where there's no createImageBitmap).
+   */
+  compressed: { bytes: Uint8Array<ArrayBuffer>; transcoder: TextureTranscoder; images: Partial<Record<CompressedFormat, TranscodedImage>> } | null = null;
   constructor(
     public readonly source: ImageBitmap,
     public readonly name = 'texture',
@@ -25,6 +32,23 @@ export class Texture {
   static async fromBlob(blob: Blob, name?: string): Promise<Texture> {
     const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     return new Texture(bitmap, name);
+  }
+
+  /** A texture of a KTX2 file (Basis Universal), loading the transcoder the first time one loads. */
+  static async fromKTX2(bytes: Uint8Array<ArrayBuffer>, name?: string): Promise<Texture> {
+    const info = ktx2Info(bytes);
+    if (!info) throw new Error(`${name ?? 'texture'}: not a KTX2 file`);
+    const transcoder = await loadTextureTranscoder();
+    const images: Partial<Record<CompressedFormat, TranscodedImage>> = {};
+    let preview = { width: info.width, height: info.height } as ImageBitmap;
+    if (typeof createImageBitmap === 'function' && typeof ImageData === 'function') {
+      const rgba = (images.rgba8 = transcoder.transcode(bytes, 'rgba8'));
+      const top = rgba.levels[0];
+      preview = await createImageBitmap(new ImageData(new Uint8ClampedArray(top.data.buffer, 0, top.width * top.height * 4), top.width, top.height));
+    }
+    const t = new Texture(preview, name);
+    t.compressed = { bytes, transcoder, images };
+    return t;
   }
 
   /** A texture of an HDR image's pixels, with a preview tone mapped for display (Reinhard, gamma 2.2). */
@@ -47,6 +71,7 @@ export class Texture {
   }
 
   destroy(): void {
+    if (this.gpuLinear === this.gpu) this.gpuLinear = null;
     this.gpu?.destroy();
     this.gpuLinear?.destroy();
     this.gpu = null;

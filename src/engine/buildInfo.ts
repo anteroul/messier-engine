@@ -1,4 +1,4 @@
-import type { Project, ProjectScene } from './project';
+import type { Asset, Project, ProjectScene } from './project';
 import { isPrefabFile } from './prefab';
 
 // What a build of a project needs from the runtime. Builds leave Rapier (4.4 MB of inlined WebAssembly) out of games
@@ -40,4 +40,28 @@ function mentionsPhysics(value: unknown): boolean {
     if (mentionsPhysics(v)) return true;
   }
   return false;
+}
+
+/**
+ * Whether a build's assets include KTX2 textures, so the game needs Basis Universal's transcoder (about 1 MB, inlined
+ * only then): `.ktx2` image assets, or glTF models that use KHR_texture_basisu.
+ */
+export function assetsUseKTX2(assets: readonly Asset[]): boolean {
+  return assets.some((a) =>
+    a.files.some((f) => {
+      const name = f.name.toLowerCase();
+      if (name.endsWith('.ktx2')) return true;
+      if (name.endsWith('.gltf')) return new TextDecoder().decode(f.bytes).includes('KHR_texture_basisu');
+      if (name.endsWith('.glb')) return glbJson(f.bytes).includes('KHR_texture_basisu');
+      return false;
+    }),
+  );
+}
+
+/** A GLB file's JSON chunk as text ('' when it isn't one). */
+function glbJson(bytes: Uint8Array): string {
+  if (bytes.byteLength < 20) return '';
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(16, true) !== 0x4e4f534a) return '';
+  return new TextDecoder().decode(bytes.subarray(20, 20 + Math.min(view.getUint32(12, true), bytes.byteLength - 20)));
 }

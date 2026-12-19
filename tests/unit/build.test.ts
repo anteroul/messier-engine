@@ -216,3 +216,31 @@ await (async () => {
     console.log(`build sizes: MaterialLab ${lite.size} (with physics ${forced.size}), Waterworks ${full.size}`);
   } else console.log('skip: examples/MaterialLab or examples/Waterworks missing');
 }
+
+// ---- KTX2 textures: the transcoder goes into games that need it, and only those
+{
+  const { assetsUseKTX2 } = await import('@root/src/engine/buildInfo.ts');
+  const file = (name: string, bytes: Uint8Array = new Uint8Array(4)) => ({ id: name, name, files: [{ name, bytes }] });
+  const glb = (json: object) => {
+    const text = new TextEncoder().encode(JSON.stringify(json));
+    const out = new Uint8Array(20 + text.length);
+    const v = new DataView(out.buffer);
+    v.setUint32(0, 0x46546c67, true); v.setUint32(4, 2, true); v.setUint32(8, out.length, true); v.setUint32(12, text.length, true); v.setUint32(16, 0x4e4f534a, true);
+    out.set(text, 20);
+    return out;
+  };
+  eq('PNGs and plain models need no transcoder', assetsUseKTX2([file('a.png'), file('b.glb', glb({ asset: { version: '2.0' } }))]), false);
+  eq('a .ktx2 image does', assetsUseKTX2([file('a.png'), file('stone.ktx2')]), true);
+  eq('a glTF model using KHR_texture_basisu does', assetsUseKTX2([file('m.glb', glb({ extensionsUsed: ['KHR_texture_basisu'] }))]), true);
+
+  const { spawnSync } = await import('node:child_process');
+  const { readFileSync } = await import('node:fs');
+  const repo = process.env.PROJECT_ROOT!;
+  const out = `${repo}/tests/.out/builds/ktx2.html`;
+  const r = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/tests/fixtures/ktx2-project`, '--out', out], { cwd: repo, encoding: 'utf8' });
+  const html = r.status === 0 ? readFileSync(out, 'utf8') : '';
+  check('a game with a KTX2 texture carries the transcoder and its license', r.status === 0 && html.includes('id="messier-basis"') && html.includes('by Binomial LLC') && html.includes('Apache License'),
+    r.stdout + r.stderr);
+  const plain = readFileSync(`${repo}/tests/.out/builds/MaterialLab.html`, 'utf8');
+  eq('…and one without doesn\'t', plain.includes('id="messier-basis"') || plain.includes('by Binomial LLC'), false);
+}

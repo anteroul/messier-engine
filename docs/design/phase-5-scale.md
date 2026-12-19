@@ -208,6 +208,14 @@ Lanternfall keeps physics for its terrain collider (5.8 MB).
 - The decoder (MIT, small) becomes the second runtime dependency after Rapier. AGENTS.md asks for a strong reason and
   its license in `thirdPartyLicenses()` (`scripts/player-plugin.mjs`). A much smaller download is that reason.
 
+**Compressed textures, at run time (done):** Basis Universal v2.50's prebuilt transcoder is vendored in `public/basis/`
+(1.06 MB of WebAssembly). The engine never loads it itself: `setTextureTranscoder()` takes each host's loader (editor:
+fetch; `messier`, tests: disk; a built game: inline, only when `assetsUseKTX2()` finds `.ktx2` assets or glTF models with
+`KHR_texture_basisu`). `Texture.compressed` keeps the file; the renderer transcodes it at upload into BC7, ASTC 4×4 or
+ETC2 (the device features it requests) or RGBA, and writes the file's mips. BC7/ASTC/ETC2 take 1 byte per texel against
+RGBA's 4. Tests: fixtures in `tests/fixtures/` (ETC1S and UASTC quadrants, and a small project using one), transcoding
+in Node, every path uploading in Dawn, and a built game with a KTX2 texture playing in Chromium with BC7.
+
 **Compressed textures (KTX2 / Basis Universal):**
 - Support `KHR_texture_basisu` in glTF and `.ktx2` image assets.
 - A transcoder (WASM, Apache-2.0) turns them into what the GPU takes: BC7 on desktop, ASTC or ETC2 on phones. The

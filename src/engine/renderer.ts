@@ -15,6 +15,7 @@ import { mat4, vec3, type Mat4, type Vec3 } from './math';
 import { VERTEX_STRIDE_BYTES, type Mesh } from './mesh';
 import { LINEAR_TEXTURE_SLOTS, TEXTURE_SLOTS, type Material, type Texture } from './material';
 import { toHalf, type HdrImage } from './loaders/hdr';
+import type { CompressedFormat } from './textureTranscoder';
 import { Light, LIGHT_TYPE_INDEX } from './light';
 import { MeshRenderer } from './meshRenderer';
 import type { Scene } from './scene';
@@ -74,6 +75,15 @@ const TAA_SAMPLES = 8;
 const MAX_BLOOM_LEVELS = 6;
 const SHADOW_FORMAT: GPUTextureFormat = 'depth32float';
 const TEXTURE_FORMAT: GPUTextureFormat = 'rgba8unorm-srgb';
+/** Device features that let KTX2 textures stay compressed, requested when the adapter has them. */
+const COMPRESSION_FEATURES = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2'] as const;
+/** The GPU format of each transcode target: for color slots (sRGB) and for data slots (linear). */
+const COMPRESSED_GPU_FORMATS: Record<CompressedFormat, [GPUTextureFormat, GPUTextureFormat]> = {
+  bc7: ['bc7-rgba-unorm-srgb', 'bc7-rgba-unorm'],
+  astc: ['astc-4x4-unorm-srgb', 'astc-4x4-unorm'],
+  etc2: ['etc2-rgba8unorm-srgb', 'etc2-rgba8unorm'],
+  rgba8: ['rgba8unorm-srgb', 'rgba8unorm'],
+};
 /** For textures that hold data (normals, metallic-roughness, occlusion), not colors. */
 const LINEAR_TEXTURE_FORMAT: GPUTextureFormat = 'rgba8unorm';
 
@@ -177,6 +187,8 @@ export class Renderer {
    * tell the user, since nothing else would (Chrome on Linux without Vulkan does this).
    */
   readonly softwareAdapter: boolean;
+  /** What KTX2 textures are transcoded into: the best compressed format this device samples (rgba8 without any). */
+  readonly compressedFormat: CompressedFormat;
   readonly format: GPUTextureFormat;
   readonly sampleCount = 4;
   width = 0;
@@ -326,8 +338,8 @@ export class Renderer {
     }
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('No suitable WebGPU adapter was found.');
-    // Optional: lets the profiler time passes on the GPU.
-    const requiredFeatures: GPUFeatureName[] = adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
+    // Optional: lets the profiler time passes on the GPU, and KTX2 textures stay compressed on it.
+    const requiredFeatures = (['timestamp-query', ...COMPRESSION_FEATURES] as GPUFeatureName[]).filter((f) => adapter.features.has(f));
     const device = await adapter.requestDevice({ requiredFeatures });
     return new Renderer(canvas, device, describeAdapter(adapter));
   }
@@ -337,6 +349,7 @@ export class Renderer {
     this.device = device;
     this.adapter = adapter;
     this.softwareAdapter = isSoftwareAdapter(adapter);
+    this.compressedFormat = device.features.has('texture-compression-bc') ? 'bc7' : device.features.has('texture-compression-astc') ? 'astc' : device.features.has('texture-compression-etc2') ? 'etc2' : 'rgba8';
     device.lost.then((info) => console.error(`WebGPU device lost (${info.reason}): ${info.message}`));
     device.addEventListener('uncapturederror', (e) => console.error('WebGPU error:', (e as GPUUncapturedErrorEvent).error.message));
 
@@ -730,6 +743,7 @@ export class Renderer {
     const existing = linear ? tex.gpuLinear : tex.gpu;
     if (existing) return existing;
     if (tex.hdr) return this.ensureHdrTexture(tex, tex.hdr);
+    if (tex.compressed) return this.ensureCompressedTexture(tex, tex.compressed, linear);
     const { width, height } = tex.source;
     const mipLevelCount = Math.floor(Math.log2(Math.max(width, height))) + 1;
     const gpu = this.device.createTexture({
@@ -766,6 +780,38 @@ export class Renderer {
     this.device.queue.writeTexture({ texture: gpu }, half, { bytesPerRow: width * 8 }, [width, height]);
     this.generateMips(gpu, mipLevelCount, this.mipPipelines.hdr);
     tex.gpu = tex.gpuLinear = gpu;
+    return gpu;
+  }
+
+  /**
+   * A KTX2 texture: transcoded into the best compressed format the device samples (`compressedFormat`; RGBA where none,
+   * or when the size isn't a whole number of 4×4 blocks), every mip level from the file. Only an RGBA copy of a file
+   * without mips gets them generated: compressed formats can't be rendered into.
+   */
+  private ensureCompressedTexture(tex: Texture, compressed: NonNullable<Texture['compressed']>, linear: boolean): GPUTexture {
+    const { width, height } = tex.source;
+    let format = this.compressedFormat;
+    if (format !== 'rgba8' && (width % 4 !== 0 || height % 4 !== 0)) format = 'rgba8';
+    const image = (compressed.images[format] ??= compressed.transcoder.transcode(compressed.bytes, format));
+    const block = format === 'rgba8' ? 1 : 4, blockBytes = format === 'rgba8' ? 4 : 16;
+    const generate = format === 'rgba8' && image.levels.length === 1;
+    const mipLevelCount = generate ? Math.floor(Math.log2(Math.max(width, height))) + 1 : image.levels.length;
+    const gpu = this.device.createTexture({
+      label: `${tex.name} (${format}${linear ? ', linear' : ''})`,
+      size: [width, height],
+      format: COMPRESSED_GPU_FORMATS[format][linear ? 1 : 0],
+      mipLevelCount,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (generate ? GPUTextureUsage.RENDER_ATTACHMENT : 0),
+    });
+    image.levels.forEach((level, mipLevel) => {
+      // Copies cover whole blocks: a level smaller than one is its physical (padded) size.
+      const w = Math.max(1, width >> mipLevel), h = Math.max(1, height >> mipLevel);
+      const columns = Math.ceil(w / block), rows = Math.ceil(h / block);
+      this.device.queue.writeTexture({ texture: gpu, mipLevel }, level.data, { bytesPerRow: columns * blockBytes, rowsPerImage: rows }, [columns * block, rows * block]);
+    });
+    if (generate) this.generateMips(gpu, mipLevelCount, this.mipPipelines[linear ? 'linear' : 'srgb']);
+    if (linear) tex.gpuLinear = gpu;
+    else tex.gpu = gpu;
     return gpu;
   }
 

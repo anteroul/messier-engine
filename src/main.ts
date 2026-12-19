@@ -1,8 +1,16 @@
 import './editor/editor.css';
-import { Engine, adapterName, audio, save, urlResolver } from './engine';
+import { Engine, adapterName, audio, basisFactory, createBasisTranscoder, save, setTextureTranscoder, urlResolver } from './engine';
 import { Editor } from './editor/editor';
 import { buildDemoProject } from './demoProject';
 import { bindTheme } from './editor/theme';
+
+// KTX2 textures: Basis Universal's transcoder (public/basis/), fetched the first time one loads.
+setTextureTranscoder(async () => {
+  const base = `${import.meta.env.BASE_URL}basis/`;
+  const [script, wasm] = await Promise.all([fetch(`${base}basis_transcoder.js`), fetch(`${base}basis_transcoder.wasm`)]);
+  if (!script.ok || !wasm.ok) throw new Error(`Could not get the KTX2 transcoder (HTTP ${script.status}, ${wasm.status})`);
+  return createBasisTranscoder(basisFactory(await script.text()), new Uint8Array(await wasm.arrayBuffer()));
+});
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 

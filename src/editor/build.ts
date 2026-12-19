@@ -1,6 +1,6 @@
-import { projectUsesPhysics, type Project, type ProjectScene } from '../engine';
+import { assetsUseKTX2, projectUsesPhysics, type Project, type ProjectScene } from '../engine';
 import type { Editor } from './editor';
-import { compressProject, gameHTML, gameTitle, hasCamera } from '../gamePage';
+import { compressProject, gameHTML, gameTitle, hasCamera, type BasisFiles } from '../gamePage';
 import { createZip } from '../zip';
 
 // File → Build: a Unity-style Build Settings dialog (which scenes go in, in what order) and the export itself, a .zip
@@ -238,7 +238,8 @@ export class BuildDialog {
       if (!res.ok) throw new Error(`Could not get the game runtime (${url}: HTTP ${res.status})`);
       const runtime = await res.text();
       const title = gameTitle(project);
-      const html = gameHTML(title, runtime, await compressProject(project.subset(scenes).encode()));
+      const subset = project.subset(scenes);
+      const html = gameHTML(title, runtime, await compressProject(subset.encode()), assetsUseKTX2(subset.assets) ? await basisFiles() : undefined);
       const zip = await createZip([{ name: 'index.html', data: html }]);
       const file = `${fileSafe(title)}.zip`;
       download(zip, file, 'application/zip');
@@ -261,6 +262,14 @@ export class BuildDialog {
       this.refresh();
     }
   }
+}
+
+/** Basis Universal's transcoder and its license, as the editor serves them (public/basis/), for games with KTX2 textures. */
+async function basisFiles(): Promise<BasisFiles> {
+  const base = `${import.meta.env.BASE_URL}basis/`;
+  const [script, wasm, license] = await Promise.all(['basis_transcoder.js', 'basis_transcoder.wasm', 'LICENSE'].map((f) => fetch(`${base}${f}`)));
+  if (!script.ok || !wasm.ok || !license.ok) throw new Error('Could not get the KTX2 transcoder for the game');
+  return { script: await script.text(), wasm: new Uint8Array(await wasm.arrayBuffer()), license: await license.text() };
 }
 
 function fileSafe(name: string): string {
