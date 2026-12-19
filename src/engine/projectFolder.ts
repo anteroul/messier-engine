@@ -241,7 +241,7 @@ export async function importAssetFile(io: FolderIO, path: string, project: Proje
   const bytes = await io.read(path);
   const asset: Asset = { id, name: fileStem(path), path: relative, files: [{ name: fileName(path), bytes }] };
   if (meta?.id === id && meta.stream && assetKind(path) === 'sound') asset.stream = true;
-  if (meta?.id === id && !meta.compress && assetKind(path) === 'image') asset.compress = false;
+  if (meta?.id === id && !meta.compress && (assetKind(path) === 'image' || assetKind(path) === 'model')) asset.compress = false;
   const existing = project.assets.findIndex((a) => a.id === id || a.path === relative);
   if (existing >= 0) project.assets.splice(existing, 1, asset);
   else project.assets.push(asset);

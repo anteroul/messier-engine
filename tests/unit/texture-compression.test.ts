@@ -33,7 +33,7 @@ const ref = (asset: string) => ({ asset, index: 0 });
   p.assets = [{ id: 'pf', name: 'Crate', files: [{ name: 'Crate.prefab', bytes: new TextEncoder().encode(JSON.stringify(prefab)) }] }];
   const roles = textureRoles(p, [{ id: 's', name: 'Main', data: scene as never }]);
   eq('each image\'s role from where it is used', Object.fromEntries([...roles].sort()), {
-    albedo: 'color', both: 'skip', bumps: 'normal', glow: 'color', grass: 'color', logo: 'skip', orm: 'linear', pano: 'sky', puff: 'color',
+    albedo: 'color', both: 'skip', bumps: 'normal', glow: 'emissive', grass: 'color', logo: 'skip', orm: 'linear', pano: 'sky', puff: 'color',
   });
 }
 
@@ -79,4 +79,36 @@ const ref = (asset: string) => ({ asset, index: 0 });
   p.startScene = 's';
   p.build.compressTextures = true;
   eq('Compress textures survives encode/decode, saved only when on', [Project.decode(p.encode()).build.compressTextures, 'compressTextures' in new Project().manifest().build], [true, false]);
+}
+
+// ---- textures inside a .glb: material-lab.glb's eight PNGs become KTX2 in place, and the model loads the same textures
+// in the same order (so { asset, index } refs into it still find theirs)
+{
+  const { compressGlb } = await import('@root/src/textureCompression.ts');
+  const { setTextureTranscoder } = await import('@root/src/engine/textureTranscoder.ts');
+  const { loadModelFromBytes } = await import('@root/src/engine/loaders/index.ts');
+  const { MeshRenderer } = await import('@root/src/engine/meshRenderer.ts');
+  const { TEXTURE_SLOTS } = await import('@root/src/engine/material.ts');
+  setTextureTranscoder(() => createBasisTranscoder(basis('basis_transcoder'), readFileSync(`${root}/public/basis/basis_transcoder.wasm`)));
+  const encoder = await createBasisEncoder(basis('basis_encoder'), readFileSync(`${root}/public/basis/basis_encoder.wasm`));
+  const original = new Uint8Array(readFileSync(`${root}/public/models/material-lab.glb`));
+  const result = compressGlb(original, encoder);
+  eq('every image is compressed for its use', result.compressed.map((c) => `${c.name}:${c.role}`).sort(), [
+    'hull-base.png:color', 'hull-emissive.png:emissive', 'hull-normal.png:normal', 'hull-orm.png:linear',
+    'tiles-base.png:color', 'tiles-emissive.png:emissive', 'tiles-normal.png:normal', 'tiles-orm.png:linear',
+  ]);
+  const noFiles = async (uri: string): Promise<ArrayBuffer> => {
+    throw new Error(`unexpected companion file ${uri}`);
+  };
+  // Without createImageBitmap (Node) the PNG model's textures don't load; their order comes from the KTX2 one's names.
+  const model = await loadModelFromBytes('material-lab.glb', result.bytes.slice().buffer, noFiles);
+  const slots: string[] = [];
+  model.traverse((o) => {
+    const m = o.getComponent(MeshRenderer)?.material;
+    if (m) for (const slot of TEXTURE_SLOTS) if (m[slot]) slots.push(`${o.name}.${slot}=${m[slot]!.name}:${m[slot]!.compressed ? 'ktx2' : 'png'}`);
+  });
+  check('the compressed model loads every texture as KTX2, each in its slot', slots.length > 0 && slots.every((x) => x.endsWith(':ktx2')) && slots.some((x) => x.includes('normalTexture=tiles-normal')),
+    slots.slice(0, 4).join(' | '));
+  const json = JSON.parse(new TextDecoder().decode(result.bytes.subarray(20, 20 + new DataView(result.bytes.buffer).getUint32(12, true))));
+  eq('KHR_texture_basisu is required, the images keep their indices', [json.extensionsRequired?.includes('KHR_texture_basisu'), json.images.length, json.textures.every((t: { source?: number; extensions?: { KHR_texture_basisu?: { source: number } } }) => t.source === undefined && typeof t.extensions?.KHR_texture_basisu?.source === 'number')], [true, 8, true]);
 }

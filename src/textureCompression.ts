@@ -4,13 +4,15 @@
 // `messier build`; games never carry it. Shared by both, no DOM.
 //
 // Each image gets the encoding its use calls for, read from the built scenes and the prefabs: ETC1S (small) for colors,
-// UASTC (higher quality, Zstandard-packed) for the sky's panorama and for data maps, which also skip sRGB; UI images
-// (crisp edges), `.hdr` skies and images used both as colors and as data stay as they are.
+// UASTC (higher quality, Zstandard-packed) for emissive maps (small saturated details ETC1S washes out), the sky's
+// panorama and data maps, which also skip sRGB; UI images
+// (crisp edges), `.hdr` skies and images used both as colors and as data stay as they are. Images inside `.glb` models
+// are compressed too, by how the model's own materials use them (compressGlb()).
 import type { Asset, Project, ProjectScene } from './engine/project';
 import { isPrefabFile } from './engine/prefab';
 
 /** How an image is used, which decides its encoding. */
-export type TextureRole = 'color' | 'sky' | 'linear' | 'normal';
+export type TextureRole = 'color' | 'emissive' | 'sky' | 'linear' | 'normal';
 
 /** A source image: a PNG or JPEG file the encoder decodes itself, or pixels the host decoded (WebP in a browser). */
 export type EncoderSource = { bytes: Uint8Array; type: 'png' | 'jpg' } | { rgba: Uint8Array; width: number; height: number };
@@ -45,7 +47,7 @@ export async function createBasisEncoder(factory: (options: { wasmBinary: Uint8A
         enc.setStatusOutput(false);
         enc.setDebug(false);
         // Perceptual error, sRGB mips and the sRGB transfer function for colors; linear for data.
-        enc.setSRGBOptions(role === 'color' || role === 'sky');
+        enc.setSRGBOptions(role === 'color' || role === 'emissive' || role === 'sky');
         enc.setMipGen(true);
         if (role === 'normal') enc.setMipRenormalize(true);
         const ok = 'bytes' in source
@@ -67,7 +69,7 @@ export async function createBasisEncoder(factory: (options: { wasmBinary: Uint8A
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-const COLOR_SLOTS = new Set(['baseColorTexture', 'emissiveTexture']);
+const COLOR_SLOTS = new Set(['baseColorTexture']);
 const LINEAR_SLOTS = new Set(['metallicRoughnessTexture', 'occlusionTexture']);
 
 /**
@@ -89,6 +91,7 @@ export function textureRoles(project: Project, scenes: readonly ProjectScene[]):
       const key = (path[path.length - 1] ?? '').split('.').pop()!;
       const owner = path.join('.');
       if (COLOR_SLOTS.has(key)) note(v.asset, 'color');
+      else if (key === 'emissiveTexture') note(v.asset, 'emissive');
       else if (LINEAR_SLOTS.has(key)) note(v.asset, 'linear');
       else if (key === 'normalTexture') note(v.asset, 'normal');
       else if (key === 'texture' && /(^|\.)sky$/.test(path.slice(0, -1).join('.'))) note(v.asset, 'sky');
@@ -135,14 +138,23 @@ export async function compressTextures(
     const asset = project.assets[i];
     const file = asset.files[0];
     const role = roles.get(asset.id);
-    if (!file || role === undefined || asset.files.length !== 1) continue;
+    if (!file || (role === undefined && !/\.glb$/i.test(file.name)) || asset.files.length !== 1) continue;
     const ext = file.name.split('.').pop()!.toLowerCase();
+    if (ext === 'glb' && asset.files.length === 1) {
+      if (asset.compress === false) continue;
+      const glb = compressGlb(file.bytes, encoder);
+      for (const sk of glb.skipped) report.skipped.push({ name: `${file.name}: ${sk.name}`, reason: sk.reason, warn: sk.warn });
+      if (!glb.compressed.length) continue;
+      project.assets[i] = { ...asset, files: [{ name: file.name, bytes: glb.bytes }] };
+      for (const c of glb.compressed) report.compressed.push({ ...c, name: `${file.name}: ${c.name}` });
+      continue;
+    }
     if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) continue;
     if (asset.compress === false) {
       report.skipped.push({ name: file.name, reason: 'compression turned off for it', warn: false });
       continue;
     }
-    if (role === 'skip') {
+    if (role === 'skip' || role === undefined) {
       report.skipped.push({ name: file.name, reason: 'a UI image, or used both as a color and as data', warn: false });
       continue;
     }
@@ -166,4 +178,105 @@ export async function compressTextures(
     }
   }
   return report;
+}
+
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/**
+ * A `.glb` model with its PNG and JPEG images turned into KTX2, by how its own materials use them (base color: ETC1S,
+ * sRGB; emissive: UASTC, sRGB; normal: UASTC, linear, renormalized mips; metallic-roughness and occlusion: UASTC, linear;
+ * clashing uses: left alone). Each image keeps its index, now `image/ktx2`, and the textures using it point at it
+ * through KHR_texture_basisu (required), so references into the model ({ asset, index }) still find the same textures.
+ * Models with more than one buffer or with EXT_meshopt_compression are left as they are.
+ */
+export function compressGlb(bytes: Uint8Array, encoder: TextureEncoder): { bytes: Uint8Array<ArrayBuffer>; compressed: CompressionReport['compressed']; skipped: CompressionReport['skipped'] } {
+  const none = { bytes: bytes.slice(), compressed: [], skipped: [] };
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) return none;
+  let json: Json = null;
+  let bin: Uint8Array = new Uint8Array(0);
+  for (let o = 12; o + 8 <= bytes.byteLength; ) {
+    const length = view.getUint32(o, true), type = view.getUint32(o + 4, true);
+    const body = bytes.subarray(o + 8, o + 8 + length);
+    if (type === 0x4e4f534a) json = JSON.parse(new TextDecoder().decode(body));
+    else if (type === 0x004e4942) bin = body;
+    o += 8 + length;
+  }
+  const images: Json[] = json?.images ?? [];
+  if (!images.length) return none;
+  if ((json.buffers ?? []).length !== 1 || json.extensionsUsed?.includes('EXT_meshopt_compression')) {
+    return { ...none, skipped: [{ name: 'its images', reason: 'the model has several buffers or meshopt compression', warn: false }] };
+  }
+  // Roles from the materials: image → role, through the textures.
+  const roles = new Map<number, TextureRole | 'skip'>();
+  const note = (info: Json, role: TextureRole) => {
+    const tex = info && json.textures?.[info.index];
+    const image = tex?.source;
+    if (image === undefined || tex.extensions?.KHR_texture_basisu) return;
+    const had = roles.get(image);
+    roles.set(image, had === undefined || had === role ? role : 'skip');
+  };
+  for (const m of json.materials ?? []) {
+    const pbr = m.pbrMetallicRoughness ?? {};
+    note(pbr.baseColorTexture, 'color');
+    note(m.emissiveTexture, 'emissive');
+    note(m.normalTexture, 'normal');
+    note(pbr.metallicRoughnessTexture, 'linear');
+    note(m.occlusionTexture, 'linear');
+  }
+  // Encode, then lay the binary chunk out again with the new image bytes.
+  const replaced = new Map<number, Uint8Array>();
+  const compressed: CompressionReport['compressed'] = [];
+  const skipped: CompressionReport['skipped'] = [];
+  images.forEach((img: Json, i: number) => {
+    const role = roles.get(i);
+    const name = img.name ?? `image ${i}`;
+    const type = img.mimeType === 'image/png' ? 'png' : img.mimeType === 'image/jpeg' ? 'jpg' : null;
+    if (role === undefined || img.bufferView === undefined || !type) return;
+    if (role === 'skip') return void skipped.push({ name, reason: 'used both as a color and as data', warn: false });
+    const bv = json.bufferViews[img.bufferView];
+    try {
+      const out = encoder.encode({ bytes: bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength), type }, role);
+      replaced.set(img.bufferView, out);
+      img.mimeType = 'image/ktx2';
+      compressed.push({ name, role, before: bv.byteLength, after: out.byteLength });
+    } catch (err) {
+      skipped.push({ name, reason: (err as Error).message, warn: true });
+    }
+  });
+  if (!compressed.length) return { ...none, skipped };
+  for (const tex of json.textures ?? []) {
+    if (tex.source === undefined || images[tex.source]?.mimeType !== 'image/ktx2') continue;
+    tex.extensions = { ...(tex.extensions ?? {}), KHR_texture_basisu: { source: tex.source } };
+    delete tex.source;
+  }
+  for (const key of ['extensionsUsed', 'extensionsRequired']) json[key] = [...new Set([...(json[key] ?? []), 'KHR_texture_basisu'])];
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (const [index, bv] of (json.bufferViews as Json[]).entries()) {
+    const data = replaced.get(index) ?? bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+    bv.byteOffset = size;
+    bv.byteLength = data.byteLength;
+    parts.push(data);
+    size += data.byteLength;
+    const pad = ((size + 3) & ~3) - size;
+    if (pad) (parts.push(new Uint8Array(pad)), (size += pad));
+  }
+  json.buffers[0].byteLength = size;
+  const text = new TextEncoder().encode(JSON.stringify(json));
+  const jsonLength = (text.length + 3) & ~3;
+  const out = new Uint8Array(12 + 8 + jsonLength + 8 + size);
+  const w = new DataView(out.buffer);
+  w.setUint32(0, 0x46546c67, true);
+  w.setUint32(4, 2, true);
+  w.setUint32(8, out.byteLength, true);
+  w.setUint32(12, jsonLength, true);
+  w.setUint32(16, 0x4e4f534a, true);
+  out.fill(0x20, 20, 20 + jsonLength);
+  out.set(text, 20);
+  w.setUint32(20 + jsonLength, size, true);
+  w.setUint32(24 + jsonLength, 0x004e4942, true);
+  let o = 28 + jsonLength;
+  for (const p of parts) (out.set(p, o), (o += p.byteLength));
+  return { bytes: out, compressed, skipped };
 }

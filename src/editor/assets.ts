@@ -200,9 +200,10 @@ export class AssetsPanel {
     const pm = this.editor.project;
     const entries: MenuEntry[] = [];
     if (kind === 'model' || kind === 'sound' || kind === 'prefab') entries.push({ label: 'Add to Scene', action: () => this.use(a) });
-    if (kind === 'image') {
-      entries.push({ label: 'Use as Sky', action: () => this.use(a) });
-      entries.push({ label: 'Compress in builds', checked: () => a.compress !== false, action: () => void pm.setAssetCompress(a, a.compress === false) });
+    if (kind === 'image') entries.push({ label: 'Use as Sky', action: () => this.use(a) });
+    // Build Settings' Compress textures: images, and the textures inside models.
+    if (kind === 'image' || kind === 'model') {
+      entries.push({ label: kind === 'model' ? 'Compress its textures in builds' : 'Compress in builds', checked: () => a.compress !== false, action: () => void pm.setAssetCompress(a, a.compress === false) });
     }
     if (kind === 'sound') {
       entries.push({ label: 'Stream (for long music)', checked: () => !!a.stream, action: () => void pm.setAssetStream(a, !a.stream) });

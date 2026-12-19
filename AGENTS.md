@@ -538,12 +538,15 @@ Engine.step(dt)                         src/engine/engine.ts
   tests read it from disk through `basisFactory()`, a built game gets it inline from `gameHTML()` only when
   `assetsUseKTX2()` says its assets need it, with the license). Build Settings' **Compress textures**
   (`Project.build.compressTextures`, `messier build --compress-textures`) runs `src/textureCompression.ts` on the build's
-  subset: `textureRoles()` reads how the built scenes and the prefabs use each image (material color slots, terrain
-  layers, particles: ETC1S, sRGB; the sky: UASTC, sRGB; data maps: UASTC, linear; normal maps also renormalize mips;
-  UI images and images with clashing uses: left alone), and Basis Universal's encoder (`public/basis/basis_encoder.*`,
+  subset: `textureRoles()` reads how the built scenes and the prefabs use each image (base colors, terrain layers,
+  particles: ETC1S, sRGB; emissive maps and the sky: UASTC, sRGB; data maps: UASTC, linear; normal maps also
+  renormalize mips; UI images and images with clashing uses: left alone), `compressGlb()` does the same for the images
+  inside `.glb` models by their own materials (each image keeps its index as `image/ktx2`, its textures point at it
+  through a required `KHR_texture_basisu`, so refs into the model hold; models with several buffers or meshopt are left
+  alone), and Basis Universal's encoder (`public/basis/basis_encoder.*`,
   loaded only by the editor's Build dialog and `messier`, never in games) replaces PNG and JPEG files with `.ktx2`
   ones under the same asset ids (the subset's list only: the editor's assets aren't touched). An image asset's
-  `compress: false` (its `.meta`, the asset panel's **Compress in builds**) opts it out. On disk a project is a **folder** (`projectFolder.ts`): `project.json`, `scenes/<Name>.messier`
+  `compress: false` (its `.meta`, the asset panel's **Compress in builds**; a model's too) opts it out. On disk a project is a **folder** (`projectFolder.ts`): `project.json`, `scenes/<Name>.messier`
   (one `SceneData` each), `scripts/<Name>.ts` and `assets/**`, where every file has a `<file>.meta` holding its id.
   In memory it's the same `Project`: a scene's id is its path, an asset's id is its meta id (and `Asset.path` its
   place under `assets/`), so refs and builds don't know about folders. Engine code reaches the folder only through

@@ -221,8 +221,12 @@ in Node, every path uploading in Dawn, and a built game with a KTX2 texture play
 colors, UASTC for the sky and for data maps, which skip sRGB; normal maps renormalize their mips; UI images stay),
 Basis Universal's encoder (`public/basis/basis_encoder.*`, 3.3 MB, loaded only by the editor's Build dialog and the
 CLI), and `.ktx2` files under the same asset ids in the build's subset. An asset's `.meta` `compress: false` opts it
-out. Textures inside `.glb` files aren't rewritten yet; the example projects keep theirs there, so none of them changes
-size, and Lanternfall has no image textures to measure.
+out. Then `compressGlb()` extended it to the images inside `.glb` models (by the model's own materials; images keep their
+indices as `image/ktx2` behind a required `KHR_texture_basisu`). Emissive maps moved to UASTC after the Material Lab's
+circuit traces came out pale in ETC1S. Measured: the examples' textures are small procedural PNGs, so their files move
+a few kB either way (Outpost's crate 18 → 4 kB, Material Lab's metal map 19 → 36 kB) while the page gains the transcoder
+(Material Lab 693 kB → 2.2 MB, Outpost 5.3 → 6.7 MB): the option pays for itself in download only with large textures,
+and always in GPU memory (a quarter of RGBA). Lanternfall has no image textures to measure.
 
 **Compressed textures (KTX2 / Basis Universal):**
 - Support `KHR_texture_basisu` in glTF and `.ktx2` image assets.
