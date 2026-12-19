@@ -29,6 +29,7 @@ import {
   Joint,
   WaterVolume,
   prepareLods,
+  LODGroup,
   Foliage,
   Terrain,
   TerrainData,
@@ -1084,6 +1085,21 @@ export class Editor {
     apply(on);
     const label = `${on ? 'Add water volume to' : 'Remove water volume from'} ${obj.name}`;
     this.history.push({ label, undo: () => apply(!on), redo: () => apply(on) });
+  }
+
+  /** Adds an LOD group to `obj` (its children become levels), or removes it; undoable. */
+  setLODGroup(obj: GameObject, on: boolean): void {
+    const existing = obj.getComponent(LODGroup);
+    if (on === !!existing) return;
+    const g = existing ?? new LODGroup();
+    const index = existing ? obj.components.indexOf(existing) : obj.components.length;
+    const apply = (attach: boolean) => {
+      if (attach && !g.attached) obj.attachComponent(g, index);
+      else if (!attach && g.attached) obj.detachComponent(g);
+      if (this.selected === obj) this.inspector.refresh();
+    };
+    apply(on);
+    this.history.push({ label: `${on ? 'Add LOD group to' : 'Remove LOD group from'} ${obj.name}`, undo: () => apply(!on), redo: () => apply(on) });
   }
 
   /** The selected object's joint: its anchor, its axis (hinge, slider) and a line to the connected object. */

@@ -194,6 +194,11 @@ The simplifier got about a quarter faster (welding by a numeric hash of the posi
 checked without allocating, neighbour lists as small arrays, dead triangles compacted out): 65,000 triangles to an
 eighth in about 0.4 s. A cache on disk isn't needed then: the cost moved to loading, where it's paid once. Prefabs
 instantiated at run time still build theirs on first draw, if their meshes weren't in a loaded scene.
+**Authored LODs (done):** an `LODGroup` component whose children are its levels, each with a smallest screen size
+(the same measure as the automatic chains), optionally culled below the last; `updateLODGroups()` picks a level per
+group before the renderer gathers its draws and hides the others' mesh renderers for that frame only (a frame stamp, so
+nothing saved changes and removed groups leave no marks). glTF's `MSFT_lod` imports as one (`MSFT_screencoverage` as the
+sizes). Editor section with the level drawn now, `set_lod_group`.
 
 **Compressed geometry, decoding (done):** `loaders/meshopt.ts` is our own decoder of `EXT_meshopt_compression`'s three
 bitstreams (attributes 0xa0, triangles 0xe1, index sequences 0xd1) and three filters, so no dependency was added;
@@ -233,7 +238,11 @@ indices as `image/ktx2` behind a required `KHR_texture_basisu`). Emissive maps m
 circuit traces came out pale in ETC1S. Measured: the examples' textures are small procedural PNGs, so their files move
 a few kB either way (Outpost's crate 18 → 4 kB, Material Lab's metal map 19 → 36 kB) while the page gains the transcoder
 (Material Lab 693 kB → 2.2 MB, Outpost 5.3 → 6.7 MB): the option pays for itself in download only with large textures,
-and always in GPU memory (a quarter of RGBA). Lanternfall has no image textures to measure.
+and always in GPU memory (a quarter of RGBA). Lanternfall has no image textures to measure. So the setting became *Off / When smaller /
+Always*: *When smaller* keeps an image's KTX2 only if it's smaller, and keeps none unless they save more than the
+transcoder costs (`TRANSCODER_BYTES`, 1.15 MB; free when the project has KTX2 textures already), so a build is never
+bigger than without it: the Material Lab and Outpost now build to exactly their uncompressed sizes (their textures would
+save 22 and 16 kB). *Always* keeps everything compressed for the GPU memory.
 
 **Compressed textures (KTX2 / Basis Universal):**
 - Support `KHR_texture_basisu` in glTF and `.ktx2` image assets.

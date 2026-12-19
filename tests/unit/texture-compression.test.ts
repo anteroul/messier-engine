@@ -44,7 +44,13 @@ const ref = (asset: string) => ({ asset, index: 0 });
   const { project } = await loadProjectFolder(nodeFolder(`${root}/tests/fixtures/texture-project`));
   const originals = project.assets.map((a) => a.files[0].name).sort();
   const subset = project.subset(project.buildScenes());
-  const report = await compressTextures(subset, subset.scenes, encoder);
+  // Small as they are, these textures would never repay the transcoder: When smaller leaves them; Always compresses.
+  const smallerFirst = project.subset(project.buildScenes());
+  const notWorth = await compressTextures(smallerFirst, smallerFirst.scenes, encoder);
+  check('when smaller: textures that save less than the transcoder are left as they are, and it says so',
+    notWorth.compressed.length === 0 && !!notWorth.notWorthIt && notWorth.notWorthIt.saved < notWorth.notWorthIt.cost && smallerFirst.assets.every((a) => !a.files[0].name.endsWith('.ktx2')),
+    JSON.stringify(notWorth.notWorthIt));
+  const report = await compressTextures(subset, subset.scenes, encoder, undefined, 'always');
   eq('the color and the normal map are compressed (ETC1S, UASTC), the HUD badge isn\'t', report.compressed.map((c) => `${c.name}:${c.role}`).sort(), ['color.png:color', 'normal.png:normal']);
   eq('…which isn\'t a warning', report.skipped.map((s) => `${s.name}:${s.warn}`), ['badge.png:false']);
   eq('the build\'s assets become .ktx2 files with the same ids', subset.assets.map((a) => `${a.id === project.assets.find((o) => o.name === a.name)!.id}:${a.files[0].name}`).sort(), ['true:badge.png', 'true:color.ktx2', 'true:normal.ktx2']);
@@ -59,12 +65,12 @@ const ref = (asset: string) => ({ asset, index: 0 });
   // Turned off for one image: left alone, quietly.
   project.assets.find((a) => a.name === 'normal')!.compress = false;
   const again = project.subset(project.buildScenes());
-  const second = await compressTextures(again, again.scenes, encoder);
+  const second = await compressTextures(again, again.scenes, encoder, undefined, 'always');
   eq('an image with compression turned off stays as it is', [second.compressed.map((c) => c.name), second.skipped.find((s) => s.name === 'normal.png')?.warn], [['color.png'], false]);
   // A WebP without a decoder: left alone, with a warning.
   again.assets.push({ id: 'w', name: 'pic', files: [{ name: 'pic.webp', bytes: new Uint8Array(8) }] });
   again.scenes[0].data.objects.push({ name: 'Pic', material: { baseColorTexture: ref('w') } } as never);
-  const third = await compressTextures(again, again.scenes, encoder);
+  const third = await compressTextures(again, again.scenes, encoder, undefined, 'always');
   eq('a WebP the host can\'t decode is left alone, with a warning', third.skipped.find((s) => s.name === 'pic.webp')?.warn, true);
 }
 
@@ -92,7 +98,12 @@ const ref = (asset: string) => ({ asset, index: 0 });
   setTextureTranscoder(() => createBasisTranscoder(basis('basis_transcoder'), readFileSync(`${root}/public/basis/basis_transcoder.wasm`)));
   const encoder = await createBasisEncoder(basis('basis_encoder'), readFileSync(`${root}/public/basis/basis_encoder.wasm`));
   const original = new Uint8Array(readFileSync(`${root}/public/models/material-lab.glb`));
-  const result = compressGlb(original, encoder);
+  const result = compressGlb(original, encoder, 'always');
+  // When smaller, an image whose KTX2 would be bigger stays a PNG (the metal maps here), the others are compressed.
+  const smaller = compressGlb(original, encoder);
+  check('when smaller: images whose KTX2 would grow stay as they are, the others are compressed',
+    smaller.compressed.length > 0 && smaller.compressed.every((c) => c.after < c.before) && smaller.skipped.some((x) => /bigger/.test(x.reason) && !x.warn),
+    JSON.stringify({ kept: smaller.compressed.map((c) => c.name), skipped: smaller.skipped.map((x) => x.name) }));
   eq('every image is compressed for its use', result.compressed.map((c) => `${c.name}:${c.role}`).sort(), [
     'hull-base.png:color', 'hull-emissive.png:emissive', 'hull-normal.png:normal', 'hull-orm.png:linear',
     'tiles-base.png:color', 'tiles-emissive.png:emissive', 'tiles-normal.png:normal', 'tiles-orm.png:linear',
@@ -111,4 +122,23 @@ const ref = (asset: string) => ({ asset, index: 0 });
     slots.slice(0, 4).join(' | '));
   const json = JSON.parse(new TextDecoder().decode(result.bytes.subarray(20, 20 + new DataView(result.bytes.buffer).getUint32(12, true))));
   eq('KHR_texture_basisu is required, the images keep their indices', [json.extensionsRequired?.includes('KHR_texture_basisu'), json.images.length, json.textures.every((t: { source?: number; extensions?: { KHR_texture_basisu?: { source: number } } }) => t.source === undefined && typeof t.extensions?.KHR_texture_basisu?.source === 'number')], [true, 8, true]);
+}
+
+// ---- what the transcoder costs a game, kept honest against the files
+{
+  const { TRANSCODER_BYTES } = await import('@root/src/textureCompression.ts');
+  const { statSync } = await import('node:fs');
+  const files = ['basis_transcoder.js', 'basis_transcoder.wasm', 'LICENSE'].reduce((n, f) => n + statSync(`${root}/public/basis/${f}`).size, 0);
+  check('TRANSCODER_BYTES covers the transcoder\'s files (within 10%)', TRANSCODER_BYTES >= files && TRANSCODER_BYTES < files * 1.1, `${TRANSCODER_BYTES} vs ${files}`);
+  // A project that already has KTX2 textures pays nothing more: only the textures' own sizes count.
+  const p = new Project();
+  const scene = { format: 'messier-scene', version: 3, settings: {}, objects: [{ name: 'A', material: { baseColorTexture: { asset: 'a', index: 0 } } }, { name: 'K', material: { baseColorTexture: { asset: 'k', index: 0 } } }] };
+  p.scenes = [{ id: 's', name: 'Main', data: scene as never }];
+  p.assets = [
+    { id: 'a', name: 'color', files: [{ name: 'color.png', bytes: new Uint8Array(readFileSync(`${root}/tests/fixtures/texture-project/assets/color.png`)) }] },
+    { id: 'k', name: 'quadrants', files: [{ name: 'quadrants.ktx2', bytes: new Uint8Array(readFileSync(`${root}/tests/fixtures/quadrants-uastc.ktx2`)) }] },
+  ];
+  const encoder = await createBasisEncoder(basis('basis_encoder'), readFileSync(`${root}/public/basis/basis_encoder.wasm`));
+  const r = await compressTextures(p, p.scenes, encoder);
+  eq('…so a project already carrying the transcoder keeps any image that comes out smaller', r.compressed.map((c) => c.name), ['color.png']);
 }

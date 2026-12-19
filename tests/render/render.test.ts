@@ -372,6 +372,7 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
   gold.transform.scale = [1, 2, 3];
   src.findByName('Torus').rigidBody = new engine.RigidBody('static', { shape: 'capsule', radius: 0.3, height: 1.7, isTrigger: true, layer: 2, collidesWith: 0b101 });
   src.findByName('Floor').attachComponent(new engine.WaterVolume({ density: 3, flow: [0.5, 0, 0] }));
+  src.findByName('Pillars')?.attachComponent(new engine.LODGroup({ levels: [0.4, 0.2], cull: true }));
   src.findByName('Floor').attachComponent(new engine.NavMeshSurface({ agentType: 'big', agentRadius: 0.9, geometry: 'colliders', include: 'children' }));
   src.findByName('Gold Sphere').attachComponent(new engine.NavMeshAgent({ speed: 6, avoidance: false, baseOffset: 0.5 }));
   src.findByName('Plastic Sphere').attachComponent(new engine.NavMeshObstacle({ shape: 'cylinder', size: [2, 3, 2], carve: false }));
@@ -430,6 +431,8 @@ check('OBJ triangles', ico.children.reduce((n: number, c: any) => n + c.mesh.tri
   const post = dst.findByName('Plastic Sphere').getComponent(engine.NavMeshObstacle);
   check('scene round-trip navigation', surface?.agentType === 'big' && surface.agentRadius === 0.9 && surface.geometry === 'colliders' && surface.include === 'children' &&
     walker?.speed === 6 && !walker.avoidance && walker.baseOffset === 0.5 && post?.shape === 'cylinder' && post.size[1] === 3 && !post.carve);
+  const lodGroup = dst.findByName('Pillars')?.getComponent(engine.LODGroup);
+  check('scene round-trip LOD group', !src.findByName('Pillars') || (lodGroup?.levels.join() === '0.4,0.2' && lodGroup.cull === true), JSON.stringify(lodGroup && [lodGroup.levels, lodGroup.cull]));
   const pond = dst.findByName('Floor').getComponent(engine.WaterVolume);
   check('scene round-trip water volume and CCD', pond?.density === 3 && pond.flow[0] === 0.5 && dst.findByName('Gold Sphere').rigidBody?.ccd === true,
     JSON.stringify(pond && [pond.density, pond.flow, dst.findByName('Gold Sphere').rigidBody?.ccd]));
@@ -2595,6 +2598,32 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   }
   const err = await device.popErrorScope();
   check(`KTX2 textures upload compressed (${renderer.compressedFormat} here) and as RGBA, all mips from the file, quadrants in place`, ok && !err, err?.message ?? JSON.stringify(results));
+}
+
+// ---- LOD groups: one level drawn at a time, picked by size on screen
+{
+  const { Material, createSphere, createCube } = engine;
+  const s = new Scene();
+  const group = s.add(new GameObject('Rock'));
+  group.attachComponent(new engine.LODGroup({ levels: [0.25, 0.1], cull: true }));
+  for (const [i, mesh] of [createSphere(1, 48, 24), createCube(1.6)].entries()) {
+    const o = group.add(new GameObject(`LOD${i}`));
+    o.mesh = mesh;
+    o.material = new Material('m');
+  }
+  s.updateMatrices();
+  const cam = new Camera();
+  cam.aspect = W / H;
+  cam.fovDeg = 60;
+  cam.far = 1000;
+  const view = (z: number) => {
+    cam.position = [0, 0, z];
+    cam.target = [0, 0, 0];
+    return { ...renderer.render(s, cam, { time: 0 }) };
+  };
+  const near = view(5), far = view(20), gone = view(500);
+  check('an LOD group draws its detailed level near, the coarse one farther, none beyond (cull)', near.instances === 1 && near.triangles === 2208 && far.instances === 1 && far.triangles === 12 && gone.instances === 0,
+    JSON.stringify([near, far, gone].map((x) => [x.instances, x.triangles])));
 }
 
 await new Promise((r) => setTimeout(r, 100));
