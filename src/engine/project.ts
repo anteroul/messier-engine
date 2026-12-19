@@ -46,6 +46,11 @@ export interface Asset {
   stream?: boolean;
   /** An image (or a model, its textures) that builds never compress (Build Settings' Compress textures); saved only when false. */
   compress?: false;
+  /**
+   * A split build's asset whose files aren't here yet: each file's URL, relative to the page. ProjectResources.load()
+   * fetches them first (Project.fetchFile), then this is gone.
+   */
+  pending?: string[];
 }
 
 export interface ProjectScene {
@@ -76,6 +81,11 @@ export interface BuildSettings {
    * the transcoder), `'always'` for the GPU memory whatever the download. Saved only when set.
    */
   compressTextures?: true | 'always';
+  /**
+   * The game's large assets as separate files next to its page (`data/…`), fetched as scenes need them, instead of
+   * inside the page: a faster start on a web host, but the page then can't be opened from the disk. Saved only when on.
+   */
+  split?: true;
 }
 
 interface AssetEntry {
@@ -85,7 +95,8 @@ interface AssetEntry {
   path?: string;
   stream?: boolean;
   compress?: false;
-  files: { name: string; offset?: number; length: number }[];
+  /** `offset` in the BIN chunk, or (a split build) `url`: a file next to the page. */
+  files: { name: string; offset?: number; length: number; url?: string }[];
 }
 
 /** The JSON part of a project. Asset files carry offsets into the BIN chunk when encoded. */
@@ -251,13 +262,29 @@ export class Project {
   }
 
   encode(): Uint8Array<ArrayBuffer> {
+    return this.encodeSplit(() => false).project;
+  }
+
+  /**
+   * The packed form with the assets `external` picks left out: their files are listed by URL (`data/<n>-<file>`,
+   * relative to the page) and returned beside it, for a build that loads them as scenes need them.
+   */
+  encodeSplit(external: (asset: Asset) => boolean): { project: Uint8Array<ArrayBuffer>; files: { path: string; bytes: Uint8Array<ArrayBuffer> }[] } {
     const manifest = this.manifest();
     const assets = this.referencedAssets();
+    const files: { path: string; bytes: Uint8Array<ArrayBuffer> }[] = [];
     let binLength = 0;
     manifest.assets.forEach((entry, i) =>
       entry.files.forEach((f, j) => {
+        const bytes = assets[i].files[j].bytes;
+        if (external(assets[i])) {
+          // Plain characters only: the path is a URL in the page and a file name on the server alike.
+          f.url = `data/${files.length + 1}-${f.name.replace(/[^A-Za-z0-9._-]+/g, '_')}`;
+          files.push({ path: f.url, bytes });
+          return;
+        }
         f.offset = binLength;
-        binLength += align4(assets[i].files[j].bytes.byteLength);
+        binLength += align4(bytes.byteLength);
       }),
     );
     const json = new TextEncoder().encode(JSON.stringify(manifest));
@@ -276,9 +303,22 @@ export class Project {
       const bin = 20 + jsonLength;
       view.setUint32(bin, binLength, true);
       view.setUint32(bin + 4, CHUNK_BIN, true);
-      manifest.assets.forEach((entry, i) => entry.files.forEach((f, j) => out.set(assets[i].files[j].bytes, bin + 8 + f.offset!)));
+      manifest.assets.forEach((entry, i) => entry.files.forEach((f, j) => f.offset !== undefined && out.set(assets[i].files[j].bytes, bin + 8 + f.offset)));
     }
-    return out;
+    return { project: out, files };
+  }
+
+  /** How a split build's files are fetched (the player sets it: `fetch` relative to the page); null: they can't be. */
+  fetchFile: ((url: string) => Promise<Uint8Array<ArrayBuffer>>) | null = null;
+
+  /** Fetches a split build's asset's files (Asset.pending); nothing for an asset that has them. */
+  async fetchAsset(asset: Asset): Promise<void> {
+    const urls = asset.pending;
+    if (!urls) return;
+    if (!this.fetchFile) throw new Error(`${asset.name}'s files are separate, and nothing here can fetch them`);
+    const bytes = await Promise.all(urls.map((u) => this.fetchFile!(u)));
+    asset.files = asset.files.map((f, i) => ({ name: f.name, bytes: bytes[i] }));
+    delete asset.pending;
   }
 
   static decode(data: ArrayBuffer | Uint8Array<ArrayBuffer>): Project {
@@ -300,6 +340,8 @@ export class Project {
       offset = start + chunkLength;
     }
     return Project.fromManifest(json, (_asset, file) => {
+      // A split build's file: fetched when a scene needs it (Asset.pending).
+      if (typeof file.url === 'string') return EXTERNAL;
       if (!bin || file.offset === undefined || file.offset + file.length > bin.byteLength) return null;
       return bin.slice(file.offset, file.offset + file.length);
     });
@@ -329,6 +371,7 @@ export class Project {
     if (isObject(json.build)) {
       if (typeof json.build.title === 'string') p.build.title = json.build.title;
       if (json.build.physics === 'always') p.build.physics = 'always';
+      if (json.build.split === true) p.build.split = true;
       if (json.build.compressTextures === true || json.build.compressTextures === 'always') p.build.compressTextures = json.build.compressTextures;
       for (const e of Array.isArray(json.build.scenes) ? json.build.scenes : []) {
         if (isObject(e) && typeof e.id === 'string') p.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
@@ -341,18 +384,28 @@ export class Project {
       if (!isObject(a) || typeof a.id !== 'string' || !Array.isArray(a.files)) continue;
       const entry: AssetEntry = { id: a.id, name: typeof a.name === 'string' ? a.name : a.id, files: [] };
       const files: MemoryFile[] = [];
+      const urls: string[] = [];
       for (const f of a.files) {
         if (!isObject(f) || typeof f.name !== 'string' || typeof f.length !== 'number') continue;
-        const file = { name: f.name, length: f.length, offset: typeof f.offset === 'number' ? f.offset : undefined };
+        const file = { name: f.name, length: f.length, offset: typeof f.offset === 'number' ? f.offset : undefined, url: typeof f.url === 'string' ? f.url : undefined };
         const bytes = fileBytes(entry, file);
         if (!bytes) {
           files.length = 0;
           break;
         }
-        files.push({ name: f.name, bytes });
+        if (bytes === EXTERNAL) urls.push(file.url!);
+        files.push({ name: f.name, bytes: bytes === EXTERNAL ? new Uint8Array(0) : bytes });
       }
       if (files.length) {
-        p.assets.push({ id: entry.id, name: entry.name, ...(typeof a.path === 'string' && a.path ? { path: a.path } : {}), ...(a.stream === true ? { stream: true } : {}), ...(a.compress === false ? { compress: false as const } : {}), files });
+        p.assets.push({
+          id: entry.id,
+          name: entry.name,
+          ...(typeof a.path === 'string' && a.path ? { path: a.path } : {}),
+          ...(a.stream === true ? { stream: true } : {}),
+          ...(a.compress === false ? { compress: false as const } : {}),
+          ...(urls.length === files.length ? { pending: urls } : {}),
+          files,
+        });
       }
     }
     return p;
@@ -360,6 +413,8 @@ export class Project {
 }
 
 const align4 = (n: number) => (n + 3) & ~3;
+/** fromManifest()'s fileBytes answer for a file a split build left next to the page. */
+const EXTERNAL = new Uint8Array(0);
 
 export const isPrefabAsset = (a: Asset) => isPrefabFile(a.files[0]?.name ?? '');
 
@@ -412,6 +467,14 @@ export class ProjectResources implements SceneResources, PrefabSource {
     if (!asset) {
       this.assets.set(assetId, null);
       warnings.push(`Asset ${assetId} is missing from the project`);
+      return false;
+    }
+    try {
+      // A split build's asset: its files come over the network first.
+      await this.project.fetchAsset(asset);
+    } catch (err) {
+      this.assets.set(assetId, null);
+      warnings.push(`${asset.name}: ${(err as Error).message}`);
       return false;
     }
     const [main, ...companions] = asset.files;

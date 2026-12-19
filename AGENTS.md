@@ -612,7 +612,12 @@ Engine.step(dt)                         src/engine/engine.ts
   server, emitted by `vite build`, always minified and mangled; only the full one carries Rapier's license notice),
   and writes a .zip with one `index.html`: that script inline plus `project.subset(buildScenes()).encode()` deflated
   by `compressProject()` (`CompressionStream('deflate-raw')`, named by the element's `data-encoding`, which the
-  player inflates with `DecompressionStream`) as base64. The player compiles the scripts and plays the
+  player inflates with `DecompressionStream`) as base64. With `build.split` (Build Settings' *Assets: Separate files*, `messier build --split`)
+  `Project.encodeSplit(streamsSeparately)` leaves the large assets (models, images, sounds, terrain of 16 KB or more;
+  never prefabs or clips, which are read without waiting) out of the page as `data/<n>-<name>` files in the zip: their
+  manifest entries carry a `url`, `Project.decode` marks them `Asset.pending`, and `ProjectResources.load()` fetches
+  them through `Project.fetchFile` (the player's `fetch`) when a scene's `prepare()` first needs them. Such a game must
+  be served over HTTP; opened from the disk, the player says so. The player compiles the scripts and plays the
   scenes through `sceneManager` (showing a progress bar while they load: `#loading` in the page, `sceneManager.loadProgress`).
   `SceneSource.load(index, progress)` builds a fresh, not yet running scene (`ProjectResources.instantiate`, whose
   `prepare()` reports the fraction of assets loaded); `sceneManager` switches to it (`loadScene`, last call wins),

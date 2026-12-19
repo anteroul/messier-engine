@@ -12,6 +12,9 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- Split builds: Build Settings' **Assets: Separate files** (and `messier build --split`) keeps a game's large assets as
+  files beside its page, each fetched when the first scene that needs it loads, for a faster start on web hosts. Such
+  a game must be served over HTTP; opened from the disk it says so.
 - Terrain: **＋ Add → Terrain** makes a heightfield ground (its heights a new `.terrain` asset), colored by its object's
   material and drawn in chunks that get coarser with distance. A static Rigid Body with the new *terrain* shape makes
   it solid; clicks and ray casts hit it, navmesh bakes walk on it, and Foliage on it (or a parent) grows over it. The

@@ -244,3 +244,76 @@ await (async () => {
   const plain = readFileSync(`${repo}/tests/.out/builds/MaterialLab.html`, 'utf8');
   eq('…and one without doesn\'t', plain.includes('id="messier-basis"') || plain.includes('by Binomial LLC'), false);
 }
+
+// ---- split builds: large assets as files beside the page, fetched when a scene needs them
+{
+  const { streamsSeparately } = await import('@root/src/engine/buildInfo.ts');
+  const big = (name: string) => ({ id: name, name, files: [{ name, bytes: new Uint8Array(20_000).fill(7) }] });
+  eq('models, images and sounds of 16 kB or more stream; small files, prefabs and clips stay in the page', [
+    streamsSeparately(big('m.glb')), streamsSeparately(big('t.png')), streamsSeparately({ id: 's', name: 's', files: [{ name: 's.png', bytes: new Uint8Array(100) }] }),
+    streamsSeparately(big('Crate.prefab')), streamsSeparately(big('Run.anim')),
+  ], [true, true, false, false, false]);
+
+  const p = project();
+  const withAsset = sceneData('Model');
+  withAsset.objects[0].mesh = { asset: 'tex', index: 0 };
+  p.scenes[0].data = withAsset;
+  p.assets = [big('heavy.png'), { id: 'tex', name: 'small.png', files: [{ name: 'small.png', bytes: new Uint8Array([1, 2, 3]) }] }];
+  p.assets[0].id = 'heavy';
+  withAsset.objects.push({ ...withAsset.objects[0], name: 'Other', mesh: { asset: 'heavy', index: 0 } });
+  const packed = p.encodeSplit(streamsSeparately);
+  eq('the large asset becomes a file beside the page, with a plain name', packed.files.map((f) => [f.path, f.bytes.byteLength]), [['data/1-heavy.png', 20000]]);
+  check('…and isn\'t inside the packed project', packed.project.byteLength < 10_000, `${packed.project.byteLength}`);
+  const back = Project.decode(packed.project);
+  const heavy = back.getAsset('heavy')!;
+  eq('decoded, it waits for its file (Asset.pending), the small one is there', [heavy.pending, heavy.files[0].bytes.byteLength, back.getAsset('tex')?.pending, back.getAsset('tex')?.files[0].bytes.byteLength], [['data/1-heavy.png'], 0, undefined, 3]);
+  const res = new ProjectResources(back);
+  const warnings: string[] = [];
+  await res.load('heavy', warnings);
+  check('without a way to fetch it, loading it warns', warnings.some((w) => /separate/.test(w)), warnings.join());
+  const fetched: string[] = [];
+  back.fetchFile = async (url) => {
+    fetched.push(url);
+    return packed.files.find((f) => f.path === url)!.bytes;
+  };
+  await back.fetchAsset(heavy);
+  eq('fetching fills its file and clears pending, once', [fetched, heavy.files[0].bytes.byteLength, heavy.pending], [['data/1-heavy.png'], 20000, undefined]);
+  eq('the split setting survives encode/decode, saved only when on', [(() => { const q = project(); q.build.split = true; return Project.decode(q.encode()).build.split; })(), 'split' in project().manifest().build], [true, false]);
+
+  const { spawnSync } = await import('node:child_process');
+  const { existsSync, statSync, readdirSync } = await import('node:fs');
+  const repo = process.env.PROJECT_ROOT!;
+  if (existsSync(`${repo}/examples/MaterialLab/project.json`)) {
+    const dir = `${repo}/tests/.out/builds/split`;
+    const r = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/examples/MaterialLab`, '--split', '--out', `${dir}/index.html`], { cwd: repo, encoding: 'utf8' });
+    const files = existsSync(`${dir}/data`) ? readdirSync(`${dir}/data`) : [];
+    check('`messier build --split` writes the page and its asset files beside it', r.status === 0 && files.length > 0 && /beside the page/.test(r.stdout) && statSync(`${dir}/index.html`).size < 650_000,
+      `${r.stdout.trim()} ${files.join()}`);
+  }
+}
+
+// ---- a split build loads each scene's files as that scene loads, not before
+{
+  const { streamsSeparately } = await import('@root/src/engine/buildInfo.ts');
+  const { ScriptLibrary } = await import('@root/src/engine/scripting.ts');
+  const image = (id: string) => ({ id, name: id, files: [{ name: `${id}.png`, bytes: new Uint8Array(20_000).fill(id.length) }] });
+  const p = project();
+  for (const [i, id] of [[0, 'forest'], [1, 'desert']] as const) {
+    const data = sceneData('Sky');
+    data.settings.sky = { mode: 'image', texture: { asset: id, index: 0 } };
+    p.scenes[i].data = data;
+  }
+  p.assets = [image('forest'), image('desert')];
+  const packed = p.encodeSplit(streamsSeparately);
+  const game = Project.decode(packed.project);
+  const fetched: string[] = [];
+  game.fetchFile = async (url) => {
+    fetched.push(url.replace(/^data\/\d+-/, ''));
+    return packed.files.find((f) => f.path === url)!.bytes;
+  };
+  const res = new ProjectResources(game);
+  await res.instantiate(game.scenes[0], new ScriptLibrary(), []);
+  const afterFirst = [...fetched];
+  await res.instantiate(game.scenes[1], new ScriptLibrary(), []);
+  eq('the first scene fetches only its own files; the next scene its own as it loads', [afterFirst, fetched], [['forest.png'], ['forest.png', 'desert.png']]);
+}

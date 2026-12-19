@@ -24,6 +24,20 @@ async function main(): Promise<void> {
     const encoding = element?.dataset.encoding;
     if (encoding) bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(encoding as CompressionFormat))).arrayBuffer());
     project = Project.decode(bytes);
+    // A split build's large assets are files beside the page, fetched as scenes need them.
+    project.fetchFile = async (url) => {
+      let res: Response;
+      try {
+        res = await fetch(url);
+      } catch (err) {
+        if (location.protocol === 'file:') {
+          throw new Error('this game loads its assets as separate files: serve it over HTTP (a web host, itch.io); browsers don\'t load them for a page opened from the disk');
+        }
+        throw err;
+      }
+      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    };
   } catch (err) {
     fail('This game is damaged', (err as Error).message);
     return;
@@ -76,6 +90,11 @@ async function main(): Promise<void> {
     load: async (index, progress) => {
       const warnings: string[] = [];
       const scene = await resources.instantiate(project.scenes[index], scripts, warnings, progress);
+      const offline = warnings.find((w) => w.includes('serve it over HTTP'));
+      if (offline) {
+        fail('Open this game from a web server', offline.replace(/^[^:]*: this game/, 'This game'));
+        throw new Error(offline);
+      }
       for (const w of warnings) console.warn(w);
       return scene;
     },
@@ -85,7 +104,8 @@ async function main(): Promise<void> {
   // The first load makes the scene active and running; it starts with Play already on.
   engine.setPlaying(true);
   if (!(await sceneManager.loadScene(0))) {
-    fail('The game could not start', 'Its first scene failed to load. See the console for details.');
+    // A more specific message (a split build opened from the disk) may be showing already.
+    if (document.getElementById('error')?.hidden !== false) fail('The game could not start', 'Its first scene failed to load. See the console for details.');
     return;
   }
   engine.start();
