@@ -241,8 +241,13 @@ await (async () => {
   const html = r.status === 0 ? readFileSync(out, 'utf8') : '';
   check('a game with a KTX2 texture carries the transcoder and its license', r.status === 0 && html.includes('id="messier-basis"') && html.includes('by Binomial LLC') && html.includes('Apache License'),
     r.stdout + r.stderr);
-  const plain = readFileSync(`${repo}/tests/.out/builds/MaterialLab.html`, 'utf8');
-  eq('…and one without doesn\'t', plain.includes('id="messier-basis"') || plain.includes('by Binomial LLC'), false);
+  // The Material Lab build above, made only where the example projects are (not in CI).
+  const plainPath = `${repo}/tests/.out/builds/MaterialLab.html`;
+  const { existsSync } = await import('node:fs');
+  if (existsSync(`${repo}/examples/MaterialLab/project.json`) && existsSync(plainPath)) {
+    const plain = readFileSync(plainPath, 'utf8');
+    eq('…and one without doesn\'t', plain.includes('id="messier-basis"') || plain.includes('by Binomial LLC'), false);
+  }
 }
 
 // ---- split builds: large assets as files beside the page, fetched when a scene needs them
