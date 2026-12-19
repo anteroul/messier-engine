@@ -188,6 +188,14 @@ pass. Debugging GPU culling is hard, so the CPU reference comparison comes befor
 - **Authored LODs:** `MSFT_lod` from glTF, and an LOD group on a parent object (children as levels) for hand-made ones.
 - **Shadows:** casters use one level coarser than the camera's choice.
 
+**Compressed geometry, decoding (done):** `loaders/meshopt.ts` is our own decoder of `EXT_meshopt_compression`'s three
+bitstreams (attributes 0xa0, triangles 0xe1, index sequences 0xd1) and three filters, so no dependency was added;
+meshoptimizer is a dependency of `tests/` only, where its encoder makes the fixtures and its decoder is the reference
+(byte for byte, filters within one unit). The glTF loader decodes compressed views into buffers of their own and skips
+fallback buffers. It decodes 4.2 MB of vertices in 16 ms (meshoptimizer's WebAssembly: 6 ms). Encoding meshes at build
+time is left out: the compressed project already roughly halves mesh data, and an encoder would be a new dependency in
+the editor.
+
 **Compressed geometry (meshopt):**
 - Support `EXT_meshopt_compression` in `src/engine/loaders/gltf.ts`, where `UNSUPPORTED_REQUIRED` refuses it today.
 - The decoder (MIT, small) becomes the second runtime dependency after Rapier. AGENTS.md asks for a strong reason and

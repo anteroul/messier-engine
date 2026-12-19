@@ -11,6 +11,7 @@ import { Animator } from '../animator';
 import { MeshRenderer } from '../meshRenderer';
 import { VERTEX_STRIDE_FLOATS } from '../mesh';
 import { mimeFromName, type ResourceResolver } from './resources';
+import { decodeMeshopt } from './meshopt';
 
 // glTF 2.0 loader (.gltf + .bin + images, or binary .glb).
 // Supported: node hierarchy, TRS/matrix transforms, triangle primitives,
@@ -29,7 +30,7 @@ const CHUNK_BIN = 0x004e4942;
 
 const COMPONENT_COUNT: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
 const COMPONENT_SIZE: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
-const UNSUPPORTED_REQUIRED = ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_texture_basisu'];
+const UNSUPPORTED_REQUIRED = ['KHR_draco_mesh_compression', 'KHR_texture_basisu'];
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -75,8 +76,12 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
 
   // --- Buffers --------------------------------------------------------------
   const buffers: ArrayBuffer[] = await Promise.all(
-    (json.buffers ?? []).map(async (b: Json) => {
+    (json.buffers ?? []).map(async (b: Json, i: number) => {
+      // EXT_meshopt_compression: a fallback buffer (for loaders without the extension) is never read, and a placeholder
+      // without a URI past the GLB chunk only gives compressed views a place to say they live.
+      if (b.extensions?.EXT_meshopt_compression?.fallback === true) return new ArrayBuffer(0);
       if (b.uri === undefined) {
+        if (i > 0 && json.extensionsUsed?.includes('EXT_meshopt_compression')) return new ArrayBuffer(0);
         if (!glbBin) throw new Error('Buffer without URI but no GLB binary chunk');
         return glbBin;
       }
@@ -84,6 +89,17 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
       return resolve(b.uri);
     }),
   );
+
+  // Compressed buffer views decode into buffers of their own, so everything below reads them like any other.
+  for (const bv of json.bufferViews ?? []) {
+    const ext = bv.extensions?.EXT_meshopt_compression;
+    if (!ext) continue;
+    const source = new Uint8Array(buffers[ext.buffer], ext.byteOffset ?? 0, ext.byteLength);
+    const decoded = decodeMeshopt(source, ext.count, ext.byteStride, ext.mode, ext.filter ?? 'NONE');
+    bv.buffer = buffers.push(decoded.buffer) - 1;
+    bv.byteOffset = 0;
+    bv.byteLength = decoded.byteLength;
+  }
 
   const bufferViewBytes = (index: number): Uint8Array => {
     const bv = json.bufferViews[index];
