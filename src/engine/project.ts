@@ -6,6 +6,7 @@ import type { ScriptLibrary } from './scripting';
 import { buildPrimitive } from './primitives';
 import { bytesResolver, isAudioFile, isImageFile, loadAudioClip, loadImageTexture, loadModelFromBytes, type MemoryFile } from './loaders';
 import { AudioClip, type ClipRef } from './audioClip';
+import { prepareLods } from './lod';
 import { applySceneData, collectAssetIds, instantiatePrefab, sceneAssetIds, tagAssetResources, upgradeSceneData, type SceneData, type SceneResources } from './serialize';
 import { isAnimFile, readAnimationClip } from './animFile';
 import { decodeTerrain, isTerrainFile, type TerrainData } from './terrain';
@@ -464,6 +465,8 @@ export class ProjectResources implements SceneResources, PrefabSource {
     const scene = new Scene(scripts);
     scene.prefabs = this;
     applySceneData(scene, entry.data, this, warnings);
+    // Automatic level-of-detail chains now, behind the loading bar, rather than on the first frame that draws them.
+    await prepareLods(scene.root);
     return scene;
   }
 

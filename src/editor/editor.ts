@@ -28,6 +28,7 @@ import {
   CharacterController,
   Joint,
   WaterVolume,
+  prepareLods,
   LODGroup,
   Foliage,
   Terrain,
@@ -1762,6 +1763,8 @@ export class Editor {
   /** Builds the pipelines the scene needs in the background, so the next frames don't stop to build them. */
   private prewarm(): void {
     this.engine.renderer.prewarm(this.scene).catch((err) => this.notify(`Could not prepare shaders: ${(err as Error).message}`, 'error'));
+    // And the automatic level-of-detail chains, a mesh per task, so the frames that draw them don't stop.
+    void prepareLods(this.scene.root);
   }
 
   // ---------------------------------------------------------------------------

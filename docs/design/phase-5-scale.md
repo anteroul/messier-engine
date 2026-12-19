@@ -188,6 +188,13 @@ pass. Debugging GPU culling is hard, so the CPU reference comparison comes befor
 - **Authored LODs:** `MSFT_lod` from glTF, and an LOD group on a parent object (children as levels) for hand-made ones.
 - **Shadows:** casters use one level coarser than the camera's choice.
 
+**LOD chains without hitches (done):** `prepareLods()` builds every `lod` renderer's chain (inactive pool objects too)
+while a scene loads (`ProjectResources.instantiate()`, behind the loading bar; the editor's prewarm), a mesh per task.
+The simplifier got about a quarter faster (welding by a numeric hash of the positions' bits instead of strings, normals
+checked without allocating, neighbour lists as small arrays, dead triangles compacted out): 65,000 triangles to an
+eighth in about 0.4 s. A cache on disk isn't needed then: the cost moved to loading, where it's paid once. Prefabs
+instantiated at run time still build theirs on first draw, if their meshes weren't in a loaded scene.
+
 **Authored LODs (done):** an `LODGroup` component whose children are its levels, each with a smallest screen size
 (the same measure as the automatic chains), optionally culled below the last; `updateLODGroups()` picks a level per
 group before the renderer gathers its draws and hides the others' mesh renderers for that frame only (a frame stamp, so
