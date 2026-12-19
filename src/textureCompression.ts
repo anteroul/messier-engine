@@ -10,6 +10,14 @@
 // are compressed too, by how the model's own materials use them (compressGlb()).
 import type { Asset, Project, ProjectScene } from './engine/project';
 import { isPrefabFile } from './engine/prefab';
+import { assetsUseKTX2 } from './engine/buildInfo';
+
+/**
+ * About what a game pays in download for the KTX2 transcoder it then carries (public/basis/basis_transcoder.js and
+ * .wasm and the license: about 1.12 MB, a little more as base64; tests/unit/texture-compression.test.ts keeps it
+ * honest). With `compressTextures: true` a build compresses only when its textures save more than this.
+ */
+export const TRANSCODER_BYTES = 1_150_000;
 
 /** How an image is used, which decides its encoding. */
 export type TextureRole = 'color' | 'emissive' | 'sky' | 'linear' | 'normal';
@@ -118,6 +126,11 @@ export interface CompressionReport {
   compressed: { name: string; role: TextureRole; before: number; after: number }[];
   /** Images left as they are; `warn` when that wasn't asked for (a failure, a format it can't read). */
   skipped: { name: string; reason: string; warn: boolean }[];
+  /**
+   * Set when nothing was kept because it wouldn't have made the game smaller: the textures would have saved `saved`
+   * bytes, less than the transcoder the game would then carry.
+   */
+  notWorthIt?: { saved: number; cost: number };
 }
 
 /**
@@ -131,9 +144,13 @@ export async function compressTextures(
   scenes: readonly ProjectScene[],
   encoder: TextureEncoder,
   decode?: (bytes: Uint8Array, name: string) => Promise<{ rgba: Uint8Array; width: number; height: number } | null>,
+  mode: 'smaller' | 'always' = 'smaller',
 ): Promise<CompressionReport> {
   const roles = textureRoles(project, scenes);
   const report: CompressionReport = { compressed: [], skipped: [] };
+  const originals = [...project.assets];
+  // A game that has KTX2 textures already carries the transcoder: only the textures' own sizes count then.
+  const cost = assetsUseKTX2(originals) ? 0 : TRANSCODER_BYTES;
   for (let i = 0; i < project.assets.length; i++) {
     const asset = project.assets[i];
     const file = asset.files[0];
@@ -142,7 +159,7 @@ export async function compressTextures(
     const ext = file.name.split('.').pop()!.toLowerCase();
     if (ext === 'glb' && asset.files.length === 1) {
       if (asset.compress === false) continue;
-      const glb = compressGlb(file.bytes, encoder);
+      const glb = compressGlb(file.bytes, encoder, mode);
       for (const sk of glb.skipped) report.skipped.push({ name: `${file.name}: ${sk.name}`, reason: sk.reason, warn: sk.warn });
       if (!glb.compressed.length) continue;
       project.assets[i] = { ...asset, files: [{ name: file.name, bytes: glb.bytes }] };
@@ -169,6 +186,10 @@ export async function compressTextures(
     }
     try {
       const bytes = encoder.encode(source, role);
+      if (mode === 'smaller' && bytes.byteLength >= file.bytes.byteLength) {
+        report.skipped.push({ name: file.name, reason: `its KTX2 would be bigger (${file.bytes.byteLength} → ${bytes.byteLength} bytes)`, warn: false });
+        continue;
+      }
       const name = file.name.replace(/\.[^.]+$/, '.ktx2');
       const compressed: Asset = { ...asset, files: [{ name, bytes }], ...(asset.path ? { path: asset.path.replace(/\.[^.]+$/, '.ktx2') } : {}) };
       project.assets[i] = compressed;
@@ -176,6 +197,14 @@ export async function compressTextures(
     } catch (err) {
       report.skipped.push({ name: file.name, reason: (err as Error).message, warn: true });
     }
+  }
+  // Worth it only when the game comes out smaller: what the textures save must repay the transcoder it then carries.
+  const saved = report.compressed.reduce((n, c) => n + c.before - c.after, 0);
+  if (mode === 'smaller' && report.compressed.length && saved <= cost) {
+    project.assets.splice(0, project.assets.length, ...originals);
+    for (const c of report.compressed) report.skipped.push({ name: c.name, reason: 'not worth the transcoder', warn: false });
+    report.compressed = [];
+    report.notWorthIt = { saved, cost };
   }
   return report;
 }
@@ -187,9 +216,10 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
  * sRGB; emissive: UASTC, sRGB; normal: UASTC, linear, renormalized mips; metallic-roughness and occlusion: UASTC, linear;
  * clashing uses: left alone). Each image keeps its index, now `image/ktx2`, and the textures using it point at it
  * through KHR_texture_basisu (required), so references into the model ({ asset, index }) still find the same textures.
- * Models with more than one buffer or with EXT_meshopt_compression are left as they are.
+ * Models with more than one buffer or with EXT_meshopt_compression are left as they are. In `smaller` mode an image
+ * whose KTX2 would be bigger than it stays as it is.
  */
-export function compressGlb(bytes: Uint8Array, encoder: TextureEncoder): { bytes: Uint8Array<ArrayBuffer>; compressed: CompressionReport['compressed']; skipped: CompressionReport['skipped'] } {
+export function compressGlb(bytes: Uint8Array, encoder: TextureEncoder, mode: 'smaller' | 'always' = 'smaller'): { bytes: Uint8Array<ArrayBuffer>; compressed: CompressionReport['compressed']; skipped: CompressionReport['skipped'] } {
   const none = { bytes: bytes.slice(), compressed: [], skipped: [] };
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) return none;
@@ -237,6 +267,10 @@ export function compressGlb(bytes: Uint8Array, encoder: TextureEncoder): { bytes
     const bv = json.bufferViews[img.bufferView];
     try {
       const out = encoder.encode({ bytes: bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength), type }, role);
+      if (mode === 'smaller' && out.byteLength >= bv.byteLength) {
+        skipped.push({ name, reason: `its KTX2 would be bigger (${bv.byteLength} → ${out.byteLength} bytes)`, warn: false });
+        return;
+      }
       replaced.set(img.bufferView, out);
       img.mimeType = 'image/ktx2';
       compressed.push({ name, role, before: bv.byteLength, after: out.byteLength });

@@ -34,7 +34,8 @@ export async function buildGame(
   const title = gameTitle(project);
   const physics = projectUsesPhysics(project, scenes);
   const subset = project.subset(scenes);
-  const compression = project.build.compressTextures ? await compressTextures(subset, subset.scenes, await encoder()) : undefined;
+  const mode = project.build.compressTextures === 'always' ? 'always' : 'smaller';
+  const compression = project.build.compressTextures ? await compressTextures(subset, subset.scenes, await encoder(), undefined, mode) : undefined;
   const html = gameHTML(title, await runtime(physics), await compressProject(subset.encode()), assetsUseKTX2(subset.assets) ? await basis() : undefined);
   const warnings: string[] = [];
   const broken = scripts.scripts.filter((s) => s.compileError);

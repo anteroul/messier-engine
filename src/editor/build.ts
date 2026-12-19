@@ -17,7 +17,7 @@ export class BuildDialog {
   private readonly titleInput: HTMLInputElement;
   private readonly physicsSelect: HTMLSelectElement;
   private readonly physicsHint: HTMLSpanElement;
-  private readonly compressCheck: HTMLInputElement;
+  private readonly compressSelect: HTMLSelectElement;
   private readonly buildButton: HTMLButtonElement;
   private readonly status: HTMLElement;
   private dragged: string | null = null;
@@ -98,17 +98,23 @@ export class BuildDialog {
     const compressRow = el('label', 'build-field');
     const compressLabel = el('span');
     compressLabel.textContent = 'Compress textures';
-    this.compressCheck = el('input', 'build-compress');
-    this.compressCheck.type = 'checkbox';
-    this.compressCheck.addEventListener('change', () => {
+    this.compressSelect = el('select', 'build-compress');
+    for (const [value, text] of [['off', 'Off'], ['smaller', 'When smaller'], ['always', 'Always']]) {
+      const o = el('option');
+      o.value = value;
+      o.textContent = text;
+      this.compressSelect.append(o);
+    }
+    this.compressSelect.addEventListener('change', () => {
       const p = this.project;
-      if (this.compressCheck.checked) p.build.compressTextures = true;
-      else delete p.build.compressTextures;
+      const v = this.compressSelect.value;
+      if (v === 'off') delete p.build.compressTextures;
+      else p.build.compressTextures = v === 'always' ? 'always' : true;
       this.editor.project.markChanged();
     });
     const compressHint = el('span', 'build-physics-hint');
-    compressHint.textContent = 'KTX2: smaller downloads, compressed on the GPU (slower builds)';
-    compressRow.append(compressLabel, this.compressCheck, compressHint);
+    compressHint.textContent = 'KTX2, compressed on the GPU: when it makes the game smaller, or always (for GPU memory)';
+    compressRow.append(compressLabel, this.compressSelect, compressHint);
 
     const footer = el('div', 'build-footer');
     this.status = el('span', 'build-status');
@@ -147,7 +153,7 @@ export class BuildDialog {
     this.titleInput.value = gameTitle(p);
     this.titleInput.placeholder = p.name;
     this.physicsSelect.value = p.build.physics ?? 'auto';
-    this.compressCheck.checked = !!p.build.compressTextures;
+    this.compressSelect.value = p.build.compressTextures === 'always' ? 'always' : p.build.compressTextures ? 'smaller' : 'off';
     this.physicsHint.textContent = projectUsesPhysics(p) ? 'included' : 'left out (4.4 MB smaller): nothing uses it';
     const entries = p.buildList();
     let index = 0;
@@ -261,9 +267,10 @@ export class BuildDialog {
       let compressed = '';
       if (project.build.compressTextures) {
         this.status.textContent = 'Compressing textures…';
-        const report = await compressTextures(subset, subset.scenes, await basisEncoder(), decodeImage);
+        const report = await compressTextures(subset, subset.scenes, await basisEncoder(), decodeImage, project.build.compressTextures === 'always' ? 'always' : 'smaller');
         const before = report.compressed.reduce((n, c) => n + c.before, 0), after = report.compressed.reduce((n, c) => n + c.after, 0);
         if (report.compressed.length) compressed = `, ${report.compressed.length} texture${report.compressed.length > 1 ? 's' : ''} compressed (${kb(before)} → ${kb(after)})`;
+        else if (report.notWorthIt) compressed = `, textures left as they are (compressing would save ${kb(report.notWorthIt.saved)}, less than the ${kb(report.notWorthIt.cost)} transcoder)`;
         const failed = report.skipped.filter((x) => x.warn);
         if (failed.length) warnings.push(`textures left uncompressed: ${failed.map((x) => `${x.name} (${x.reason})`).join(', ')}`);
       }
