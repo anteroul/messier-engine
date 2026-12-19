@@ -2681,6 +2681,41 @@ if (entries['index.html']) {
     cBuilt.status === 0 && native(c.color) && c.color?.endsWith('-srgb') && native(c.normal) && !c.normal?.endsWith('-srgb') && c.badge === false && cErrors.length === 0,
     JSON.stringify({ out: cBuilt.stdout.trim() || cBuilt.stderr.trim(), c, cErrors }));
   await cPage.close();
+  // The Material Lab with Compress textures: its model's textures (inside material-lab.glb) compressed too.
+  if (existsSync(`${repo}/examples/MaterialLab/project.json`)) {
+    const mBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/examples/MaterialLab`, '--compress-textures', '--out', `${OUT}/game-lab-compressed/index.html`], { cwd: repo, encoding: 'utf8' });
+    const mPage = await browser.newPage();
+    const mErrors = [];
+    mPage.on('console', (m) => {
+      if (m.type() === 'error' || m.type() === 'warning') mErrors.push(`${m.type()}: ${m.text()}`);
+    });
+    mPage.on('pageerror', (e) => mErrors.push(`pageerror: ${e.message}`));
+    await mPage.goto(`file://${OUT}/game-lab-compressed/index.html`);
+    await mPage.waitForFunction(() => window.engine?.playing && window.engine.renderer.stats.drawCalls > 0, { timeout: 15000 }).catch(() => {});
+    await sleep(1000);
+    const lab = await mPage.evaluate(() => {
+      const formats = new Set();
+      let textures = 0, compressed = 0;
+      window.engine.scene.traverse((o) => {
+        const m = o.material;
+        if (!m) return;
+        for (const slot of ['baseColorTexture', 'normalTexture', 'metallicRoughnessTexture', 'occlusionTexture', 'emissiveTexture']) {
+          const t = m[slot];
+          if (!t) continue;
+          textures++;
+          if (t.compressed) compressed++;
+          const gpu = t.gpu ?? t.gpuLinear;
+          if (gpu) formats.add(gpu.format);
+        }
+      });
+      return { textures, compressed, formats: [...formats].sort() };
+    });
+    await mPage.screenshot({ path: `${OUT}/ui-game-lab-compressed.png` });
+    check('the Material Lab built with Compress textures plays with its model\'s textures compressed on the GPU',
+      mBuilt.status === 0 && lab.textures > 0 && lab.compressed === lab.textures && lab.formats.every((f) => !f.startsWith('rgba')) && mErrors.length === 0,
+      JSON.stringify({ out: mBuilt.status === 0 ? 'built' : mBuilt.stderr.trim(), lab, mErrors }));
+    await mPage.close();
+  }
 }
 
 // --- ☰ menu: rename the open scene in place, delete it

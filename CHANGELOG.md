@@ -23,8 +23,10 @@ Add a line under **Unreleased** with every user-visible change.
   the object's material colors it, as before. `.terrain` files gain the painted weights (version 2; version 1 still
   opens).
 - Compress textures: Build Settings' new option (and `messier build --compress-textures`) turns the project's PNG and
-  JPEG textures into KTX2 in the game, each encoded for its use (colors small, normal and data maps sharper and linear,
-  UI images left alone); an image's **Compress in builds** (its asset menu) opts it out.
+  JPEG textures into KTX2 in the game, those inside `.glb` models included, each encoded for its use (base colors
+  small; emissive, normal and data maps sharper, data linear; UI images left alone); an image's or model's
+  **Compress in builds** (its asset menu) opts it out. It saves GPU memory; downloads only shrink for large textures,
+  since the game also carries the transcoder (about 1 MB).
 - KTX2 textures: `.ktx2` images (Basis Universal) import like PNGs, and glTF models using `KHR_texture_basisu` load;
   they stay compressed on the GPU (BC7, ASTC or ETC2, whichever it takes), four times smaller than plain textures.
   Games that use them carry the transcoder (about 1 MB); others don't.

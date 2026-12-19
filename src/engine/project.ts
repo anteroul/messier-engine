@@ -43,7 +43,7 @@ export interface Asset {
   path?: string;
   /** A sound file that streams as it plays instead of being decoded whole when it loads (long music). */
   stream?: boolean;
-  /** An image that builds never compress (Build Settings' Compress textures), saved only when false. */
+  /** An image (or a model, its textures) that builds never compress (Build Settings' Compress textures); saved only when false. */
   compress?: false;
 }
 
