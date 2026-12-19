@@ -2025,6 +2025,11 @@ input.script-name {
 .build-field input {
   flex: 1;
 }
+.build-physics-hint {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+}
 .build-footer {
   display: flex;
   align-items: center;

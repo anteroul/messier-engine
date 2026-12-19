@@ -195,6 +195,13 @@ meshoptimizer is a dependency of `tests/` only, where its encoder makes the fixt
 fallback buffers. It decodes 4.2 MB of vertices in 16 ms (meshoptimizer's WebAssembly: 6 ms). Encoding meshes at build
 time is left out: the compressed project already roughly halves mesh data, and an encoder would be a new dependency in
 the editor.
+**Done first: smaller builds where the bytes actually are.** Measuring the demo build (6.1 MB) showed 72% is Rapier's
+inlined WebAssembly, which every game carried, 16% the project (base64, uncompressed) and 12% the engine; the example
+projects' assets are 9–525 KB. So builds now leave Rapier out of games that don't use physics
+(`messier-player-lite.js`, `buildInfo.ts`'s `projectUsesPhysics()`, Build Settings → Physics: When used / Always), and
+embed the project deflated (`CompressionStream`, inflated by the player). Twilight Heist went from about 5.3 MB to
+552 kB, the Aquarium to 595 kB, the Material Lab to 682 kB; the demo, which uses physics, from 6.1 to 5.3 MB.
+Lanternfall keeps physics for its terrain collider (5.8 MB).
 
 **Compressed geometry (meshopt):**
 - Support `EXT_meshopt_compression` in `src/engine/loaders/gltf.ts`, where `UNSUPPORTED_REQUIRED` refuses it today.

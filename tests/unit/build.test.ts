@@ -149,3 +149,70 @@ await (async () => {
   check('CRCs of the uncompressed data', files['index.html']?.crc === zlibCrc32(text));
   check('DOS date and time', zip.readUInt16LE(12) === ((2026 - 1980) << 9 | 11 << 5 | 14) && zip.readUInt16LE(10) === (12 << 11 | 30 << 5 | 5));
 })();
+
+// ---- physics only when used: what decides it
+{
+  const { projectUsesPhysics } = await import('@root/src/engine/buildInfo.ts');
+  const p = project();
+  eq('no physics anywhere: left out', projectUsesPhysics(p), false);
+  const withBody = sceneData('Crate');
+  withBody.objects[0].rigidBody = { type: 'dynamic' };
+  p.scenes[1].data = withBody;
+  eq('a rigid body in a built scene: included', projectUsesPhysics(p), true);
+  eq('…but not when that scene isn\'t built', projectUsesPhysics(p, [p.scenes[0]]), false);
+  const q = project();
+  q.assets = [{ id: 'pf', name: 'Barrel', files: [{ name: 'Barrel.prefab', bytes: new TextEncoder().encode(JSON.stringify({ root: { name: 'Barrel', children: [{ name: 'Body', characterController: {} }] } })) }] }];
+  eq('a prefab with a physics component (scripts instantiate prefabs): included', projectUsesPhysics(q), true);
+  const r = project();
+  r.scenes[0].data.objects[0].overrides = { 'joint.motorSpeed': 2 };
+  eq('a prefab instance overriding a physics field: included', projectUsesPhysics(r), true);
+  const s = project();
+  s.scripts = [{ name: 'Thrower', source: "import { RigidBody } from 'messier';\nexport default class Thrower { start() { new RigidBody('dynamic'); } }" }];
+  eq('a script that uses physics: included', projectUsesPhysics(s), true);
+  const t = project();
+  t.build.physics = 'always';
+  eq('Always includes it whatever the content', projectUsesPhysics(t), true);
+  eq('…and survives encode/decode, saved only when set', [Project.decode(t.encode()).build.physics, 'physics' in project().manifest().build], ['always', false]);
+}
+
+// ---- the page: the project deflated, and inflated as the player does
+{
+  const { compressProject, gameHTML } = await import('@root/src/gamePage.ts');
+  const p = project();
+  p.scripts = [{ name: 'Big', source: 'export default class Big {}\n'.repeat(2000) }];
+  const raw = p.encode();
+  const packed = await compressProject(raw);
+  check('the project is deflated, and much smaller', packed.encoding === 'deflate-raw' && packed.bytes.byteLength < raw.byteLength / 4, `${raw.byteLength} → ${packed.bytes.byteLength}`);
+  const html = gameHTML('Game', '/* runtime */', packed);
+  const m = /<script id="messier-project" type="application\/octet-stream" data-encoding="([^"]+)">([^<]*)<\/script>/.exec(html);
+  // The player's steps: base64, then DecompressionStream with the element's encoding.
+  const bytes = Uint8Array.from(atob(m?.[2] ?? ''), (c) => c.charCodeAt(0));
+  const inflated = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(m![1] as CompressionFormat))).arrayBuffer());
+  eq('the page names the encoding, and the player gets the project back', [m?.[1], Project.decode(inflated).scripts[0].source.length], ['deflate-raw', p.scripts[0].source.length]);
+  const tiny = await compressProject(new Uint8Array([1, 2, 3]));
+  eq('bytes that don\'t compress are embedded as they are, with no encoding', [tiny.encoding, /data-encoding/.test(gameHTML('x', '', tiny))], [null, false]);
+}
+
+// ---- `messier build`: a game without physics gets the runtime without Rapier, one with physics the full one
+{
+  const { spawnSync } = await import('node:child_process');
+  const { existsSync, statSync, mkdirSync, readFileSync } = await import('node:fs');
+  const repo = process.env.PROJECT_ROOT!;
+  const out = `${repo}/tests/.out/builds`;
+  mkdirSync(out, { recursive: true });
+  const build = (example: string, ...args: string[]) => {
+    const r = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/examples/${example}`, '--out', `${out}/${example}.html`, ...args], { cwd: repo, encoding: 'utf8' });
+    return { status: r.status, stdout: r.stdout + r.stderr, size: existsSync(`${out}/${example}.html`) ? statSync(`${out}/${example}.html`).size : 0 };
+  };
+  if (existsSync(`${repo}/examples/MaterialLab/project.json`) && existsSync(`${repo}/examples/Waterworks/project.json`)) {
+    const lite = build('MaterialLab');
+    const liteHtml = readFileSync(`${out}/MaterialLab.html`, 'utf8');
+    const full = build('Waterworks');
+    check('a game that uses no physics builds without Rapier (no license notice, no WebAssembly)', lite.status === 0 && /without physics/.test(lite.stdout) && !liteHtml.includes('Apache License') && lite.size < 2.5e6,
+      `${lite.size} bytes: ${lite.stdout.trim()}`);
+    check('a game with physics gets it', full.status === 0 && !/without physics/.test(full.stdout) && full.size > lite.size + 4e6, `${full.size} bytes: ${full.stdout.trim()}`);
+    const forced = build('MaterialLab', '--physics', 'always');
+    check('--physics always includes it anyway', forced.status === 0 && forced.size > lite.size + 4e6, `${forced.size}`);
+    console.log(`build sizes: MaterialLab ${lite.size} (with physics ${forced.size}), Waterworks ${full.size}`);
+  } else console.log('skip: examples/MaterialLab or examples/Waterworks missing');
+}

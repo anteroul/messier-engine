@@ -185,6 +185,7 @@ export async function loadProjectFolder(io: FolderIO): Promise<LoadedFolder> {
   project.startScene = typeof manifest.startScene === 'string' && project.getScene(manifest.startScene) ? manifest.startScene : project.scenes[0].id;
   if (isObject(manifest.build)) {
     if (typeof manifest.build.title === 'string') project.build.title = manifest.build.title;
+    if (manifest.build.physics === 'always') project.build.physics = 'always';
     for (const e of Array.isArray(manifest.build.scenes) ? manifest.build.scenes : []) {
       if (isObject(e) && typeof e.id === 'string') project.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
     }
@@ -295,6 +296,7 @@ export async function writeProjectFolder(io: FolderIO, project: Project): Promis
   out.build = {
     title: project.build.title,
     scenes: project.build.scenes.filter((e) => sceneIds.has(e.id)).map((e) => ({ id: sceneIds.get(e.id)!, enabled: e.enabled })),
+    ...(project.build.physics ? { physics: project.build.physics } : {}),
   };
   out.scripts = project.scripts.map((s) => ({ ...s }));
   out.input = { actions: project.input.actions.map(copyAction) };
