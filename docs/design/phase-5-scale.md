@@ -1,9 +1,9 @@
 # Phase 5: Scale
 
-**Status:** steps 0 (the Lanternfall greybox and its baseline row) and 1 (clustered forward lighting) done; step 2's CPU
-half done; GPU culling built for foliage first (below, under step 4), since that's where the numbers said it pays. Roadmap: Phase 5 (clustered forward lighting; LOD + compressed assets; GPU-driven +
-occlusion culling; terrain + foliage), plus two proposed additions (fog, HDR skies). The measuring stick is
-[Lanternfall](lanternfall.md).
+**Status:** complete. Every step is done: the Lanternfall greybox and its baseline row, clustered forward lighting,
+GPU-driven and occlusion culling, LOD and compressed assets (with streaming builds), terrain and foliage, and the two
+proposed additions (fog, HDR skies). Each section below ends with what was built and how it measured; what's left is
+listed under **Loose ends** at the end. The measuring stick is [Lanternfall](lanternfall.md).
 
 Phase 5 makes big, busy scenes possible: many lights, many objects, big worlds, small downloads. Each item below has a
 goal, a design against what exists today, the files it touches, steps that each end with something that runs, tests,
@@ -303,9 +303,7 @@ MeshRenderer's `lod` (saved only when on) draws `meshLods()`: up to three levels
 built on first use and shared, none for skinned or morphing meshes (their weights would have to follow). `DrawList`
 picks a level per renderer from its box's size on screen, with hysteresis, splits each group into a batch per level,
 and gives shadow casters one level coarser. A render test's field of 180 spheres goes from 706,000 to 134,000
-triangles with 354 pixels visibly different. Left: the `.messier/cache/` for big meshes, `MSFT_lod` and LOD groups,
-selection in the GPU culling pass (foliage has its own `lodSource`), and the compression half, which waits for a
-decision on its two runtime dependencies.
+triangles with 354 pixels visibly different. Everything listed as left here then got done (above), except the `.messier/cache/` (see **Loose ends**).
 
 ## 4. Terrain and foliage
 
@@ -378,7 +376,7 @@ Then the rest of foliage: a painted density mask (a grid over the surface's boun
 the editor's Paint mode, a stroke per undo step), wind in the plain vertex stages (carried in the instance `Object`'s
 `skin.xy`, so no variant), point/spot shadows (smaller regions per layer), an authored LOD level (near copies fill a
 view's region from its start, far ones from its end, drawn through a backward instance list), and the drawn counts read
-back. Still to do: LOD chains from a simplifier (step 3), and the terrain itself, whose splat maps the mask could become.
+back. The terrain came after (above); automatic LOD chains for foliage are a loose end.
 
 **Risks:** editing large heightmaps in the browser costs memory; chunked storage keeps undo regions small.
 
@@ -398,3 +396,15 @@ run-length scanlines) into `Texture.hdr`, which the renderer uploads as an `rgba
 sky pass and the environment capture needed no change: they already read the panorama as linear floats. Lanternfall's
 night is a generated 2048 × 1024 panorama (430 KB run-length encoded): the old gradient, stars, and a moon of radiance
 about 26 with a halo, where the moon light comes from. It costs nothing on the GPU per frame.
+
+## Loose ends
+
+Small things the design mentions that no step covered. None blocks anything; pick them up when a project asks.
+
+- **A cache of LOD chains** (`.messier/cache/`): chains are rebuilt by `prepareLods()` each time a scene loads or the
+  editor prewarms, about 0.6 s for 65,000 triangles, so only projects with big imported models would notice.
+- **Automatic LOD for foliage:** a Foliage draws only its authored `lodSource` far level, not `meshLods()` chains.
+- **Texture compression for every model:** `compressGlb()` leaves models with several buffers or meshopt-compressed
+  geometry alone, so their textures stay as they are in compressed builds.
+- **Meshopt encoding at build time:** left out on purpose, since the compressed project already roughly halves mesh
+  data and an encoder would be a new dependency.
