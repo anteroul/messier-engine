@@ -9,7 +9,7 @@ import { initPhysics } from '@root/src/engine/physics.ts';
 import { Time } from '@root/src/engine/time.ts';
 import { input } from '@root/src/engine/input.ts';
 import { vec3, type Vec3 } from '@root/src/engine/math.ts';
-import { buildWaterworksProject } from '@root/src/waterworks/index.ts';
+import { buildWaterworksProject } from '@root/src/demos/waterworks/index.ts';
 
 // The Waterworks example project, and the copy npm run generate:waterworks writes to examples/Waterworks/ (a git
 // repository of its own, ignored by the engine's). Plays every obstacle: each is a physics feature at work.

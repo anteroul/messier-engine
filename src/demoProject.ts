@@ -1,7 +1,7 @@
 import { Project, Scene, ScriptLibrary, loadModelAsset, scenePath, serializeScene, type ResourceResolver, type Vec3 } from './engine';
 import { buildDemoScene } from './demo';
 import { buildDemoGame } from './demoGame';
-import { DEMO_GAMES } from './demos';
+import { DEMO_GAMES } from './demos/arcade';
 
 // The demo project, assembled from the scene builders. The editor opens it on a first visit, and
 // scripts/generate-demo-project.mjs saves the same thing as the project folder examples/Demo/. It only uses the

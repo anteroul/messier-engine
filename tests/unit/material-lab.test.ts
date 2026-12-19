@@ -9,7 +9,7 @@ import type { Scene } from '@root/src/engine/scene.ts';
 import { Text2D } from '@root/src/engine/shapes2d.ts';
 import { Time } from '@root/src/engine/time.ts';
 import { input } from '@root/src/engine/input.ts';
-import { buildMaterialLabProject } from '@root/src/materialLab/index.ts';
+import { buildMaterialLabProject } from '@root/src/demos/materialLab/index.ts';
 
 // The Material Lab example project, and the copy npm run generate:materials writes to examples/MaterialLab/ (a git
 // repository of its own, ignored by the engine's).

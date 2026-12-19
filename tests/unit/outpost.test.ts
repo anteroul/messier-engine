@@ -10,7 +10,7 @@ import { initPhysics } from '@root/src/engine/physics.ts';
 import { Time } from '@root/src/engine/time.ts';
 import { input } from '@root/src/engine/input.ts';
 import { quat, vec3, type Vec3 } from '@root/src/engine/math.ts';
-import { buildOutpostProject } from '@root/src/outpost/index.ts';
+import { buildOutpostProject } from '@root/src/demos/outpost/index.ts';
 
 // The Outpost example project (a first-person shooter made of prefabs from an imported model kit), and the copy
 // npm run generate:outpost writes to examples/Outpost/ (a git repository of its own, ignored by the engine's). Plays

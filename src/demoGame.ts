@@ -18,7 +18,7 @@ import {
   type Scene,
   type Vec3,
 } from './engine';
-import { SHARED_SCRIPTS, addScripts, soundObject } from './demos/shared';
+import { SHARED_SCRIPTS, addScripts, soundObject } from './demos/arcade/shared';
 
 // "Gem Rush", a small game whose rules are all TypeScript scripts, as a showcase and test bed of the scripting API:
 // input, physics (forces, impulses, kinematic bodies), raycasts, signals between scripts, groups, instantiate and

@@ -11,7 +11,7 @@ import { Text2D } from '@root/src/engine/shapes2d.ts';
 import { Time } from '@root/src/engine/time.ts';
 import { input } from '@root/src/engine/input.ts';
 import { quat, vec3, type Vec3 } from '@root/src/engine/math.ts';
-import { buildAquariumProject } from '@root/src/aquarium/index.ts';
+import { buildAquariumProject } from '@root/src/demos/aquarium/index.ts';
 
 // The Aquarium example project, and the copy npm run generate:aquarium writes to examples/Aquarium/ (a git repository
 // of its own, ignored by the engine's). Playing it checks that every animation feature it shows really drives its

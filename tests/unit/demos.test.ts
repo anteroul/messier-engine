@@ -11,7 +11,7 @@ import { input } from '@root/src/engine/input.ts';
 import { vec3 } from '@root/src/engine/math.ts';
 import { applySceneData, serializeScene } from '@root/src/engine/serialize.ts';
 import { Project, ProjectResources } from '@root/src/engine/project.ts';
-import { DEMO_GAMES } from '@root/src/demos/index.ts';
+import { DEMO_GAMES } from '@root/src/demos/arcade/index.ts';
 import { initPhysics } from '@root/src/engine/physics.ts';
 
 await initPhysics();
