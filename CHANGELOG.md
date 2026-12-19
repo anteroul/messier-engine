@@ -56,6 +56,21 @@ Add a line under **Unreleased** with every user-visible change.
   by their own distance. Lanternfall's valley has night mist.
 - Lanternfall's valley is a terrain now (heights and four painted layers in one `.terrain` asset, with a collider), and
   its benchmark flight passes low through the grass.
+- Foliage: a **Foliage** component (**+ Add… → Foliage** on an object, or the `set_foliage` agent tool) scatters copies of a
+  source object's mesh and material (grass, flowers, stones) over the meshes of its object and everything under it:
+  so many per square meter, seeded, on slopes and heights in range, thinning out with distance. The copies aren't
+  objects: the GPU culls them each frame and draws them with indirect draws. Lanternfall's grass is now one Foliage of
+  about 50,000 tufts, which take 0.04 ms of CPU and 0.02 ms of GPU culling a frame.
+- Foliage grows where you paint it: **🖌 Paint** in its inspector section paints its density with a soft brush over the
+  surface (with Erase, out), one undo step per stroke, saved with the scene.
+- Foliage sways in the wind (*Wind*, *Wind speed*, *Wind toward °*), shadows included; casts point and spot light shadows
+  as well as the sun's; can switch to a simpler mesh past a distance (*LOD source*, *LOD distance*); and the profiler
+  panel shows how many copies the GPU drew.
+- Lanternfall, a new example project: a night valley with 640 lanterns that are all shadow-casting
+  point lights and about 50,000 grass tufts, sized past what the renderer handles today on purpose. Its **Benchmark** scene
+  flies a fixed 60-second path and reports frame times, CPU and GPU time; `npm run bench` in `tests/` runs it in
+  headless Chromium and prints a row for its `BENCHMARK.md`. It's what Phase 5 (clustered lighting, GPU culling, LOD,
+  terrain) is measured against.
 
 ### Changed
 
@@ -70,27 +85,6 @@ Add a line under **Unreleased** with every user-visible change.
   include it anyway), and the project inside every game is compressed (the demo's page went from 6.1 to 5.3 MB).
 - Terrain chunks changing their level of detail no longer make the renderer regroup every draw: on the Lanternfall
   benchmark about 500–560 fps instead of 450, with the slowest 1% of frames about 20% faster.
-
-### Added
-
-- Foliage: a **Foliage** component (**+ Add… → Foliage** on an object, or the `set_foliage` agent tool) scatters copies of a
-  source object's mesh and material (grass, flowers, stones) over the meshes of its object and everything under it:
-  so many per square meter, seeded, on slopes and heights in range, thinning out with distance. The copies aren't
-  objects: the GPU culls them each frame and draws them with indirect draws. Lanternfall's grass is now one Foliage of
-  about 50,000 tufts, which take 0.04 ms of CPU and 0.02 ms of GPU culling a frame.
-- Foliage grows where you paint it: **🖌 Paint** in its inspector section paints its density with a soft brush over the
-  surface (with Erase, out), one undo step per stroke, saved with the scene.
-- Foliage sways in the wind (*Wind*, *Wind speed*, *Wind toward °*), shadows included; casts point and spot light shadows
-  as well as the sun's; can switch to a simpler mesh past a distance (*LOD source*, *LOD distance*); and the profiler
-  panel shows how many copies the GPU drew.
-- Lanternfall, a new example project (greybox for now): a night valley with 640 lanterns that are all shadow-casting
-  point lights and about 50,000 grass tufts, sized past what the renderer handles today on purpose. Its **Benchmark** scene
-  flies a fixed 60-second path and reports frame times, CPU and GPU time; `npm run bench` in `tests/` runs it in
-  headless Chromium and prints a row for its `BENCHMARK.md`. It's what Phase 5 (clustered lighting, GPU culling, LOD,
-  terrain) is measured against.
-
-### Changed
-
 - Clustered forward lighting: a frame draws up to 4,096 lights in view (was 128), and each pixel only works through the
   lights that reach it instead of all of them. The view is split into 16 × 9 × 24 clusters, and a compute pass lists
   each cluster's point and spot lights every frame. In Lanternfall's benchmark (RX 6600, 1920 × 1080) every lantern in
