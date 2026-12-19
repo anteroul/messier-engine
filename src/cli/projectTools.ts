@@ -14,8 +14,8 @@ import type { ProjectSession } from './session';
 export interface ProjectToolOptions {
   /** Runs `messier check` on the folder. */
   check(): Promise<CheckReport>;
-  /** The game runtime (messier-player.js) for builds; without it there's no build_game. */
-  runtime?(): Promise<string>;
+  /** The game runtime for builds, with or without physics; without it there's no build_game. */
+  runtime?(physics: boolean): Promise<string>;
   /** Makes WebGPU available (navigator.gpu), or throws saying why it can't; without it there's no screenshot. */
   gpu?(): Promise<void>;
 }
@@ -165,13 +165,13 @@ export function projectTools(session: ProjectSession, opts: ProjectToolOptions):
       mutates: false,
       scoped: false,
       async run(input) {
-        const game = buildGame(session.project, session.scripts, await runtime());
+        const game = await buildGame(session.project, session.scripts, runtime);
         const out = typeof input.out === 'string' && input.out.trim() ? input.out.trim().replace(/\\/g, '/') : `build/${gameFileName(game.title, '.zip')}`;
         if (out.startsWith('/') || /^[A-Za-z]:/.test(out) || out.split('/').includes('..')) return { text: 'out must be a path inside the project folder', isError: true };
         const bytes = out.toLowerCase().endsWith('.html') ? new TextEncoder().encode(game.html) : await zipGame(game);
         await session.io.write(out, bytes);
         await session.noteWrites();
-        return json({ wrote: out, bytes: bytes.byteLength, scenes: game.scenes, ...(game.warnings.length ? { warnings: game.warnings } : {}) });
+        return json({ wrote: out, bytes: bytes.byteLength, scenes: game.scenes, physics: game.physics, ...(game.warnings.length ? { warnings: game.warnings } : {}) });
       },
     });
   }

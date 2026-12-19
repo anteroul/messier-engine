@@ -62,6 +62,11 @@ export interface BuildSettings {
   title: string;
   /** Scenes not listed are appended, included. Ids of deleted scenes are ignored. */
   scenes: { id: string; enabled: boolean }[];
+  /**
+   * `always` includes physics (Rapier) in the game even when no scene or script seems to use it (buildInfo.ts);
+   * absent, builds leave it out of games that don't. Saved only when set.
+   */
+  physics?: 'always';
 }
 
 interface AssetEntry {
@@ -312,6 +317,7 @@ export class Project {
     }
     if (isObject(json.build)) {
       if (typeof json.build.title === 'string') p.build.title = json.build.title;
+      if (json.build.physics === 'always') p.build.physics = 'always';
       for (const e of Array.isArray(json.build.scenes) ? json.build.scenes : []) {
         if (isObject(e) && typeof e.id === 'string') p.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
       }

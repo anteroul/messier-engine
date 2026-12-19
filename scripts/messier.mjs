@@ -35,9 +35,10 @@ const USAGE = `Usage: messier <command> [folder] [options]   (folder: the projec
           Renders a scene through its camera into a PNG (default <scene>.png), after playing it for --seconds. Needs a
           GPU and the webgpu package (\`npm install webgpu\`, or the tests/ folder's after \`cd tests && npm install\`).
           Textures other than PNGs show plain white, and 2D text isn't drawn.
-  build [folder] [--out <file.zip|file.html>]
+  build [folder] [--out <file.zip|file.html>] [--physics always]
           Builds the game as File → Build does: one index.html with the runtime and the build scenes, zipped (default
-          <title>.zip in the current directory), or the bare page for an .html --out.
+          <title>.zip in the current directory), or the bare page for an .html --out. Games whose scenes and scripts
+          use no physics leave it out (4.4 MB smaller) unless --physics always (or the project's build settings) says.
   tool [folder] <name> [<json input>] | tool [folder] --list
           Runs one of the MCP server's tools on the project, e.g.
             messier tool . set_transform '{"object": "Cube", "position": [0, 2, 0]}'
@@ -54,7 +55,7 @@ const COMMANDS = {
   info: { flags: [], switches: ['--json'], positional: [0, 1] },
   run: { flags: ['--scene', '--seconds', '--frames', '--input', '--watch', '--seed', '--save'], switches: ['--json'], positional: [0, 1] },
   screenshot: { flags: ['--scene', '--out', '--width', '--height', '--seconds', '--input'], switches: [], positional: [0, 1] },
-  build: { flags: ['--out'], switches: [], positional: [0, 1] },
+  build: { flags: ['--out', '--physics'], switches: [], positional: [0, 1] },
   tool: { flags: [], switches: ['--list'], positional: [0, 3] },
   mcp: { flags: [], switches: ['--no-bridge'], positional: [0, 1] },
 };
@@ -187,13 +188,14 @@ async function build() {
   const session = new cli.ProjectSession(io, { locateSyntaxError });
   await session.sync();
   const { bundlePlayer } = await import('./player-plugin.mjs');
-  const game = cli.buildGame(session.project, session.scripts, await bundlePlayer(root));
+  if (flags['--physics'] === 'always') session.project.build.physics = 'always';
+  const game = await cli.buildGame(session.project, session.scripts, (physics) => bundlePlayer(root, undefined, { physics }));
   const out = resolve(flags['--out'] ?? cli.gameFileName(game.title, '.zip'));
   const bytes = out.toLowerCase().endsWith('.html') ? Buffer.from(game.html) : await cli.zipGame(game);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, bytes);
   const size = bytes.byteLength >= 1e6 ? `${(bytes.byteLength / 1e6).toFixed(1)} MB` : `${Math.ceil(bytes.byteLength / 1e3)} kB`;
-  console.log(`Built ${out} (${game.scenes.length} scene${game.scenes.length > 1 ? 's' : ''}: ${game.scenes.join(', ')}; ${size})`);
+  console.log(`Built ${out} (${game.scenes.length} scene${game.scenes.length > 1 ? 's' : ''}: ${game.scenes.join(', ')}; ${size}${game.physics ? '' : '; without physics'})`);
   for (const w of game.warnings) console.log(`warning: ${w}`);
   return 0;
 }
@@ -357,12 +359,13 @@ function runSource(session) {
 
 /** The project-level tools (get_project, check_project, run_scene…) with their Node parts. */
 function projectExtras(session, dir) {
-  let runtime = null;
+  const runtimes = new Map();
   return cli.projectTools(session, {
     check: () => cli.checkProject(nodeFolder(dir), { typecheck, locateSyntaxError }),
-    runtime: async () => {
+    runtime: async (physics) => {
       const { bundlePlayer } = await import('./player-plugin.mjs');
-      return (runtime ??= bundlePlayer(root));
+      if (!runtimes.has(physics)) runtimes.set(physics, bundlePlayer(root, undefined, { physics }));
+      return runtimes.get(physics);
     },
     gpu: ensureGPU,
   });

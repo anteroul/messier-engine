@@ -1,5 +1,6 @@
 // Runtime of a built game (File → Build). The editor bundles this file into the exported page, next to the
-// project data: a .messier file in base64, inside <script id="messier-project" type="application/octet-stream">.
+// project data: a .messier file in base64 (deflated when the element's data-encoding says so), inside
+// <script id="messier-project" type="application/octet-stream">.
 // It plays the project's scenes in order, starting with the first, through each scene's camera.
 import {
   Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, input, save, sceneManager, setLayers2D, type SaveStorage,
@@ -13,8 +14,11 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   let project: Project;
   try {
-    const data = document.getElementById('messier-project')?.textContent ?? '';
-    project = Project.decode(base64ToBytes(data.trim()));
+    const element = document.getElementById('messier-project');
+    let bytes = base64ToBytes((element?.textContent ?? '').trim());
+    const encoding = element?.dataset.encoding;
+    if (encoding) bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(encoding as CompressionFormat))).arrayBuffer());
+    project = Project.decode(bytes);
   } catch (err) {
     fail('This game is damaged', (err as Error).message);
     return;

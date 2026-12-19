@@ -36,6 +36,9 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Changed
 
+- Built games are much smaller: a game whose scenes and scripts use no physics is built without the physics engine
+  (about 550–700 kB instead of over 5 MB; Build Settings' **Physics: Always** and `messier build --physics always`
+  include it anyway), and the project inside every game is compressed (the demo's page went from 6.1 to 5.3 MB).
 - Terrain chunks changing their level of detail no longer make the renderer regroup every draw: on the Lanternfall
   benchmark about 500–560 fps instead of 450, with the slowest 1% of frames about 20% faster.
 
