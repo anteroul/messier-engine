@@ -482,7 +482,11 @@ Engine.step(dt)                         src/engine/engine.ts
   edge-collapse simplifier that locks borders and seams, shared by every renderer of the mesh, not saved; none for
   skinned or morphing meshes): each frame `chooseLevels()` picks a level per renderer from its world box's size on
   screen (`lodScale`, the projection's cot(fov / 2); orthographic views stay at 0) with hysteresis per slot, a group
-  becomes a batch per level in use, and shadow casters draw one level coarser. `renderer.frustumCulling` turns the culling off;
+  becomes a batch per level in use, and shadow casters draw one level coarser. Hand-made levels are an `LODGroup`
+  (`lodGroup.ts`, saved as `lodGroup`, glTF's `MSFT_lod` imports as one): its children are the levels, and
+  `updateLODGroups()` (first thing in `Renderer.render()`) picks one per group by its `worldBounds()` on screen and stamps
+  the other levels' mesh renderers with the frame (`_lodHiddenFrame`, `lodHidden()`), so the marks expire on their own
+  and nothing saved changes; raycasts still see every level. `renderer.frustumCulling` turns the culling off;
   `RenderStats` counts `instances` and `culled`. Neither file touches the GPU (`tests/unit/batching.test.ts`). A new
   `Material` field that changes the look must go into both `materialHash()` and `materialsEqual()` (and `clone()`, which
   the groups' copies come from), or look-alikes that aren't get merged. Blended materials (`material.blend` not

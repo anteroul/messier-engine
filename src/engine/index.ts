@@ -10,6 +10,7 @@ export * from './transform';
 export * from './component';
 export * from './meshRenderer';
 export * from './lod';
+export * from './lodGroup';
 export * from './simplify';
 export * from './skin';
 export * from './morph';

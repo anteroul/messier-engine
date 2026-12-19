@@ -17,6 +17,7 @@ import {
 } from '../engine/shapes2d';
 import { SKY_MODES } from '../engine/sky';
 import { WATER_FIELDS, WaterVolume } from '../engine/water';
+import { LOD_GROUP_FIELDS, LODGroup } from '../engine/lodGroup';
 import { FOLIAGE_FIELDS, Foliage } from '../engine/foliage';
 import { TERRAIN_FIELDS, Terrain } from '../engine/terrain';
 import { MAX_PARTICLES, PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from '../engine/particles';
@@ -268,6 +269,22 @@ export const COMPONENTS: readonly ComponentSpec[] = [
       }
       return cc;
     },
+  },
+  {
+    key: 'lodGroup',
+    tool: 'set_lod_group',
+    title: 'LOD Group',
+    description:
+      "Hand-made levels of detail: the object's children are its levels, the first the most detailed, and only one is drawn, " +
+      'by the group\'s size on screen (its bounding sphere\'s radius over its distance, times cot(fov / 2): about the share of half the ' +
+      'screen height it covers).',
+    saved: LOD_GROUP_FIELDS,
+    fields: [
+      f('levels', 'numbers', 'Per level (child, in order): the screen size down to which it is drawn, largest first, e.g. [0.25, 0.1, 0.03]'),
+      f('cull', 'boolean', 'Below the last level\'s size draw nothing (true) or keep the last level (false)'),
+    ],
+    get: (o) => o.getComponent(LODGroup),
+    create: () => new LODGroup(),
   },
   {
     key: 'waterVolume',

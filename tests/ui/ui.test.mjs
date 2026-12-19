@@ -1829,6 +1829,24 @@ check('a scene keeps its undo history across scene switches', keptUndo.canUndo &
   await state(() => window.editor.select(null));
 }
 
+// --- LOD Group from the inspector's Add menu: the children become levels, the section shows the level drawn now
+{
+  await state(() => window.editor.select(window.engine.scene.findByName('Pillars')));
+  await sleep(200);
+  await page.select('#inspector .add-behaviour', 'lod-group');
+  await sleep(300);
+  const lod = await state(() => ({
+    has: !!window.engine.scene.findByName('Pillars').components.find((c) => 'levels' in c && 'cull' in c),
+    now: document.querySelector('#inspector .lod-group-now')?.textContent ?? '',
+    rows: [...document.querySelectorAll('#inspector .section')].find((x) => x.textContent.includes('LOD Group'))?.querySelectorAll('.row').length ?? 0,
+  }));
+  const label = await state(() => window.editor.history.undo()?.label ?? null);
+  const gone = await state(() => !window.engine.scene.findByName('Pillars').components.some((c) => 'levels' in c && 'cull' in c));
+  check('Add → LOD Group: the section lists the levels and the one drawn now, and undo removes it', lod.has && /^Now: level \d/.test(lod.now) && lod.rows >= 3 && /LOD group/.test(label ?? '') && gone,
+    JSON.stringify({ lod, label, gone }));
+  await state(() => window.editor.select(null));
+}
+
 // --- Fog from the inspector: the scene fades into it, and it's one undo step
 {
   await state(() => window.editor.select(null));

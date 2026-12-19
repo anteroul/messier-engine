@@ -25,6 +25,8 @@ import {
   CharacterController,
   JOINT_TYPES,
   WaterVolume,
+  LODGroup,
+  LOD_GROUP_FIELDS,
   ParticleSystem,
   Button,
   Toggle,
@@ -795,6 +797,8 @@ export class InspectorPanel {
     const foliage = obj.getComponent(Foliage);
     const terrain = obj.getComponent(Terrain);
     if (water) out.push(this.buildWater(obj, water));
+    const lodGroup = obj.getComponent(LODGroup);
+    if (lodGroup) out.push(this.buildLODGroup(obj, lodGroup));
     if (foliage) out.push(this.buildFoliage(obj, foliage));
     if (terrain) out.push(this.buildTerrain(obj, terrain));
     const particles = obj.getComponent(ParticleSystem);
@@ -811,13 +815,14 @@ export class InspectorPanel {
     const scripts = ed.scene.scripts.scripts.filter((sc) => sc.ctor || !sc.exports);
     const addSelect = el('select', { class: 'add-behaviour', 'aria-label': 'Add behaviour' }, [
       el('option', { value: '', text: '+ Add…' }),
-      source && joint && character && water && foliage && particles && streamer && surface && agent && obstacle
+      source && joint && character && water && lodGroup && foliage && particles && streamer && surface && agent && obstacle
         ? null
         : el('optgroup', { label: 'Components' }, [
             source ? null : el('option', { value: 'audio-source', text: 'Audio Source' }),
             joint ? null : el('option', { value: 'joint', text: 'Joint' }),
             character ? null : el('option', { value: 'character', text: 'Character Controller' }),
             water ? null : el('option', { value: 'water', text: 'Water Volume' }),
+            lodGroup ? null : el('option', { value: 'lod-group', text: 'LOD Group' }),
             foliage ? null : el('option', { value: 'foliage', text: 'Foliage' }),
             particles ? null : el('option', { value: 'particles', text: 'Particle System' }),
             streamer ? null : el('option', { value: 'streamer', text: 'Scene Streamer' }),
@@ -838,6 +843,7 @@ export class InspectorPanel {
       else if (v === 'joint') ed.setJoint(obj, true);
       else if (v === 'character') ed.setCharacterController(obj, true);
       else if (v === 'water') ed.setWaterVolume(obj, true);
+      else if (v === 'lod-group') ed.setLODGroup(obj, true);
       else if (v === 'foliage') ed.setFoliage(obj, true);
       else if (v === 'particles') ed.setParticleSystem(obj, true);
       else if (v === 'streamer') ed.setSceneStreamer(obj, true);
@@ -1790,6 +1796,40 @@ export class InspectorPanel {
           'play(), stop(), emit(count), clear().',
       }),
     );
+    return s.root;
+  }
+
+  /** An LOD group: a screen size per child level, whether it vanishes past the last, and the level drawn now. */
+  private buildLODGroup(obj: GameObject, g: LODGroup): HTMLElement {
+    const ed = this.editor;
+    const s = section('LOD Group', button('✕', () => ed.setLODGroup(obj, false), 'btn btn-small'));
+    const count = Math.max(g.levels.length, obj.children.length);
+    for (let i = 0; i < count; i++) {
+      const child = obj.children[i];
+      const name = child ? child.name : '(no child)';
+      if (i >= g.levels.length) {
+        s.body.append(el('p', { class: 'hint', text: `${name}: always drawn (past the levels)` }));
+        continue;
+      }
+      const row = numberRow(`${i}  ${name}`, () => g.levels[i], this.undoable(g, LOD_GROUP_FIELDS, 'lod group level', (v) => {
+        g.levels = g.levels.map((x, k) => (k === i ? Math.max(0, v) : x));
+      }), { step: 0.01, min: 0, max: 10, precision: 3 });
+      row.row.title = 'Drawn while the group covers at least this much of half the screen\'s height';
+      s.body.append(row.row);
+      this.add(row.binding);
+    }
+    const levelButtons = el('div', { class: 'row' }, [
+      button('＋ Level', this.undoable(g, LOD_GROUP_FIELDS, 'lod group add level', () => (g.levels = [...g.levels, (g.levels[g.levels.length - 1] ?? 0.2) / 2])), 'btn btn-small'),
+      button('− Level', this.undoable(g, LOD_GROUP_FIELDS, 'lod group remove level', () => (g.levels = g.levels.slice(0, -1))), 'btn btn-small'),
+    ]);
+    const cull = checkboxRow('Cull below last', () => g.cull, this.undoable(g, LOD_GROUP_FIELDS, 'lod group cull', (v) => (g.cull = v)));
+    s.body.append(levelButtons, cull.row);
+    this.add(cull.binding);
+    const now = el('p', { class: 'hint lod-group-now' });
+    const update = () => (now.textContent = g._level < 0 ? 'Now: nothing (culled)' : `Now: level ${g._level} (${obj.children[g._level]?.name ?? '?'})`);
+    update();
+    this.add({ sync: update });
+    s.body.append(now, el('p', { class: 'hint', text: 'The children are the levels, the most detailed first: only one is drawn, by the group\'s size on screen.' }));
     return s.root;
   }
 

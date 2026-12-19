@@ -20,6 +20,9 @@ export class MeshRenderer extends Component {
   /** A weight per morph target of the mesh (mesh.morph), sized to it by syncMorphWeights(); empty without targets. */
   morphWeights: number[] = [];
 
+  /** The frame an LODGroup hid this renderer for (lodGroup.ts); hidden only while it's the current one. */
+  _lodHiddenFrame = -1;
+
   // The joints of the skin they were resolved for, and the hierarchy version then (any reparenting looks again).
   private _joints: (Transform | null)[] = [];
   private _jointsSkin: Skin | null = null;

@@ -22,6 +22,9 @@ Add a line under **Unreleased** with every user-visible change.
   blend over a terrain where they're painted: **＋ Layer** in its section, then 🖌 on a layer and drag. Without layers
   the object's material colors it, as before. `.terrain` files gain the painted weights (version 2; version 1 still
   opens).
+- LOD Group: a component (**+ Add… → LOD Group**, `set_lod_group`) that makes an object's children hand-made levels of
+  detail, drawing one by the group's size on screen, optionally none when it's tiny; glTF models with `MSFT_lod` import
+  as one.
 - Compress textures: Build Settings' new option (and `messier build --compress-textures`) turns the project's PNG and
   JPEG textures into KTX2 in the game, those inside `.glb` models included, each encoded for its use (base colors
   small; emissive, normal and data maps sharper, data linear; UI images left alone); an image's or model's
