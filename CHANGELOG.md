@@ -10,6 +10,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-19
+
 ### Added
 
 - **Occlusion culling:** large groups of look-alike meshes (the ones culled on the GPU) aren't drawn where nearer
@@ -630,7 +632,8 @@ First version.
 
 - The script editor's caret drifted from the highlighted text.
 
-[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/anteroul/messier-engine/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/anteroul/messier-engine/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/anteroul/messier-engine/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anteroul/messier-engine/compare/v0.13.0...v0.14.0

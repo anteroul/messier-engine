@@ -63,7 +63,7 @@
           };
           # Update after changing dependencies:
           #   nix run nixpkgs#prefetch-npm-deps -- package-lock.json
-          npmDepsHash = "sha256-EhsvSlSNryrzt2D1tgXw6HBEGN/jZxM5Qn1n8/BvyHg=";
+          npmDepsHash = "sha256-QLPGZIg5yaYkrIgvEPh9yqrvjdVSRc49X9EGUurHUAk=";
           npmBuildScript = "build";
           installPhase = ''
             runHook preInstall
