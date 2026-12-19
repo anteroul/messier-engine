@@ -14,6 +14,7 @@ export { loadOBJ } from './obj';
 export * from './resources';
 export * from './audio';
 export * from './hdr';
+export * from './meshopt';
 
 export const MODEL_EXTENSIONS = ['glb', 'gltf', 'obj'];
 const extOf = (name: string) => name.split('?')[0].split('.').pop()?.toLowerCase() ?? '';
