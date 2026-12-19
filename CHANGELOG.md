@@ -53,6 +53,10 @@ Add a line under **Unreleased** with every user-visible change.
 
 - Levels of detail are built while a scene loads (and about a quarter faster), instead of stopping the first frame
   that draws a large mesh with Level of detail on.
+- Large groups of look-alike meshes (16 or more) are culled on the GPU, for the camera and every shadow view, levels of
+  detail included, where the device supports it; small groups stay on the CPU, where an object out of view costs
+  nothing. Lanternfall: 0.16 ms less CPU culling per frame, the same picture. Draw counts in the stats arrive a few
+  frames late then.
 - Built games are much smaller: a game whose scenes and scripts use no physics is built without the physics engine
   (about 550–700 kB instead of over 5 MB; Build Settings' **Physics: Always** and `messier build --physics always`
   include it anyway), and the project inside every game is compressed (the demo's page went from 6.1 to 5.3 MB).

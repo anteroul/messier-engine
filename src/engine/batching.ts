@@ -48,6 +48,42 @@ export interface MeshBatch {
   count: number;
 }
 
+/**
+ * One indirect draw of GPU culling (meshCulling.ts): a group at one level of detail, and its region of the cull pass's
+ * output (the main pass's regions first, then each shadow view's block of the shadow batches' regions).
+ */
+export interface GpuBatch {
+  readonly mesh: Mesh;
+  readonly material: Material;
+  /** Where its region starts: in the output (main batches), or in each shadow view's block (shadow batches). */
+  readonly region: number;
+  /** Instances it can hold: its group's members. */
+  readonly capacity: number;
+}
+
+/** What the `mesh cull` pass works from: rebuilt when the groups change (or a lone renderer's mesh is swapped). */
+export interface GpuCullTables {
+  /** Opaque groups by level of detail, for the camera. */
+  readonly main: GpuBatch[];
+  /** Shadow groups by level of detail, for every shadow view. */
+  readonly shadow: GpuBatch[];
+  /** Per opaque renderer, ENTRY_WORDS u32: its slot, its first main batch and level count, its first shadow batch (or NONE) and level count, whether it uses lod. */
+  readonly entries: Uint32Array<ArrayBuffer>;
+  readonly entryCount: number;
+  /** The main batches' regions together, which the shadow views' blocks follow. */
+  readonly mainSize: number;
+  /** One shadow view's block: the shadow batches' regions together. */
+  readonly shadowStride: number;
+}
+
+export const ENTRY_WORDS = 8;
+/**
+ * Groups with at least this many renderers are culled on the GPU; smaller ones stay on the CPU, where a group out of a
+ * view costs no draw (an indirect draw costs encoding even when it draws nothing, in every view).
+ */
+export const GPU_GROUP_MIN = 16;
+export const NO_BATCH = 0xffffffff;
+
 /** Renderers that draw as one batch wherever they're all in view: their indices in the renderer list, in order. */
 interface Group {
   mesh: Mesh;
@@ -85,6 +121,16 @@ export class DrawList {
   regroups = 0;
   /** Times a renderer's new mesh was swapped into its groups instead (a terrain chunk changing its level of detail). */
   meshSwaps = 0;
+  /**
+   * GPU culling (meshCulling.ts): set by the renderer before build(). Then build() leaves the opaque batches (`main`,
+   * `shadows`) empty and keeps `gpuTables` for the `mesh cull` pass instead; blended renderers stay on the CPU.
+   */
+  gpu = false;
+  private gpuTables: GpuCullTables | null = null;
+  /** Slots handed to new renderers since GPU culling last asked (takeFreshSlots()): their GPU level state starts over. */
+  private readonly freshSlots = new Set<number>();
+  /** Bumped whenever the tables are made again, so the cull pass knows to upload them. */
+  gpuVersion = 0;
   /** The distinct materials of the batches (the ones that need their uniforms uploaded). */
   readonly materials = new Set<Material>();
   /**
@@ -160,6 +206,8 @@ export class DrawList {
     this.materials.clear();
     if (!this.groupsFit(renderers)) this.regroup(renderers);
     this.writeSlots(renderers);
+    // GPU culling takes the large groups (gpuCull); the rest stays here, where a group out of view costs no draw.
+    const onGpu = this.gpu && cull ? (g: Group | null) => !!g && g.members.length >= GPU_GROUP_MIN : () => false;
 
     // The camera: cull every renderer once, then fill the opaque groups with the ones in view.
     const n = renderers.length;
@@ -167,12 +215,19 @@ export class DrawList {
     const visible = this.visible;
     const view = frustumPlanes(viewProj, this.viewPlanes);
     for (let i = 0; i < n; i++) {
+      if (onGpu(this.mainGroupOf[i])) {
+        visible[i] = 0;
+        continue;
+      }
       const inView = !cull || !this.outside(view, i);
       visible[i] = inView ? 1 : 0;
       if (!inView) this.culled++;
     }
     this.chooseLevels(eye, lodScale);
-    for (const g of this.mainGroups) this.emit(g, visible, this.main, g.material);
+    for (const g of this.mainGroups) {
+      if (onGpu(g)) this.materials.add(g.material);
+      else this.emit(g, visible, this.main, g.material);
+    }
 
     // Blended: farthest first (ties keep the renderers' order: the sort is stable); runs that look the same share a batch.
     const sorted = this.sorted;
@@ -204,6 +259,10 @@ export class DrawList {
       // Only alpha-tested casters read their material; the others can share one, whatever they look like.
       let anyMaterial: Material | null = null;
       for (const g of this.shadowGroups) {
+        if (onGpu(g)) {
+          if (g.material.alphaCutoff > 0) this.materials.add(g.material);
+          continue;
+        }
         // Casters draw one level coarser than the camera sees them: shadows hide the difference.
         const levelCount = g.lods.length;
         for (let level = 0; level <= levelCount; level++) {
@@ -222,6 +281,65 @@ export class DrawList {
       this.shadows.push(out);
     }
     this.shadowInstances = this.instanceCount - this.mainInstances;
+  }
+
+  /** The slots handed to new renderers since the last call (their GPU level-of-detail state starts over). */
+  takeFreshSlots(): number[] {
+    const out = [...this.freshSlots];
+    this.freshSlots.clear();
+    return out;
+  }
+
+  /** Per slot, its world box (center and half extents, six floats): what GPU culling tests (meshCulling.ts). */
+  get boundsData(): Float32Array<ArrayBuffer> {
+    return this.slotBounds;
+  }
+
+  /** The tables of GPU culling, made again when the groups were. */
+  get gpuCull(): GpuCullTables {
+    return (this.gpuTables ??= this.makeGpuTables());
+  }
+
+  private makeGpuTables(): GpuCullTables {
+    this.gpuVersion++;
+    const batchesOf = (groups: Group[], out: GpuBatch[]) => {
+      const first = new Map<Group, number>();
+      let size = 0;
+      for (const g of groups) {
+        first.set(g, out.length);
+        for (let level = 0; level <= g.lods.length; level++) {
+          // Regions start on 64 slots (256 bytes), so a batch's instances stay apart from its neighbours'.
+          const capacity = g.members.length;
+          out.push({
+            get mesh() { return level ? g.lods[level - 1] : g.mesh; },
+            material: g.material,
+            region: size,
+            capacity,
+          });
+          size += Math.ceil(capacity / 64) * 64;
+        }
+      }
+      return { first, size };
+    };
+    const main: GpuBatch[] = [], shadow: GpuBatch[] = [];
+    const large = (g: Group) => g.members.length >= GPU_GROUP_MIN;
+    const m = batchesOf(this.mainGroups.filter(large), main), sh = batchesOf(this.shadowGroups.filter(large), shadow);
+    const n = this.renderers.length;
+    const entries = new Uint32Array(Math.max(1, n) * ENTRY_WORDS);
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+      const mg = this.mainGroupOf[i] && m.first.has(this.mainGroupOf[i]!) ? this.mainGroupOf[i] : null;
+      const sg = this.shadowGroupOf[i] && sh.first.has(this.shadowGroupOf[i]!) ? this.shadowGroupOf[i] : null;
+      if (!mg && !sg) continue;
+      const o = count++ * ENTRY_WORDS;
+      entries[o] = this.slots[i];
+      entries[o + 1] = mg ? m.first.get(mg)! : NO_BATCH;
+      entries[o + 2] = mg ? mg.lods.length : this.mainGroupOf[i]?.lods.length ?? 0;
+      entries[o + 3] = sg ? sh.first.get(sg)! : NO_BATCH;
+      entries[o + 4] = sg ? sg.lods.length : 0;
+      entries[o + 5] = this.lodOn[i] ? 1 : 0;
+    }
+    return { main, shadow, entries, entryCount: count, mainSize: m.size, shadowStride: sh.size };
   }
 
   /** Whether the groups were made from these renderers, as they are now. */
@@ -259,6 +377,7 @@ export class DrawList {
   /** Makes the groups again, and gives renderers that are new slots (and frees the slots of the ones that are gone). */
   private regroup(renderers: readonly MeshRenderer[]): void {
     this.regroups++;
+    this.gpuTables = null;
     const n = renderers.length;
     this.renderers.length = this.meshes.length = this.materialsOf.length = this.casts.length = this.lodOn.length = this.canonical.length = 0;
     this.snapshots.clear();
@@ -332,8 +451,10 @@ export class DrawList {
         slot = this.freeSlots.pop() ?? this.objectCount++;
         this.slotOf.set(renderers[i], slot);
         this.reserveSlots(this.objectCount);
-        // Whatever the slot held belongs to someone else.
+        // Whatever the slot held belongs to someone else, its level of detail too (both paths start it from 0).
         this.slotVersion[slot] = -1;
+        this.slotLevel[slot] = 0;
+        this.freshSlots.add(slot);
       }
       this.slots[i] = slot;
     }
