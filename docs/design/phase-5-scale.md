@@ -40,7 +40,7 @@ moon, and the benchmark flight. No workarounds, so the row shows what the engine
 lights in view at most, chosen by relevance (`selectLights()` in `culling.ts`), and every lit pixel looping over all
 of them.
 
-**Done:** `src/lanternfall/` and `examples/Lanternfall/` (640 lanterns, 4,000 tufts), the `Benchmark` scene, and
+**Done:** `src/demos/lanternfall/` and `examples/Lanternfall/` (640 lanterns, 4,000 tufts), the `Benchmark` scene, and
 `tests/benchmark/run.mjs` (`npm run bench` in `tests/`). Baseline on an RX 6600 at 1920 × 1080 in headless Chrome:
 about 140 fps on average but 33 fps in the slowest 1%, CPU 6.7 ms a frame (5.9 of them in `render > prepare`), GPU
 6.4 ms (5.4 in `main`), about 100 lights drawn and 160 more in view dropped per frame. Two runs agree within 2%.

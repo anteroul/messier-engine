@@ -14,11 +14,11 @@ import { sceneManager, type SceneSource } from '@root/src/engine/sceneManager.ts
 import type { Engine } from '@root/src/engine/engine.ts';
 import { vec3 } from '@root/src/engine/math.ts';
 import { Foliage, FOLIAGE_INSTANCE_FLOATS } from '@root/src/engine/foliage.ts';
-import { SHRINE_Z, WATER_LEVEL, groundHeight, riverZ } from '@root/src/lanternfall/valley.ts';
+import { SHRINE_Z, WATER_LEVEL, groundHeight, riverZ } from '@root/src/demos/lanternfall/valley.ts';
 import { Terrain } from '@root/src/engine/terrain.ts';
-import { texelDirection } from '@root/src/lanternfall/sky.ts';
+import { texelDirection } from '@root/src/demos/lanternfall/sky.ts';
 import { initPhysics } from '@root/src/engine/physics.ts';
-import { buildLanternfallProject } from '@root/src/lanternfall/index.ts';
+import { buildLanternfallProject } from '@root/src/demos/lanternfall/index.ts';
 
 // The Lanternfall example project (the greybox: a night valley sized past today's renderer limits, and the benchmark
 // Phase 5 is measured with), and the copy npm run generate:lanternfall writes to examples/Lanternfall/ (a git

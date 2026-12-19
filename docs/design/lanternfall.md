@@ -1,6 +1,6 @@
 # Lanternfall: a showcase that pushes the renderer to its limits
 
-**Status:** step 1 (greybox and baseline) done: `src/lanternfall/`, `examples/Lanternfall/`, the first `BENCHMARK.md` row. Roadmap: the game built after Phase 4 ("The rule"), and the measuring stick for
+**Status:** step 1 (greybox and baseline) done: `src/demos/lanternfall/`, `examples/Lanternfall/`, the first `BENCHMARK.md` row. Roadmap: the game built after Phase 4 ("The rule"), and the measuring stick for
 Phase 5 (clustered lighting, LOD and compressed assets, GPU-driven culling, terrain).
 
 Every example so far was built to fit what Messier can do. Lanternfall is built to go past it. It's a short, finished
@@ -107,7 +107,7 @@ named and commented as a workaround, and into the friction log.
 
 Like the other examples that live in the engine repository: generated, deterministic, played by a unit test.
 
-- **Builder:** `buildLanternfallProject()` in `src/lanternfall/` (engine-only), with fixed scene and asset ids;
+- **Builder:** `buildLanternfallProject()` in `src/demos/lanternfall/` (engine-only), with fixed scene and asset ids;
   `npm run generate:lanternfall` writes `examples/Lanternfall/`, its own git repository.
 - **Kit:** `public/models/lanternfall.glb`, a procedural kit (lanterns, posts, stone lanterns, terrace walls, houses,
   the gate and bell, bridges, grass tufts) from `scripts/generate-lanternfall-glb.mjs`, like the Outpost kit. Prefabs

@@ -784,7 +784,7 @@ in the glTF/OBJ loaders if a standard field exists.
 **Add or change a sound.** Synthesized sounds are `SfxParams` (`sfx.ts`); append new parameters to the end of
 `SFX_KEYS`, since saved `{ sfx }` refs are positional lists. New presets go in `SFX_PRESETS` (they show up in the
 inspector's clip picker). Rendering must stay deterministic (seeded noise only). Games trigger sounds from scripts
-through `AudioSource`s their builders lay out (`soundObject()` in `src/demos/shared.ts`); a sound that must outlive
+through `AudioSource`s their builders lay out (`soundObject()` in `src/demos/arcade/shared.ts`); a sound that must outlive
 its object (a destroyed pickup, a scene change) goes through `audio.play()`, because a source's voices stop with it.
 Unit tests get Web Audio from `tests/unit/fakeAudio.ts` (import it first, then `audio.resume()`); `played()` in
 `demos.test.ts` counts a sound's plays.
@@ -838,7 +838,7 @@ Update the help table in `index.html` and the controls table on the wiki's Edito
 `tests/.out/game/index.html`, plays it from `file://` and screenshots `ui-game*.png`.
 
 **Add or change a showcase game.** Each scene of the demo project beyond `Main` is built by a function: the games
-in `src/demos/` (listed in `DEMO_GAMES`; `shared.ts` has the helpers) and Gem Rush in `src/demoGame.ts`. A game's
+in `src/demos/arcade/` (listed in `DEMO_GAMES`; `shared.ts` has the helpers) and Gem Rush in `src/demoGame.ts`. A game's
 rules are script source strings, which `tsc` never checks, so play it in `tests/unit/demos.test.ts` (that's what
 catches typos) and avoid backticks and `${}` inside them. Builders only lay out objects (pools are inactive
 children the script hands out), so scenes round-trip through `serialize.ts`. Halos are stacked translucent `Shape2D`
@@ -858,7 +858,7 @@ don't track `.messier/messier.d.ts` (their `.gitignore` leaves it out, like any 
 the test type-checks the demo scripts against freshly built types with `tsc`. Keep the builders deterministic (`seeded()`, no
 `Math.random` or dates at build time).
 
-**Change the Material Lab example.** `buildMaterialLabProject()` (`src/materialLab/`, engine-only) builds
+**Change the Material Lab example.** `buildMaterialLabProject()` (`src/demos/materialLab/`, engine-only) builds
 `examples/MaterialLab/`, a second example project (its own git repository, like `examples/Demo/`) that shows the
 material maps. Its textured meshes and materials all come from `public/models/material-lab.glb`, whose textures are
 procedural (`scripts/generate-material-glb.mjs`, `npm run generate:materials-glb`); the builders only lay them out. After
@@ -866,7 +866,7 @@ changing either, run `npm run generate:materials` and commit in `examples/Materi
 `tests/unit/material-lab.test.ts` plays both scenes, checks every map resolves after a folder round trip and fails
 while the folder is stale. The example generators share `scripts/example-project.mjs`.
 
-**Change the Twilight Heist example.** `buildTwilightHeistProject()` (`src/twilightHeist/`, engine-only, all
+**Change the Twilight Heist example.** `buildTwilightHeistProject()` (`src/demos/twilightHeist/`, engine-only, all
 primitives) builds `examples/TwilightHeist/` (its own git repository), a stealth game that shows shadows and blended
 materials. Its `Heist` script detects the thief by the same rule the renderer shadows by: a ray from each tower lamp
 blocked by anything that casts a shadow (opaque and `castShadows`), so keep lamp housings `castShadows = false` and
@@ -876,7 +876,7 @@ the boxes of leaf meshes under `Solid` that stand on the ground. After changing 
 `tests/unit/twilight-heist.test.ts` plays it (walking, coins, being seen, hiding in a shadow, getting caught,
 escaping) and fails while the folder is stale.
 
-**Change the Aquarium example.** `buildAquariumProject()` (`src/aquarium/`, engine-only) builds `examples/Aquarium/`
+**Change the Aquarium example.** `buildAquariumProject()` (`src/demos/aquarium/`, engine-only) builds `examples/Aquarium/`
 (its own git repository), a reef whose creatures show the animation system: squids and kelp from `tentacle.glb`, the
 pufferfish and jellyfish from `blob.glb`, the rest from primitives. Its own clips are written as keyframes in
 `clips.ts` and saved as `.anim` assets (`assets/animations/`, fixed ids); the animators' state machines, blend trees
@@ -887,7 +887,7 @@ sample models, run `npm run generate:aquarium` and commit in `examples/Aquarium/
 `tests/unit/aquarium.test.ts` plays it for 32 seconds (it runs `updateAnimators` in its frame loop, unlike the other
 example tests) and checks every feature really drives its creature, and fails while the folder is stale.
 
-**Change the Outpost example.** `buildOutpostProject()` (`src/outpost/`, engine-only) builds `examples/Outpost/` (its
+**Change the Outpost example.** `buildOutpostProject()` (`src/demos/outpost/`, engine-only) builds `examples/Outpost/` (its
 own git repository), a first-person shooter that shows imported models and prefabs. Its models come from
 `public/models/outpost.glb`, a kit of parts (`scripts/generate-outpost-glb.mjs`, `npm run generate:outpost-glb`).
 `buildOutpostPrefabs()` turns kit parts into prefab assets (`assets/prefabs/`, fixed ids; `prefabFromObject()` makes
@@ -898,7 +898,7 @@ scene out as prefab instances through `scene.instantiate()` (the scene's `prefab
 `npm run generate:outpost` and commit in `examples/Outpost/`; `tests/unit/outpost.test.ts` plays it (looking, walking,
 shooting, barrels, pickups, every wave, winning and losing) and fails while the folder is stale.
 
-**Change the Waterworks example.** `buildWaterworksProject()` (`src/waterworks/`, engine-only, all primitives) builds
+**Change the Waterworks example.** `buildWaterworksProject()` (`src/demos/waterworks/`, engine-only, all primitives) builds
 `examples/Waterworks/` (its own git repository), a physics platformer where each obstacle is a physics feature: the
 player is a `CharacterController`, the pressure plate a trigger driving the gate's hinge motors, the laser fence a
 collision layer, the canal a `WaterVolume` with a raft moored by a spring joint, the bridge a chain of hinged planks
@@ -907,7 +907,7 @@ constants at the top of `scene.ts`. The player presses only lightly on moving bo
 them under. After changing the builder or its scripts, run `npm run generate:waterworks` and commit in
 `examples/Waterworks/`; `tests/unit/waterworks.test.ts` plays every obstacle and fails while the folder is stale.
 
-**Change the Lanternfall example.** `buildLanternfallProject()` (`src/lanternfall/`, engine-only) builds
+**Change the Lanternfall example.** `buildLanternfallProject()` (`src/demos/lanternfall/`, engine-only) builds
 `examples/Lanternfall/` (its own git repository), a night valley sized past the renderer's limits on purpose: Phase 5
 is measured with it (`docs/design/lanternfall.md`, `docs/design/phase-5-scale.md`). The ground is a terrain
 (`assets/terrain/Valley.terrain`, fixed id): `valley.ts` turns its heightfield into `TerrainData` with four splat

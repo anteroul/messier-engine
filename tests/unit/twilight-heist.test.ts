@@ -10,7 +10,7 @@ import { createCube } from '@root/src/engine/primitives.ts';
 import { Time } from '@root/src/engine/time.ts';
 import { input } from '@root/src/engine/input.ts';
 import { vec3, type Vec3 } from '@root/src/engine/math.ts';
-import { buildTwilightHeistProject } from '@root/src/twilightHeist/index.ts';
+import { buildTwilightHeistProject } from '@root/src/demos/twilightHeist/index.ts';
 
 // The Twilight Heist example project, and the copy npm run generate:heist writes to examples/TwilightHeist/ (a git
 // repository of its own, ignored by the engine's).
