@@ -473,7 +473,12 @@ Engine.step(dt)                         src/engine/engine.ts
   one (a terrain chunk changing level): `swapMesh()` puts it into the groups in place (`meshSwaps`).
   Each frame a view's batches are its groups' members in view, their slots side by side in `instances`, and a batch
   is one `drawIndexed` whose first instance is its offset there: the shaders read `objects[instances[instance_index]]`.
-  Batches keep the order of their groups' first renderer. `renderer.frustumCulling` turns the culling off;
+  Batches keep the order of their groups' first renderer. Levels of detail (`lod.ts`, `simplify.ts`): a renderer with
+  `lod` on draws its mesh's chain (`meshLods()`: up to `LOD_LEVELS` coarser meshes, built on first use by a quadric
+  edge-collapse simplifier that locks borders and seams, shared by every renderer of the mesh, not saved; none for
+  skinned or morphing meshes): each frame `chooseLevels()` picks a level per renderer from its world box's size on
+  screen (`lodScale`, the projection's cot(fov / 2); orthographic views stay at 0) with hysteresis per slot, a group
+  becomes a batch per level in use, and shadow casters draw one level coarser. `renderer.frustumCulling` turns the culling off;
   `RenderStats` counts `instances` and `culled`. Neither file touches the GPU (`tests/unit/batching.test.ts`). A new
   `Material` field that changes the look must go into both `materialHash()` and `materialsEqual()` (and `clone()`, which
   the groups' copies come from), or look-alikes that aren't get merged. Blended materials (`material.blend` not

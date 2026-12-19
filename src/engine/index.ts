@@ -9,6 +9,8 @@ export * from './fog';
 export * from './transform';
 export * from './component';
 export * from './meshRenderer';
+export * from './lod';
+export * from './simplify';
 export * from './skin';
 export * from './morph';
 export * from './animation';

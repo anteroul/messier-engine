@@ -1,6 +1,7 @@
 import type { Behaviour } from '../engine/behaviours';
 import { quat, type Vec3 } from '../engine/math';
 import { AudioSource } from '../engine/audioSource';
+import { MeshRenderer } from '../engine/meshRenderer';
 import { Animator } from '../engine/animator';
 import { Image2D, Shape2D, Text2D } from '../engine/shapes2d';
 import { Script } from '../engine/scripting';
@@ -180,6 +181,7 @@ export function describeObject(o: GameObject, assetName: AssetNamer): Record<str
   if (o.mesh) {
     d.mesh = refName(o.mesh.ref, assetName) ?? `${o.mesh.name} (made at runtime)`;
     d.castShadows = o.castShadows;
+    if (o.getComponent(MeshRenderer)?.lod) d.lod = true;
   }
   for (const spec of COMPONENTS) {
     const c = spec.get(o) as Record<string, unknown> | null;

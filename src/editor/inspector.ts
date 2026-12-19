@@ -10,6 +10,7 @@ import {
   type NavInclude,
   type NavObstacleShape,
   MeshRenderer,
+  meshLods,
   readAnimatorLayers,
   readAnimatorParameters,
   AudioClip,
@@ -601,8 +602,17 @@ export class InspectorPanel {
       const shadows = checkboxRow('Cast shadows', () => obj.castShadows, this.undoable(obj, ['castShadows'], 'object cast shadows', (v) => (obj.castShadows = v)));
       const skin = obj.mesh.skin ? `, skinned to ${obj.mesh.skin.jointCount} joints` : '';
       const morph = obj.mesh.morph?.count ? `, ${obj.mesh.morph.count} morph target${obj.mesh.morph.count > 1 ? 's' : ''}` : '';
-      general.body.append(shadows.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris${skin}${morph}` }));
-      this.add(shadows.binding);
+      const renderer = obj.getComponent(MeshRenderer)!;
+      const lod = checkboxRow('Level of detail', () => renderer.lod, this.undoable(renderer, ['lod'], 'object level of detail', (v) => {
+        renderer.lod = v;
+        this.refresh();
+      }));
+      lod.row.querySelector('input')?.classList.add('object-lod');
+      // The chain's triangle counts once it's on (building it is what turning it on costs anyway).
+      const chain = renderer.lod ? meshLods(obj.mesh) : [];
+      const levels = renderer.lod ? (chain.length ? `, levels of detail ${chain.map((m) => m.triangleCount).join(' / ')} tris` : ', no levels of detail (too small, hard-edged, skinned or morphing)') : '';
+      general.body.append(shadows.row, lod.row, el('p', { class: 'hint', text: `Mesh: ${obj.mesh.name} — ${obj.mesh.vertexCount} verts, ${obj.mesh.triangleCount} tris${skin}${morph}${levels}` }));
+      this.add(shadows.binding, lod.binding);
     }
     out.push(general.root);
 

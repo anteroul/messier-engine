@@ -5,6 +5,7 @@ import type { Component } from '../engine/component';
 import { Material, type Texture } from '../engine/material';
 import { quat, vec3, type Quat, type Vec3 } from '../engine/math';
 import type { Mesh } from '../engine/mesh';
+import { MeshRenderer } from '../engine/meshRenderer';
 import { getPrimitive, type PrimitiveKind } from '../engine/primitives';
 import type { AssetKind } from '../engine/projectFolder';
 import { worldBounds } from '../engine/raycast';
@@ -454,13 +455,14 @@ const updateObject: AgentTool = {
   name: 'update_object',
   description:
     'Renames an object, shows or hides it (inactive objects are not drawn and their components do not run), sets whether its mesh casts ' +
-    'shadows, or moves it under another parent (keeping where it is in the world unless keepWorld is false).',
+    'shadows and draws levels of detail, or moves it under another parent (keeping where it is in the world unless keepWorld is false).',
   input: object(
     {
       object: OBJECT,
       name: string('New name'),
       active: boolean('Shown and running'),
       castShadows: boolean('Its mesh casts shadows'),
+      lod: boolean('Its mesh draws simplified levels of detail as it gets small on screen (not skinned or morphing meshes)'),
       parent: string("New parent (path or #id); '' moves it to the top level"),
       keepWorld: boolean('Keep its world transform when reparenting (default true)'),
       index: integer('Its place among the parent’s children (0 = first)', 0),
@@ -475,6 +477,11 @@ const updateObject: AgentTool = {
     if (typeof input.name === 'string') c.set(o, 'name', input.name || fail('The name must not be empty'));
     if (typeof input.active === 'boolean') c.custom(...toggle(o, input.active));
     if (typeof input.castShadows === 'boolean') c.set(o, 'castShadows', input.castShadows);
+    if (typeof input.lod === 'boolean') {
+      const renderer = o.getComponent(MeshRenderer);
+      if (!renderer?.mesh) return fail(`${objectRef(o)} has no mesh to draw levels of detail of`);
+      c.set(renderer, 'lod', input.lod);
+    }
     if (input.parent !== undefined || input.index !== undefined) {
       const parent = input.parent !== undefined ? parentOf(ctx, input.parent) : o.parent!;
       if (parent === o || o.isAncestorOf(parent)) fail(`${objectRef(o)} can't be moved under itself`);

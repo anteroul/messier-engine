@@ -22,6 +22,9 @@ Add a line under **Unreleased** with every user-visible change.
   blend over a terrain where they're painted: **＋ Layer** in its section, then 🖌 on a layer and drag. Without layers
   the object's material colors it, as before. `.terrain` files gain the painted weights (version 2; version 1 still
   opens).
+- Levels of detail: a mesh's **Level of detail** checkbox (or `update_object`'s `lod`) draws simplified copies of it
+  as it gets small on screen, built automatically, with shadows one level coarser still. A field of spheres drops
+  from 706,000 to 134,000 triangles and looks the same.
 - Fog: the scene's new **Fog** section (and `set_scene_settings`' `fog`) fades surfaces into a color with distance,
   optionally lying low with a height falloff; meshes, terrain, foliage, particles and gradient or image skies all fade
   by their own distance. Lanternfall's valley has night mist.

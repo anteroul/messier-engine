@@ -73,6 +73,8 @@ export interface ObjectData {
   mesh?: ResourceRef;
   /** A weight per morph target of the mesh. */
   morphWeights?: number[];
+  /** The mesh draws coarser levels as it gets small on screen (MeshRenderer.lod); saved only when on. */
+  lod?: boolean;
   /** Material fields plus `texture` (a ref). */
   material?: Json;
   light?: Json;
@@ -428,6 +430,7 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
     else warnings.push(`${o.name}: mesh "${o.mesh.name}" was created at runtime and can't be saved`);
     const weights = o.getComponent(MeshRenderer)?.syncMorphWeights();
     if (weights?.length) d.morphWeights = [...weights];
+    if (o.getComponent(MeshRenderer)?.lod) d.lod = true;
   }
   if (o.material) {
     d.material = pickData(o.material, MATERIAL_FIELDS);
@@ -630,6 +633,8 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
     if (!o.mesh) warnings.push(`${o.name}: mesh not found`);
     const weights = o.getComponent(MeshRenderer)?.syncMorphWeights();
     if (weights && Array.isArray(d.morphWeights)) d.morphWeights.forEach((w: unknown, i: number) => i < weights.length && typeof w === 'number' && Number.isFinite(w) && (weights[i] = w));
+    const renderer = o.getComponent(MeshRenderer);
+    if (renderer && d.lod === true) renderer.lod = true;
   }
   if (isObject(d.material)) {
     const m = assignKnown(new Material(), d.material, MATERIAL_FIELDS);

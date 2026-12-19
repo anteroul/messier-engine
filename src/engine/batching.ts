@@ -31,6 +31,9 @@ import type { MeshRenderer } from './meshRenderer';
 import { frustumPlanes } from './culling';
 import type { SkinPalettes } from './skin';
 import type { MorphBuffers } from './morph';
+import { lodLevel, meshLods } from './lod';
+
+const NO_LODS: readonly Mesh[] = [];
 
 /** Floats per instance: the Object struct of meshData.wgsl (model, normal matrix, previous model, skin offsets). */
 export const OBJECT_FLOATS = 52;
@@ -50,6 +53,8 @@ interface Group {
   mesh: Mesh;
   material: Material;
   members: number[];
+  /** The mesh's coarser levels when a member draws with `lod` (lod.ts); empty otherwise. */
+  lods: readonly Mesh[];
 }
 
 export class DrawList {
@@ -99,6 +104,7 @@ export class DrawList {
   private readonly meshes: Mesh[] = [];
   private readonly materialsOf: Material[] = [];
   private readonly casts: boolean[] = [];
+  private readonly lodOn: boolean[] = [];
   /** A copy of each material as it was when the groups were made. */
   private readonly snapshots = new Map<Material, Material>();
   /** Per renderer, the look-alike it draws with. */
@@ -124,6 +130,10 @@ export class DrawList {
   private slotBounds = new Float32Array(64 * 6);
   /** Per slot, the local box (min, max) its world box was made from: a mesh's bounds can change in place. */
   private slotLocal = new Float64Array(64 * 6).fill(NaN);
+  /** Per slot, the level of detail it was drawn at last (hysteresis needs it). */
+  private slotLevel = new Uint8Array(64);
+  /** Per renderer index, this frame's level of detail (0 without a chain). */
+  private levels = new Uint8Array(0);
   private hadPrevious = false;
 
   // ---- per frame
@@ -137,7 +147,14 @@ export class DrawList {
    * `shadowViews` are the view-projection matrices shadow maps are drawn with. With `cull` off every renderer is
    * drawn in every view.
    */
-  build(renderers: readonly MeshRenderer[], viewProj: Readonly<Mat4>, eye: Readonly<Vec3>, shadowViews: readonly Readonly<Mat4>[] = [], cull = true): void {
+  build(
+    renderers: readonly MeshRenderer[],
+    viewProj: Readonly<Mat4>,
+    eye: Readonly<Vec3>,
+    shadowViews: readonly Readonly<Mat4>[] = [],
+    cull = true,
+    lodScale = 0,
+  ): void {
     this.main.length = this.transparent.length = this.shadows.length = this.uploads.length = 0;
     this.instanceCount = this.mainInstances = this.shadowInstances = this.culled = 0;
     this.materials.clear();
@@ -154,6 +171,7 @@ export class DrawList {
       visible[i] = inView ? 1 : 0;
       if (!inView) this.culled++;
     }
+    this.chooseLevels(eye, lodScale);
     for (const g of this.mainGroups) this.emit(g, visible, this.main, g.material);
 
     // Blended: farthest first (ties keep the renderers' order: the sort is stable); runs that look the same share a batch.
@@ -186,13 +204,20 @@ export class DrawList {
       // Only alpha-tested casters read their material; the others can share one, whatever they look like.
       let anyMaterial: Material | null = null;
       for (const g of this.shadowGroups) {
-        const first = this.instanceCount;
-        for (const i of g.members) if (!cull || !this.outside(light, i)) this.pushInstance(this.slots[i]);
-        const count = this.instanceCount - first;
-        if (count === 0) continue;
-        const material = g.material.alphaCutoff > 0 ? g.material : (anyMaterial ??= g.material);
-        out.push({ mesh: g.mesh, material, first, count });
-        this.materials.add(material);
+        // Casters draw one level coarser than the camera sees them: shadows hide the difference.
+        const levelCount = g.lods.length;
+        for (let level = 0; level <= levelCount; level++) {
+          const first = this.instanceCount;
+          for (const i of g.members) {
+            if (levelCount && (this.lodOn[i] ? Math.min(levelCount, this.levels[i] + 1) : 0) !== level) continue;
+            if (!cull || !this.outside(light, i)) this.pushInstance(this.slots[i]);
+          }
+          const count = this.instanceCount - first;
+          if (count === 0) continue;
+          const material = g.material.alphaCutoff > 0 ? g.material : (anyMaterial ??= g.material);
+          out.push({ mesh: level ? g.lods[level - 1] : g.mesh, material, first, count });
+          this.materials.add(material);
+        }
       }
       this.shadows.push(out);
     }
@@ -205,7 +230,7 @@ export class DrawList {
     for (let i = 0; i < renderers.length; i++) {
       const r = renderers[i];
       const m = r.material!;
-      if (r !== this.renderers[i] || m !== this.materialsOf[i] || r.castShadows !== this.casts[i]) return false;
+      if (r !== this.renderers[i] || m !== this.materialsOf[i] || r.castShadows !== this.casts[i] || r.lod !== this.lodOn[i]) return false;
       if (r.mesh !== this.meshes[i] && !this.swapMesh(i, r.mesh!)) return false;
     }
     for (const [m, copy] of this.snapshots) if (!materialsEqual(m, copy)) return false;
@@ -221,8 +246,9 @@ export class DrawList {
     const old = this.meshes[i];
     const main = this.mainGroupOf[i], shadow = this.shadowGroupOf[i];
     if (this.meshUsers.get(old) !== 1 || this.meshUsers.has(mesh) || (main && main.members.length !== 1) || (shadow && shadow.members.length !== 1)) return false;
-    if (main) main.mesh = mesh;
-    if (shadow) shadow.mesh = mesh;
+    const lods = this.lodOn[i] ? meshLods(mesh) : NO_LODS;
+    if (main) (main.mesh = mesh), (main.lods = lods);
+    if (shadow) (shadow.mesh = mesh), (shadow.lods = lods);
     this.meshes[i] = mesh;
     this.meshUsers.delete(old);
     this.meshUsers.set(mesh, 1);
@@ -234,7 +260,7 @@ export class DrawList {
   private regroup(renderers: readonly MeshRenderer[]): void {
     this.regroups++;
     const n = renderers.length;
-    this.renderers.length = this.meshes.length = this.materialsOf.length = this.casts.length = this.canonical.length = 0;
+    this.renderers.length = this.meshes.length = this.materialsOf.length = this.casts.length = this.lodOn.length = this.canonical.length = 0;
     this.snapshots.clear();
     // Look-alike materials share the first one seen.
     const buckets = new Map<number, Material[]>();
@@ -244,6 +270,7 @@ export class DrawList {
       this.meshes.push(r.mesh!);
       this.materialsOf.push(m);
       this.casts.push(r.castShadows);
+      this.lodOn.push(r.lod);
       if (!this.snapshots.has(m)) this.snapshots.set(m, m.clone());
       const hash = materialHash(m);
       const bucket = buckets.get(hash);
@@ -263,10 +290,11 @@ export class DrawList {
       if (!forMesh) byKey.set(mesh, (forMesh = new Map()));
       let g = forMesh.get(key);
       if (!g) {
-        forMesh.set(key, (g = { mesh, material, members: [] }));
+        forMesh.set(key, (g = { mesh, material, members: [], lods: NO_LODS }));
         list.push(g);
       }
       g.members.push(i);
+      if (this.lodOn[i] && !g.lods.length) g.lods = meshLods(mesh);
       return g;
     };
     this.mainGroups = [];
@@ -417,14 +445,41 @@ export class DrawList {
     return b ?? { min: r.mesh!.boundsMin, max: r.mesh!.boundsMax };
   }
 
-  /** The group's members that `visible` marks, as a batch drawn with `material`. */
+  /** The group's members that `visible` marks, as a batch drawn with `material`: one per level of detail in use. */
   private emit(g: Group, visible: Uint8Array, out: MeshBatch[], material: Material): void {
-    const first = this.instanceCount;
-    for (const i of g.members) if (visible[i]) this.pushInstance(this.slots[i]);
-    const count = this.instanceCount - first;
-    if (count === 0) return;
-    out.push({ mesh: g.mesh, material, first, count });
-    this.materials.add(material);
+    const levelCount = g.lods.length;
+    for (let level = 0; level <= levelCount; level++) {
+      const first = this.instanceCount;
+      for (const i of g.members) if (visible[i] && (!levelCount || this.levels[i] === level)) this.pushInstance(this.slots[i]);
+      const count = this.instanceCount - first;
+      if (count === 0) continue;
+      out.push({ mesh: level ? g.lods[level - 1] : g.mesh, material, first, count });
+      this.materials.add(material);
+    }
+  }
+
+  /**
+   * Each renderer's level of detail this frame, by its world box's size on screen from `eye` (`lodScale` is the
+   * projection's cot(fov / 2); 0 draws every renderer at level 0).
+   */
+  private chooseLevels(eye: Readonly<Vec3>, lodScale: number): void {
+    const n = this.renderers.length;
+    if (this.levels.length < n) this.levels = new Uint8Array(Math.max(n, this.levels.length * 2));
+    this.levels.fill(0, 0, n);
+    if (!(lodScale > 0)) return;
+    const b = this.slotBounds;
+    for (let i = 0; i < n; i++) {
+      if (!this.lodOn[i]) continue;
+      const g = this.mainGroupOf[i] ?? this.shadowGroupOf[i];
+      const levels = g?.lods.length ?? 0;
+      if (!levels) continue;
+      const slot = this.slots[i], o = slot * 6;
+      const radius = Math.hypot(b[o + 3], b[o + 4], b[o + 5]);
+      const distance = Math.max(1e-6, Math.hypot(b[o] - eye[0], b[o + 1] - eye[1], b[o + 2] - eye[2]));
+      const level = lodLevel((radius / distance) * lodScale, levels, this.slotLevel[slot]);
+      this.slotLevel[slot] = level;
+      this.levels[i] = level;
+    }
   }
 
   private pushInstance(slot: number): void {
@@ -445,6 +500,9 @@ export class DrawList {
     }
     if (count > this.slotVersion.length) {
       const size = 2 ** Math.ceil(Math.log2(count));
+      const level = new Uint8Array(size);
+      level.set(this.slotLevel);
+      this.slotLevel = level;
       const version = new Float64Array(size).fill(-1);
       version.set(this.slotVersion);
       this.slotVersion = version;
