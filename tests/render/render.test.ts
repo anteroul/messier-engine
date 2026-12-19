@@ -2687,6 +2687,8 @@ if (gpuCullingAvailable) {
     return [...by].filter(([, v]) => v.length).sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}:${v.sort((x, y) => x - y).join(',')}`).join(' | ');
   };
   device.pushErrorScope('validation');
+  // Slot for slot against the CPU path: without occlusion culling (its own block below).
+  renderer.occlusionCulling = false;
   renderer.gpuCulling = false;
   renderer.render(s, cam, { time: 0 });
   const cpuPixels = await pixels();
@@ -2698,9 +2700,10 @@ if (gpuCullingAvailable) {
   const gpuPixels = await pixels();
   const frame = (renderer as any).gpuCull;
   const t = frame.tables;
-  const draws = t.main.length + frame.shadowViews * t.shadow.length;
+  // Early main batches, late ones, then each shadow view's (meshCulling.ts).
+  const draws = 2 * t.main.length + frame.shadowViews * t.shadow.length;
   const args = await read(frame.args, draws * 20);
-  const out = await read(frame.out, (t.mainSize + frame.shadowViews * t.shadowStride) * 4);
+  const out = await read(frame.out, (2 * t.mainSize + frame.shadowViews * t.shadowStride) * 4);
   const slotsOf = (argIndex: number) => Array.from(out.subarray(args[argIndex * 5 + 4], args[argIndex * 5 + 4] + args[argIndex * 5 + 1]));
   // What that frame drew: the large groups from the GPU's regions, the small ones still from the CPU list.
   const cpuPart = (batches: { mesh: unknown; first: number; count: number }[]): [unknown, number[]][] =>
@@ -2708,7 +2711,7 @@ if (gpuCullingAvailable) {
   const gpuViews = [
     describe([...cpuPart(list.main), ...t.main.map((b: { mesh: unknown }, i: number) => [b.mesh, slotsOf(i)] as [unknown, number[]])]),
     ...Array.from({ length: frame.shadowViews }, (_, v) =>
-      describe([...cpuPart(list.shadows[v]), ...t.shadow.map((b: { mesh: unknown }, i: number) => [b.mesh, slotsOf(t.main.length + v * t.shadow.length + i)] as [unknown, number[]])])),
+      describe([...cpuPart(list.shadows[v]), ...t.shadow.map((b: { mesh: unknown }, i: number) => [b.mesh, slotsOf(2 * t.main.length + v * t.shadow.length + i)] as [unknown, number[]])])),
   ];
   check('the comparison covers both: batches culled on the GPU for the camera and the shadows', t.main.length > 0 && t.shadow.length > 0, JSON.stringify([t.main.length, t.shadow.length]));
   const err = await device.popErrorScope();
@@ -2722,6 +2725,68 @@ if (gpuCullingAvailable) {
   check(`GPU culling draws the same slots per mesh as the CPU path, for the camera and ${gpuViews.length - 1} shadow views (levels of detail included)`, !err && same && cpuViews[0].length > 0,
     err?.message ?? JSON.stringify({ cpu: cpuViews.map((v: string) => v.slice(0, 120)), gpu: gpuViews.map((v: string) => v.slice(0, 120)) }));
   check('…and the same picture', differing === 0, `${differing} values differ (worst ${worst})`);
+  renderer.gpuCulling = false;
+  renderer.occlusionCulling = true;
+
+  // ---- occlusion culling: a wall hides the middle of a row of boxes; with it on, those boxes aren't drawn, the picture
+  // stays the same, and the ones beside the wall still are.
+  const o = new Scene();
+  o.ambientIntensity = 0.4;
+  const light = o.add(new GameObject('Sun'));
+  light.light = new Light('directional', [1, 1, 1], 2);
+  light.transform.rotation = quat.lookRotation(vec3.normalize([0.2, -0.6, -1]));
+  const wall = o.add(new GameObject('Wall'));
+  wall.mesh = createCube(1);
+  wall.material = new Material('wall', { baseColor: [0.6, 0.6, 0.7, 1] });
+  wall.transform.position = [0, 0, 0];
+  wall.transform.scale = [12, 8, 0.5];
+  const crate = createCube(1);
+  for (let k = 0; k < 40; k++) {
+    const b = o.add(new GameObject(`Box ${k}`));
+    b.mesh = crate;
+    b.material = new Material('box', { baseColor: [0.8, 0.4, 0.2, 1] });
+    b.transform.position = [(k - 19.5) * 0.9, 0, -6];
+  }
+  o.updateMatrices();
+  const ocam = new Camera();
+  ocam.position = [0, 0.5, 9];
+  ocam.target = [0, 0, -6];
+  ocam.aspect = W / H;
+  ocam.fovDeg = 70;
+  ocam.far = 100;
+  renderer.gpuCulling = true;
+  device.pushErrorScope('validation');
+  renderer.occlusionCulling = false;
+  renderer.render(o, ocam, { time: 0 });
+  const allPixels = await pixels();
+  renderer.occlusionCulling = true;
+  // Twice: the first frame tests everything late (nothing was seen yet), the second draws early what the first saw.
+  renderer.render(o, ocam, { time: 0 });
+  renderer.render(o, ocam, { time: 0 });
+  const occPixels = await pixels();
+  const of = (renderer as any).gpuCull;
+  const ot = of.tables;
+  const odraws = 2 * ot.main.length + of.shadowViews * ot.shadow.length;
+  const oargs = await read(of.args, odraws * 20 + 4);
+  const early = ot.main.reduce((n: number, _: unknown, i: number) => n + oargs[i * 5 + 1], 0);
+  const late = ot.main.reduce((n: number, _: unknown, i: number) => n + oargs[(ot.main.length + i) * 5 + 1], 0);
+  const hiddenCount = oargs[odraws * 5];
+  const oerr = await device.popErrorScope();
+  let odiff = 0;
+  for (let i = 0; i < allPixels.length; i++) if (Math.abs(allPixels[i] - occPixels[i]) > 2) odiff++;
+  check('occlusion culling: the boxes behind the wall aren\'t drawn, the ones beside it are, the frame draws what it saw early', !oerr && hiddenCount >= 10 && early + late > 0 && early + late + hiddenCount <= 40 && early >= late,
+    oerr?.message ?? JSON.stringify({ early, late, hidden: hiddenCount }));
+  check('…and the picture is the same as without it', odiff === 0, `${odiff} values differ`);
+  // With TAA the main pass has one sample: the pyramid is built from the plain depth texture.
+  o.post.antialiasing = 'taa';
+  device.pushErrorScope('validation');
+  for (let k = 0; k < 3; k++) renderer.render(o, ocam, { time: k / 60 });
+  const tf = (renderer as any).gpuCull;
+  const targs = await read(tf.args, (2 * tf.tables.main.length + tf.shadowViews * tf.tables.shadow.length) * 20 + 4);
+  const terr = await device.popErrorScope();
+  check('…and with TAA (a single-sample depth for the pyramid)', !terr && targs[(2 * tf.tables.main.length + tf.shadowViews * tf.tables.shadow.length) * 5] >= 10,
+    terr?.message ?? String(targs[(2 * tf.tables.main.length + tf.shadowViews * tf.tables.shadow.length) * 5]));
+  o.post.antialiasing = 'msaa';
   renderer.gpuCulling = false;
 } else console.log('skip: no indirect-first-instance, GPU culling isn\'t used here');
 

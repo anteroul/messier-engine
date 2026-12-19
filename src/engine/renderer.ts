@@ -134,6 +134,8 @@ export interface RenderStats {
   instances: number;
   /** Mesh renderers skipped because they're outside the view. */
   culled: number;
+  /** Mesh renderers in view that occlusion culling hid behind what's in front of them (GPU culling only; a few frames late). */
+  occluded: number;
   lights: number;
   /** Lights in view that didn't fit under MAX_LIGHTS this frame (the least relevant ones). */
   lightsDropped: number;
@@ -195,7 +197,7 @@ export class Renderer {
   readonly sampleCount = 4;
   width = 0;
   height = 0;
-  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, lights: 0, lightsDropped: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, foliage: 0, foliageDrawn: -1, foliageShadows: -1, pipelineBuilds: 0 };
+  readonly stats: RenderStats = { drawCalls: 0, triangles: 0, instances: 0, culled: 0, occluded: 0, lights: 0, lightsDropped: 0, shadowCasters: 0, elements2D: 0, particleSystems: 0, foliage: 0, foliageDrawn: -1, foliageShadows: -1, pipelineBuilds: 0 };
   /** Skip meshes outside the camera's view (and, in the shadow passes, outside their cascade). */
   frustumCulling = true;
   /**
@@ -204,6 +206,11 @@ export class Renderer {
    * back a few frames late.
    */
   gpuCulling = true;
+  /**
+   * With GPU culling, also hide the large groups' renderers that what's in front of them covers (meshCulling.ts): the
+   * main pass is drawn in two, what was visible last frame first, then the rest tested against a depth pyramid of it.
+   */
+  occlusionCulling = true;
 
   private readonly context: GPUCanvasContext;
   /** Declares, orders and runs each frame's passes, and owns their transient textures (MSAA color, depth). */
@@ -1234,7 +1241,7 @@ export class Renderer {
     camera.aspect = this.width / this.height;
     const device = this.device;
     const stats = this.stats;
-    stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.lights = stats.lightsDropped = stats.shadowCasters = stats.elements2D = stats.particleSystems = stats.foliage = 0;
+    stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.occluded = stats.lights = stats.lightsDropped = stats.shadowCasters = stats.elements2D = stats.particleSystems = stats.foliage = 0;
     const builds = this.meshPipelines.builds;
 
     // Gather live renderables and lights from the scene's component registry.
@@ -1423,7 +1430,8 @@ export class Renderer {
     for (const casters of list.shadows) for (const b of casters) this.ensureMesh(b.mesh);
     // GPU culling: the culler readies the frame from the list's tables, the views' planes and the camera.
     this.frameCascades = cascades.length;
-    this.gpuCull = list.gpu ? this.meshCuller.prepare(list, [viewProj, ...cascades.map((c) => c.viewProj), ...localViews].map((m) => frustumPlanes(m)), camera.position, lodScale) : null;
+    const occlusion = this.occlusionCulling ? { viewProj, width: this.width, height: this.height } : null;
+    this.gpuCull = list.gpu ? this.meshCuller.prepare(list, [viewProj, ...cascades.map((c) => c.viewProj), ...localViews].map((m) => frustumPlanes(m)), camera.position, lodScale, occlusion) : null;
     if (this.gpuCull) {
       for (const b of this.gpuCull.tables.main) this.ensureMesh(b.mesh);
       for (const b of this.gpuCull.tables.shadow) this.ensureMesh(b.mesh);
@@ -1443,6 +1451,7 @@ export class Renderer {
       }
       // The small groups' renderers culled on the CPU, and the large groups' a few frames ago on the GPU.
       stats.culled = list.culled + Math.max(0, this.meshCuller.counts.culled);
+      stats.occluded = Math.max(0, this.meshCuller.counts.occluded);
     }
 
     const materialGroups = new Map<Material, GPUBindGroup>();
@@ -1505,6 +1514,7 @@ export class Renderer {
     const display = g.createTexture('display color', { format: this.format, sampleCount: this.sampleCount });
     this.particles.addSimulation(g);
     this.clusters.addPass(g);
+    const occluding = !!this.gpuCull?.occlusion;
     g.addRenderPass('main', (pass) => {
       pass.read(shadowMap); // through the frame bind group
       if (localShadowMap) pass.read(localShadowMap);
@@ -1516,8 +1526,25 @@ export class Renderer {
       pass.colorAttachment(hdr, { clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear' });
       if (velocity) pass.colorAttachment(velocity, { clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear' });
       pass.depthAttachment(depth, { depthClearValue: 0, depthLoadOp: 'clear' });
-      return (encoder, res) => this.drawScene(encoder, list, materialGroups, skyMode, antialiasing, res.target!);
+      return (encoder, res) => this.drawScene(encoder, list, materialGroups, skyMode, antialiasing, res.target!, occluding ? 'early' : 'all');
     });
+    // Occlusion culling: the depth pyramid of what the early pass drew, the late cull against it, and the late pass
+    // (what it found visible, then the sky and everything blended, which need every opaque surface in place).
+    if (occluding) {
+      this.meshCuller.addOcclusionPasses(g, depth, mainSamples > 1);
+      g.addRenderPass('main late', (pass) => {
+        pass.read(shadowMap);
+        if (localShadowMap) pass.read(localShadowMap);
+        if (environment) {
+          pass.read(environment.specular);
+          pass.read(environment.irradiance);
+        }
+        pass.colorAttachment(hdr, { loadOp: 'load' });
+        if (velocity) pass.colorAttachment(velocity, { loadOp: 'load' });
+        pass.depthAttachment(depth, { depthLoadOp: 'load' });
+        return (encoder, res) => this.drawScene(encoder, list, materialGroups, skyMode, antialiasing, res.target!, 'late');
+      });
+    }
     // The image the post passes read: the HDR target, or with TAA this frame's history (the resolve's output).
     let sceneColor = hdr;
     if (taa && velocity) {
@@ -1934,6 +1961,7 @@ export class Renderer {
     skyMode: SkyMode,
     antialiasing: Antialiasing,
     target: RenderTarget,
+    phase: 'all' | 'early' | 'late' = 'all',
   ): void {
     const stats = this.stats;
     pass.setBindGroup(0, this.frameBindGroup);
@@ -1956,8 +1984,9 @@ export class Renderer {
       stats.instances += b.count;
       stats.triangles += b.mesh.triangleCount * b.count;
     };
-    for (const b of list.main) draw(b);
+    if (phase !== 'late') for (const b of list.main) draw(b);
     // Opaque renderers culled on the GPU: each batch drawn indirectly from its region (counts arrive a few frames late).
+    // With occlusion culling the early pass draws what was seen last frame, the late pass what the depth pyramid let through.
     const gpu = this.gpuCull;
     if (gpu) {
       pass.setBindGroup(2, this.gpuObjectBindGroup!);
@@ -1973,16 +2002,23 @@ export class Renderer {
         pass.setVertexBuffer(0, mesh.vertexBuffer);
         if (key.skinned) pass.setVertexBuffer(1, mesh.skinBuffer);
         pass.setIndexBuffer(mesh.indexBuffer, 'uint32');
-        pass.drawIndexedIndirect(gpu.args, gpu.mainArgs(i));
+        pass.drawIndexedIndirect(gpu.args, phase === 'late' ? gpu.lateArgs(i) : gpu.mainArgs(i));
         stats.drawCalls++;
       });
-      const counts = this.meshCuller.counts;
-      stats.instances += Math.max(0, counts.instances);
-      stats.triangles += Math.max(0, counts.triangles);
+      if (phase !== 'late') {
+        const counts = this.meshCuller.counts;
+        stats.instances += Math.max(0, counts.instances);
+        stats.triangles += Math.max(0, counts.triangles);
+      }
       if (list.mainInstances > 0) pass.setBindGroup(2, this.objectBindGroup!);
     }
+    // The early pass ends with the opaque surfaces: the depth pyramid is built from them.
+    if (phase === 'early') {
+      for (const f of this.foliageDraws) this.drawFoliage(pass, f, 0, 'main', 2, materialGroups, target);
+      return;
+    }
     // Foliage, culled on the GPU (its view 0), then the scene's own objects again for what follows.
-    if (this.foliageDraws.length) {
+    if (phase === 'all' && this.foliageDraws.length) {
       for (const f of this.foliageDraws) this.drawFoliage(pass, f, 0, 'main', 2, materialGroups, target);
       if (list.mainInstances > 0) pass.setBindGroup(2, this.objectBindGroup!);
       currentPipeline = null;

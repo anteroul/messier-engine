@@ -182,6 +182,20 @@ CPU 1.60 → 1.55 ms, 548 fps either way. The render test compares both paths sl
 LOD included) and pixel for pixel. Building it also fixed a CPU bug: a slot handed to a new renderer kept the previous
 one's level-of-detail state.
 
+**Sub-step 4 (done): occlusion culling, two-phase.** Built differently from the design above: no reprojection of last
+frame's pyramid. Each slot keeps whether it was seen last frame; the early main pass draws those (and every CPU batch),
+the `depth pyramid` pass reduces this frame's depth so far (mip 0 the farthest MSAA sample), and `mesh cull late`
+tests every entry in view against it, draws late what wasn't drawn early and isn't hidden, and records what it saw.
+The late pass then draws them and everything that needs all opaque surfaces (sky, blended, particles). Nothing is
+ever drawn a frame late, and nothing reprojects, so a camera cut costs one frame of a stale early set instead of
+needing `resetHistory()`; what's drawn early stays drawn, so occlusion only changes the cost, never the picture. The
+frame graph learned to put a plain read declared between two writers between them (the pyramid reads the depth the
+early pass wrote, before the late pass adds to it). Shadow views stay frustum-only. The render test hides 18 of a row
+of 40 boxes behind a wall, pixel-identical to the frame without occlusion, with MSAA and with TAA. Lanternfall, two
+runs each: instances 606 → 460, triangles 34k → 30k, GPU 1.52 → 1.28 ms (main 0.65 → 0.57 + late 0.07, pyramid 0.15);
+CPU 1.63 → 1.69 ms and 528 → 500 fps, since the headless run is CPU-bound and the split adds a pass. The valley is
+open ground, so it's the gentle case: indoor scenes and towns hide far more.
+
 **Risks:** TAA and occlusion both reproject; a fast camera cut needs `resetHistory()` to also reset the pyramid.
 Skinned and morphing instances cull by their posed bounds (`SkinPalettes`, `MorphBuffers`), which must reach the GPU
 pass. Debugging GPU culling is hard, so the CPU reference comparison comes before the switch.
