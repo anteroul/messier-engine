@@ -65,3 +65,17 @@ function glbJson(bytes: Uint8Array): string {
   if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(16, true) !== 0x4e4f534a) return '';
   return new TextDecoder().decode(bytes.subarray(20, 20 + Math.min(view.getUint32(12, true), bytes.byteLength - 20)));
 }
+
+/** Files smaller than this stay in a split build's page: a request costs more than the bytes. */
+const SPLIT_MIN_BYTES = 16 * 1024;
+
+/**
+ * Whether a split build (Project.build.split) leaves an asset in a file of its own: models, images, sounds and terrain
+ * of SPLIT_MIN_BYTES or more. Prefabs and animation clips stay in the page (small, and prefabs are read when a script
+ * instantiates one, without waiting).
+ */
+export function streamsSeparately(asset: Asset): boolean {
+  const name = asset.files[0]?.name.toLowerCase() ?? '';
+  if (isPrefabFile(name) || name.endsWith('.anim')) return false;
+  return asset.files.reduce((n, f) => n + f.bytes.byteLength, 0) >= SPLIT_MIN_BYTES;
+}

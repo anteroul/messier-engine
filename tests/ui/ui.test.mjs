@@ -2660,6 +2660,48 @@ if (entries['index.html']) {
     check('a game built without physics plays from file:// (compressed project, no Rapier)', built.status === 0 && /without physics/.test(built.stdout) && run.playing && run.draws > 0 && liteErrors.length === 0,
       JSON.stringify({ out: built.stdout.trim() || built.stderr.trim(), run, liteErrors }));
     await litePage.close();
+
+    // A split build (--split): served over HTTP it fetches its asset files as its scenes need them; opened from the
+    // disk, it says it must be served.
+    const splitDir = `${OUT}/game-split`;
+    rmSync(splitDir, { recursive: true, force: true });
+    const splitBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/examples/MaterialLab`, '--split', '--out', `${splitDir}/index.html`], { cwd: repo, encoding: 'utf8' });
+    const { createServer } = await import('node:http');
+    const server = createServer((req, res) => {
+      const path = join(splitDir, decodeURIComponent((req.url ?? '/').split('?')[0]).replace(/^\/$/, '/index.html'));
+      if (!path.startsWith(splitDir) || !existsSync(path)) {
+        // The browser asks for a favicon too: nothing to see there, and no console error.
+        res.writeHead(req.url === '/favicon.ico' ? 204 : 404).end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': path.endsWith('.html') ? 'text/html' : 'application/octet-stream' }).end(readFileSync(path));
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const port = server.address().port;
+    const splitPage = await browser.newPage();
+    const splitErrors = [];
+    const fetched = [];
+    splitPage.on('request', (r) => r.url().includes('/data/') && fetched.push(r.url().split('/data/')[1]));
+    splitPage.on('console', (m) => {
+      if (m.type() === 'error' || m.type() === 'warning') splitErrors.push(`${m.type()}: ${m.text()}`);
+    });
+    splitPage.on('pageerror', (e) => splitErrors.push(`pageerror: ${e.message}`));
+    await splitPage.goto(`http://127.0.0.1:${port}/`);
+    await splitPage.waitForFunction(() => window.engine?.playing && window.engine.renderer.stats.drawCalls > 0, { timeout: 15000 }).catch(() => {});
+    await sleep(800);
+    const splitRun = await splitPage.evaluate(() => ({ playing: window.engine?.playing, draws: window.engine?.renderer.stats.drawCalls, scene: window.sceneManager?.activeSceneName }));
+    await splitPage.screenshot({ path: `${OUT}/ui-game-split.png` });
+    check('a split build served over HTTP fetches its asset files and plays', splitBuilt.status === 0 && fetched.length > 0 && splitRun.playing && splitRun.draws > 0 && splitErrors.length === 0,
+      JSON.stringify({ out: splitBuilt.stdout.trim(), fetched, splitRun, splitErrors }));
+    await splitPage.close();
+    server.close();
+    const diskPage = await browser.newPage();
+    diskPage.on('console', () => {});
+    await diskPage.goto(`file://${splitDir}/index.html`);
+    await diskPage.waitForFunction(() => !document.getElementById('error')?.hidden, { timeout: 15000 }).catch(() => {});
+    const diskError = await diskPage.evaluate(() => document.getElementById('error')?.textContent ?? '');
+    check('…and opened from the disk, it says to serve it from a web server', /web server|HTTP/.test(diskError), diskError);
+    await diskPage.close();
   }
   // A game with a KTX2 texture (tests/fixtures/ktx2-project): the transcoder comes inline, and the texture is
   // uploaded compressed (BC7, ASTC or ETC2, whichever the GPU takes; RGBA without any).

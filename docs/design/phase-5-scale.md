@@ -264,6 +264,12 @@ save 22 and 16 kB). *Always* keeps everything compressed for the GPU memory.
   with a per-asset override in the asset's `.meta` (normal maps and UI images often stay uncompressed). The encoder
   runs in the editor and the CLI, never in games.
 
+**Streaming builds (done):** `build.split` keeps the large assets (16 KB or more; not prefabs or clips) as
+`data/<n>-<name>` files beside the page; `Project.decode` marks them `Asset.pending` and `ProjectResources.load()`
+fetches each when a scene's `prepare()` first needs it (prefabs' dependencies load with the first scene, as before),
+so a game starts on its first scene's files. The page then needs HTTP: opened from the disk, the player shows why.
+Single-file builds stay the default, since they open anywhere.
+
 **Streaming builds (optional in this phase):** today a built game is one `index.html` with the project inline. Split
 it so the first scene's assets load first and the rest are fetched per scene. This touches `src/gamePage.ts`,
 `src/player.ts`, `sceneManager.ts` and the zip writer.

@@ -1,4 +1,4 @@
-import { assetsUseKTX2, basisFactory, projectUsesPhysics, type Project, type ProjectScene } from '../engine';
+import { assetsUseKTX2, basisFactory, projectUsesPhysics, streamsSeparately, type Project, type ProjectScene } from '../engine';
 import { compressTextures, createBasisEncoder, type TextureEncoder } from '../textureCompression';
 import type { Editor } from './editor';
 import { compressProject, gameHTML, gameTitle, hasCamera, type BasisFiles } from '../gamePage';
@@ -18,6 +18,7 @@ export class BuildDialog {
   private readonly physicsSelect: HTMLSelectElement;
   private readonly physicsHint: HTMLSpanElement;
   private readonly compressSelect: HTMLSelectElement;
+  private readonly splitSelect: HTMLSelectElement;
   private readonly buildButton: HTMLButtonElement;
   private readonly status: HTMLElement;
   private dragged: string | null = null;
@@ -123,7 +124,28 @@ export class BuildDialog {
     this.buildButton.title = 'Download the game as a .zip';
     footer.append(this.status, button('Close', 'btn', () => this.close()), this.buildButton);
 
-    card.append(header, listTitle, this.list, hint, titleRow, physicsRow, compressRow, footer);
+    // Assets: in the page (opens from the disk), or files beside it loaded per scene (needs a web server).
+    const splitRow = el('label', 'build-field');
+    const splitLabel = el('span');
+    splitLabel.textContent = 'Assets';
+    this.splitSelect = el('select', 'build-split');
+    for (const [value, text] of [['inline', 'In the page'], ['split', 'Separate files']]) {
+      const o = el('option');
+      o.value = value;
+      o.textContent = text;
+      this.splitSelect.append(o);
+    }
+    this.splitSelect.addEventListener('change', () => {
+      const p = this.project;
+      if (this.splitSelect.value === 'split') p.build.split = true;
+      else delete p.build.split;
+      this.editor.project.markChanged();
+    });
+    const splitHint = el('span', 'build-physics-hint');
+    splitHint.textContent = 'Separate files load per scene (faster start on a web host), but the game must then be served over HTTP';
+    splitRow.append(splitLabel, this.splitSelect, splitHint);
+
+    card.append(header, listTitle, this.list, hint, titleRow, physicsRow, compressRow, splitRow, footer);
     this.root.append(card);
   }
 
@@ -154,6 +176,7 @@ export class BuildDialog {
     this.titleInput.placeholder = p.name;
     this.physicsSelect.value = p.build.physics ?? 'auto';
     this.compressSelect.value = p.build.compressTextures === 'always' ? 'always' : p.build.compressTextures ? 'smaller' : 'off';
+    this.splitSelect.value = p.build.split ? 'split' : 'inline';
     this.physicsHint.textContent = projectUsesPhysics(p) ? 'included' : 'left out (4.4 MB smaller): nothing uses it';
     const entries = p.buildList();
     let index = 0;
@@ -274,8 +297,10 @@ export class BuildDialog {
         const failed = report.skipped.filter((x) => x.warn);
         if (failed.length) warnings.push(`textures left uncompressed: ${failed.map((x) => `${x.name} (${x.reason})`).join(', ')}`);
       }
-      const html = gameHTML(title, runtime, await compressProject(subset.encode()), assetsUseKTX2(subset.assets) ? await basisFiles() : undefined);
-      const zip = await createZip([{ name: 'index.html', data: html }]);
+      const packed = subset.encodeSplit(project.build.split ? streamsSeparately : () => false);
+      const html = gameHTML(title, runtime, await compressProject(packed.project), assetsUseKTX2(subset.assets) ? await basisFiles() : undefined);
+      const zip = await createZip([{ name: 'index.html', data: html }, ...packed.files.map((f) => ({ name: f.path, data: f.bytes }))]);
+      if (packed.files.length) compressed += `, ${packed.files.length} asset file${packed.files.length > 1 ? 's' : ''} beside the page`;
       const file = `${fileSafe(title)}.zip`;
       download(zip, file, 'application/zip');
 

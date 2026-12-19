@@ -3,7 +3,7 @@
 // messier-player-lite.js for a game without physics).
 import type { Project } from '../engine/project';
 import type { ScriptLibrary } from '../engine/scripting';
-import { assetsUseKTX2, projectUsesPhysics } from '../engine/buildInfo';
+import { assetsUseKTX2, projectUsesPhysics, streamsSeparately } from '../engine/buildInfo';
 import { compressProject, gameHTML, gameTitle, hasCamera, type BasisFiles } from '../gamePage';
 import { compressTextures, type CompressionReport, type TextureEncoder } from '../textureCompression';
 import { createZip } from '../zip';
@@ -18,6 +18,8 @@ export interface BuiltGame {
   physics: boolean;
   /** What Compress textures did, when it's on. */
   compression?: CompressionReport;
+  /** A split build's files next to index.html (`data/…`); empty otherwise. */
+  files: { name: string; data: Uint8Array<ArrayBuffer> }[];
   /** What may be wrong with the game: scripts that don't compile, scenes without a camera. */
   warnings: string[];
 }
@@ -36,7 +38,9 @@ export async function buildGame(
   const subset = project.subset(scenes);
   const mode = project.build.compressTextures === 'always' ? 'always' : 'smaller';
   const compression = project.build.compressTextures ? await compressTextures(subset, subset.scenes, await encoder(), undefined, mode) : undefined;
-  const html = gameHTML(title, await runtime(physics), await compressProject(subset.encode()), assetsUseKTX2(subset.assets) ? await basis() : undefined);
+  const packed = subset.encodeSplit(project.build.split ? streamsSeparately : () => false);
+  const html = gameHTML(title, await runtime(physics), await compressProject(packed.project), assetsUseKTX2(subset.assets) ? await basis() : undefined);
+  const files = packed.files.map((f) => ({ name: f.path, data: f.bytes }));
   const warnings: string[] = [];
   const broken = scripts.scripts.filter((s) => s.compileError);
   if (broken.length) warnings.push(`${broken.map((s) => `${s.name}.ts`).join(', ')} ${broken.length > 1 ? "don't" : "doesn't"} compile`);
@@ -44,12 +48,12 @@ export async function buildGame(
   if (noCamera.length) warnings.push(`${noCamera.join(', ')} ${noCamera.length > 1 ? 'have' : 'has'} no camera`);
   const failed = compression?.skipped.filter((s) => s.warn) ?? [];
   if (failed.length) warnings.push(`textures left uncompressed: ${failed.map((s) => `${s.name} (${s.reason})`).join(', ')}`);
-  return { title, scenes: scenes.map((s) => s.name), html, physics, ...(compression ? { compression } : {}), warnings };
+  return { title, scenes: scenes.map((s) => s.name), html, physics, files, ...(compression ? { compression } : {}), warnings };
 }
 
 /** The game as a .zip holding index.html, as the editor downloads it. */
 export function zipGame(game: BuiltGame): Promise<Uint8Array<ArrayBuffer>> {
-  return createZip([{ name: 'index.html', data: game.html }]);
+  return createZip([{ name: 'index.html', data: game.html }, ...game.files]);
 }
 
 /** A file name for the game's title. */
