@@ -31,7 +31,7 @@ Every step is measured the same way, so the order can change if the numbers say 
 | 2 | GPU-driven and occlusion culling | Removes `DrawList.build`'s CPU cost; terrain and foliage need it |
 | 3 | LOD and compressed assets | Triangles and download size; LOD selection fits into step 2's culling pass |
 | 4 | Terrain and foliage | Builds on steps 2 and 3 |
-| between | Fog (done), HDR skies (proposed) | Small, independent; Lanternfall's open questions ask for both |
+| between | Fog, HDR skies (both done) | Small, independent; Lanternfall's open questions ask for both |
 
 ## 0. Baseline
 
@@ -301,7 +301,7 @@ back. Still to do: LOD chains from a simplifier (step 3), and the terrain itself
 
 ## Proposed additions
 
-Not on the roadmap yet. Both are listed there as `[?]` until decided.
+Both are done; they were proposed by Lanternfall's open questions.
 
 **Fog (done):** exponential distance and height fog, `scene.fog` (saved in `settings.fog` when set): density, color,
 start, height falloff above a base height, and how much covers the sky. Built differently from the first plan: each
@@ -310,6 +310,8 @@ depth buffer, because blended meshes, particles and foliage don't write depth an
 them. `Fog.amount()` is the closed form on the CPU, matched pixel for pixel in `tests/render`. Lanternfall's valley got
 night mist; it costs about 0.02–0.05 ms of GPU and nothing on the CPU.
 
-**HDR skies:** a `.hdr` (RGBE) loader to `rgba16float` equirect textures. The environment capture
-(`environment.ts`) already works in HDR; only the panorama is 8-bit today, which the wiki lists as a limitation. This
-lets a bright moon or sun in a panorama light the scene properly.
+**HDR skies (done):** `.hdr` (Radiance RGBE) panoramas are image assets; `loaders/hdr.ts` decodes them (flat and
+run-length scanlines) into `Texture.hdr`, which the renderer uploads as an `rgba16float` texture with averaged mips. The
+sky pass and the environment capture needed no change: they already read the panorama as linear floats. Lanternfall's
+night is a generated 2048 × 1024 panorama (430 KB run-length encoded): the old gradient, stars, and a moon of radiance
+about 26 with a halo, where the moon light comes from. It costs nothing on the GPU per frame.

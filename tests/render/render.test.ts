@@ -2446,6 +2446,40 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   cam.far = 400;
   const frame = async () => {
     const stats = { ...renderer.render(s, cam, { time: 0 }) };
+// ---- HDR skies: a .hdr panorama keeps radiance above 1, so a sky of 2 lights a matte floor four times as much as one
+// of 0.5 (an 8-bit image tops out at 1), and a moon of 40 stays a bright disc. A low exposure keeps them all short of
+// the tone curve's shoulder.
+{
+  const { Material, Texture, createPlane, decodeHDR, encodeHDR } = engine;
+  const device = renderer.device;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const panorama = (level: number) => {
+    const w = 64, h = 32, data = new Float32Array(w * h * 4);
+    for (let i = 0; i < w * h; i++) data.set([level, level, level, 1], i * 4);
+    // The moon toward (0, 0.5, −1): u = 0.5, v = acos(0.447) / π.
+    for (let y = 10; y <= 12; y++) for (let x = 31; x <= 33; x++) data.set([40, 40, 38, 1], (y * w + x) * 4);
+    // Through the file format, as an imported panorama would come.
+    const img = decodeHDR(encodeHDR({ width: w, height: h, data }));
+    const t = new Texture({ width: w, height: h } as ImageBitmap, `sky ${level}`);
+    t.hdr = img;
+    return t;
+  };
+  const s = new Scene();
+  s.ambientIntensity = 0;
+  s.exposure = 0.15;
+  Object.assign(s.sky, { mode: 'image', intensity: 1, lighting: 1, rotation: 0 });
+  const floor = s.add(new GameObject('Floor'));
+  floor.mesh = createPlane(40);
+  floor.material = new Material('Matte', { baseColor: [0.5, 0.5, 0.5, 1], roughness: 1 });
+  s.updateMatrices();
+  const cam = new Camera();
+  cam.position = [0, 2, 5];
+  cam.target = [0, 1.5, -10];
+  cam.aspect = W / H;
+  cam.fovDeg = 80;
+  cam.far = 1000;
+  const frame = async () => {
+    renderer.render(s, cam, { time: 0 });
     const buf = device.createBuffer({ size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const e = device.createCommandEncoder();
     e.copyTextureToBuffer({ texture: current! }, { buffer: buf, bytesPerRow: bpr }, [W, H]);
@@ -2469,6 +2503,30 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   check('levels of detail: a field of spheres draws far fewer triangles, without errors', !err && lod.stats.triangles < full.stats.triangles * 0.5,
     err?.message ?? `${full.stats.triangles} → ${lod.stats.triangles} triangles, ${full.stats.drawCalls} → ${lod.stats.drawCalls} draws`);
   check('…and looks nearly the same', differing < W * H * 0.01, `${differing} pixels differ`);
+    return px;
+  };
+  const bgra = (fakeContext as any).format === 'bgra8unorm';
+  const at = (px: Uint8Array, p: [number, number, number]) => {
+    const [x, y] = cam.worldToScreen(p, W, H)!;
+    const o = Math.round(y) * bpr + Math.round(x) * 4;
+    return [px[o + (bgra ? 2 : 0)], px[o + 1], px[o + (bgra ? 0 : 2)]];
+  };
+  const ground: [number, number, number] = [0, 0, -2];
+  const sky: [number, number, number] = [-100, 30, -100];
+  const moon: [number, number, number] = [0, 2 + 50 * 0.447, 5 - 50 * 0.894];
+  device.pushErrorScope('validation');
+  s.sky.texture = panorama(0.5);
+  const dim = await frame();
+  s.sky.texture = panorama(2);
+  const bright = await frame();
+  const err = await device.popErrorScope();
+  const sum = (c: number[]) => c.reduce((a, b) => a + b);
+  // Exposure and ACES are applied to both, so compare the floor's display values loosely: four times the light is well
+  // past "a little brighter".
+  check('an .hdr sky lights by its real radiance: a sky of 2 lights the floor far more than one of 0.5', !err && sum(at(bright, ground)) > sum(at(dim, ground)) * 1.6,
+    err?.message ?? JSON.stringify({ dim: at(dim, ground), bright: at(bright, ground) }));
+  check('…and shows brighter than an 8-bit sky\'s white could be lit at intensity 1', sum(at(bright, sky)) > sum(at(dim, sky)) * 1.4, JSON.stringify({ dim: at(dim, sky), bright: at(bright, sky) }));
+  check('…with the moon a bright disc in it', Math.min(...at(bright, moon)) > 230, JSON.stringify(at(bright, moon)));
 }
 
 await new Promise((r) => setTimeout(r, 100));

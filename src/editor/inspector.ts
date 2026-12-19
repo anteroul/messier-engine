@@ -554,7 +554,7 @@ export class InspectorPanel {
       s.body.append(el('p', { class: 'hint', text: 'The sun sits opposite the shadow-casting (or first) directional light, in its color. Rotate the light to move it.' }));
     } else {
       const name = el('span', { class: 'tex-name sky-image-name', text: sky.texture?.name ?? 'none' });
-      const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+      const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,.hdr', hidden: true });
       input.addEventListener('change', async () => {
         const file = input.files?.[0];
         input.value = '';
@@ -675,7 +675,7 @@ export class InspectorPanel {
 
       // Each texture slot: Load… imports an image as a project asset (so the scene saves with it); setTexture rebuilds the panel.
       const texRow = (label: string, slot: TextureSlot) => {
-        const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+        const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,.hdr', hidden: true });
         input.addEventListener('change', async () => {
           const file = input.files?.[0];
           if (!file) return;
@@ -1064,7 +1064,7 @@ export class InspectorPanel {
     const ed = this.editor;
     const current = (holder as Record<string, Texture | null>)[key] ?? null;
     const set = (t: Texture | null) => ed.setImageField(obj, holder, key, t, tint);
-    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,.hdr', hidden: true });
     input.addEventListener('change', async () => {
       const file = input.files?.[0];
       if (!file) return;
@@ -1761,7 +1761,7 @@ export class InspectorPanel {
     sub('Look');
     const stretch = numberRow('Stretch', () => ps.stretch, this.undoable(ps, PARTICLE_FIELDS, 'particles stretch', (v) => (ps.stretch = v)), { step: 0.01, min: 0 });
     stretch.row.title = 'Stretches particles along their motion by this many seconds of travel (sparks, rain); 0 keeps them round';
-    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,.hdr', hidden: true });
     input.addEventListener('change', async () => {
       const file = input.files?.[0];
       if (!file) return;
@@ -1871,7 +1871,7 @@ export class InspectorPanel {
         button('🖌', () => ed.setTerrainPaint(painting === i ? null : t, i), painting === i ? 'btn btn-small active' : 'btn btn-small'),
         button('✕', () => layersChanged('Remove terrain layer', () => (t.layers = t.layers.filter((l) => l !== layer))), 'btn btn-small'),
       );
-      const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+      const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,.hdr', hidden: true });
       input.addEventListener('change', async () => {
         const file = input.files?.[0];
         if (!file) return;

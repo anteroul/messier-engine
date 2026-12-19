@@ -201,7 +201,11 @@ Engine.step(dt)                         src/engine/engine.ts
   matching each sample's solid angle) and a 32² irradiance cube (cosine-weighted average radiance); the 64² BRDF
   table (scale and bias to F0) is made once. `cube.wgsl` maps cube texels to directions in WebGPU's face order, and
   `tests/render` checks it against what's sampled. `SPECULAR_LEVELS` is mirrored by hand in `mesh.wgsl`. Image skies
-  are equirectangular `rgba8unorm-srgb` textures; the capture reads the mip with about one texel per cube texel. The
+  are equirectangular `rgba8unorm-srgb` textures, or for `.hdr` (Radiance RGBE) panoramas `rgba16float` ones:
+  `loaders/hdr.ts` decodes them (flat and run-length scanlines; `encodeHDR()` writes them) into `Texture.hdr`, linear
+  floats the renderer uploads as half floats with averaged mips (`ensureHdrTexture()`, one GPU texture for both `gpu`
+  and `gpuLinear`), and `Texture.source` is then only a tone-mapped preview for thumbnails (a bare size under Node).
+  The capture reads the mip with about one texel per cube texel. The
   gradient's sun follows the shadow-casting (or first) directional light; the capture leaves its disc out
   (`skyRadiance(d, level, 0)`), since lit surfaces already get the light's specular highlight. Saved in `settings.sky`, with `texture` as an image
   asset ref; `sceneAssetIds()` (not `collectAssetIds()`) counts it.

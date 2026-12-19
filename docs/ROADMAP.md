@@ -66,7 +66,7 @@ benchmark, whose greybox and baseline come first.
 - [ ] LOD + compressed assets (KTX2 / meshopt)
 - [ ] Terrain + foliage
 - [x] Fog (distance and height)
-- [?] HDR skies (`.hdr` panoramas): proposed addition
+- [x] HDR skies (`.hdr` panoramas)
 
 ## Phase 6: Platform
 

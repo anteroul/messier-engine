@@ -25,6 +25,9 @@ Add a line under **Unreleased** with every user-visible change.
 - Levels of detail: a mesh's **Level of detail** checkbox (or `update_object`'s `lod`) draws simplified copies of it
   as it gets small on screen, built automatically, with shadows one level coarser still. A field of spheres drops
   from 706,000 to 134,000 triangles and looks the same.
+- HDR skies: `.hdr` (Radiance) panoramas import like other images and keep their full brightness, so a sun or moon
+  in the image glows and lights the scene as bright as it really is. Lanternfall's night sky is one, with a bright moon
+  and stars.
 - Fog: the scene's new **Fog** section (and `set_scene_settings`' `fog`) fades surfaces into a color with distance,
   optionally lying low with a height falloff; meshes, terrain, foliage, particles and gradient or image skies all fade
   by their own distance. Lanternfall's valley has night mist.

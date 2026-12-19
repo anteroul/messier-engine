@@ -118,7 +118,8 @@ function uploadTextures(r: Renderer, scene: Scene): number {
   if (scene.sky.texture) slots.set(scene.sky.texture, 'sky');
   let placeholders = 0;
   for (const [tex, slot] of slots) {
-    if (tex.gpu && tex.gpuLinear) continue;
+    // HDR images (.hdr panoramas) have their pixels already: the renderer uploads them itself.
+    if ((tex.gpu && tex.gpuLinear) || tex.hdr) continue;
     const pixels = (tex.source as unknown as Partial<DecodedBitmap>).pixels ?? null;
     if (!pixels) placeholders++;
     const image: RGBAImage = pixels ?? { width: 1, height: 1, data: new Uint8Array(slot === 'normalTexture' ? [128, 128, 255, 255] : [255, 255, 255, 255]) };
