@@ -25,8 +25,10 @@ Add a line under **Unreleased** with every user-visible change.
 - Compress textures: Build Settings' new option (and `messier build --compress-textures`) turns the project's PNG and
   JPEG textures into KTX2 in the game, those inside `.glb` models included, each encoded for its use (base colors
   small; emissive, normal and data maps sharper, data linear; UI images left alone); an image's or model's
-  **Compress in builds** (its asset menu) opts it out. It saves GPU memory; downloads only shrink for large textures,
-  since the game also carries the transcoder (about 1 MB).
+  **Compress in builds** (its asset menu) opts it out. *When smaller* (the default; `--compress-textures`) keeps only
+  what makes the game smaller: an image whose KTX2 would grow stays, and nothing is compressed unless the savings repay
+  the transcoder the game then carries (about 1.1 MB). *Always* (`--compress-textures-always`) keeps every texture
+  compressed for the GPU memory.
 - KTX2 textures: `.ktx2` images (Basis Universal) import like PNGs, and glTF models using `KHR_texture_basisu` load;
   they stay compressed on the GPU (BC7, ASTC or ETC2, whichever it takes), four times smaller than plain textures.
   Games that use them carry the transcoder (about 1 MB); others don't.

@@ -70,10 +70,11 @@ export interface BuildSettings {
    */
   physics?: 'always';
   /**
-   * Builds turn the project's PNG and JPEG textures into KTX2 (src/textureCompression.ts): smaller downloads, and
-   * compressed on the GPU. Saved only when on.
+   * Builds turn the project's PNG and JPEG textures into KTX2 (src/textureCompression.ts), compressed on the GPU: `true`
+   * only when that makes the game smaller (images that would grow stay, and nothing is kept if the savings don't repay
+   * the transcoder), `'always'` for the GPU memory whatever the download. Saved only when set.
    */
-  compressTextures?: true;
+  compressTextures?: true | 'always';
 }
 
 interface AssetEntry {
@@ -327,7 +328,7 @@ export class Project {
     if (isObject(json.build)) {
       if (typeof json.build.title === 'string') p.build.title = json.build.title;
       if (json.build.physics === 'always') p.build.physics = 'always';
-      if (json.build.compressTextures === true) p.build.compressTextures = true;
+      if (json.build.compressTextures === true || json.build.compressTextures === 'always') p.build.compressTextures = json.build.compressTextures;
       for (const e of Array.isArray(json.build.scenes) ? json.build.scenes : []) {
         if (isObject(e) && typeof e.id === 'string') p.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
       }

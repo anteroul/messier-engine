@@ -546,7 +546,10 @@ Engine.step(dt)                         src/engine/engine.ts
   alone), and Basis Universal's encoder (`public/basis/basis_encoder.*`,
   loaded only by the editor's Build dialog and `messier`, never in games) replaces PNG and JPEG files with `.ktx2`
   ones under the same asset ids (the subset's list only: the editor's assets aren't touched). An image asset's
-  `compress: false` (its `.meta`, the asset panel's **Compress in builds**; a model's too) opts it out. On disk a project is a **folder** (`projectFolder.ts`): `project.json`, `scenes/<Name>.messier`
+  `compress: false` (its `.meta`, the asset panel's **Compress in builds**; a model's too) opts it out. With
+  `compressTextures: true` (*When smaller*) an image whose KTX2 would grow stays, and nothing is kept unless the savings
+  pass `TRANSCODER_BYTES` (what the transcoder adds to the page; free when the project has KTX2 already), so the game
+  never comes out bigger; `'always'` keeps every KTX2 for the GPU memory. On disk a project is a **folder** (`projectFolder.ts`): `project.json`, `scenes/<Name>.messier`
   (one `SceneData` each), `scripts/<Name>.ts` and `assets/**`, where every file has a `<file>.meta` holding its id.
   In memory it's the same `Project`: a scene's id is its path, an asset's id is its meta id (and `Asset.path` its
   place under `assets/`), so refs and builds don't know about folders. Engine code reaches the folder only through

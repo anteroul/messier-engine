@@ -2297,21 +2297,28 @@ await page.keyboard.press('Escape');
 check('Esc closes build settings', await page.$eval('#build-dialog', (e) => e.hidden));
 await page.click('.btn[data-action="build-settings"]');
 check('the toolbar Build button opens build settings', await page.$eval('#build-dialog', (e) => !e.hidden));
-// Compress textures: the editor loads the encoder and the project's images (the sky dropped above) become KTX2, so the
-// game carries the transcoder.
-await page.click('.build-compress');
-const compressOn = await state(() => window.editor.project.project.build.compressTextures === true);
-await state(() => (window.__downloads = []));
-await page.click('.build-run');
-await page.waitForFunction(() => window.__downloads.length > 0, { timeout: 60000 }).catch(() => {});
-const compressedBuild = await state(async () => {
-  const dl = window.__downloads[0];
-  return dl ? { status: document.querySelector('.build-status')?.textContent ?? '', bytes: Array.from(new Uint8Array(await (await fetch(dl.href)).arrayBuffer())) } : null;
-});
-const compressedHtml = compressedBuild ? unzip(Buffer.from(compressedBuild.bytes))['index.html']?.toString() ?? '' : '';
-check('Compress textures: the editor compresses the project\'s images, and the game carries the transcoder', compressOn && /compressed/.test(compressedBuild?.status ?? '') && compressedHtml.includes('id="messier-basis"'),
-  compressedBuild?.status);
-await page.click('.build-compress');
+// Compress textures. When smaller: the demo's images (the sky dropped above) are too small to repay the transcoder, so
+// the game keeps them and carries no transcoder. Always: the editor loads the encoder, they become KTX2 and the game
+// carries the transcoder.
+const editorBuild = async () => {
+  await state(() => (window.__downloads = []));
+  await page.click('.build-run');
+  await page.waitForFunction(() => window.__downloads.length > 0, { timeout: 60000 }).catch(() => {});
+  const b = await state(async () => {
+    const dl = window.__downloads[0];
+    return dl ? { status: document.querySelector('.build-status')?.textContent ?? '', bytes: Array.from(new Uint8Array(await (await fetch(dl.href)).arrayBuffer())) } : null;
+  });
+  return { status: b?.status ?? '', html: b ? unzip(Buffer.from(b.bytes))['index.html']?.toString() ?? '' : '' };
+};
+await page.select('.build-compress', 'smaller');
+const smaller = await editorBuild();
+check('Compress textures, when smaller: too little to gain, so the images and the game stay as they are', await state(() => window.editor.project.project.build.compressTextures === true) &&
+  /left as they are/.test(smaller.status) && !smaller.html.includes('id="messier-basis"'), smaller.status);
+await page.select('.build-compress', 'always');
+const always = await editorBuild();
+check('Compress textures, always: the editor compresses the project\'s images, and the game carries the transcoder', await state(() => window.editor.project.project.build.compressTextures === 'always') &&
+  /compressed/.test(always.status) && always.html.includes('id="messier-basis"'), always.status);
+await page.select('.build-compress', 'off');
 check('…and turns off again', await state(() => window.editor.project.project.build.compressTextures === undefined));
 await page.keyboard.press('Escape');
 check('build settings are saved with the project', (await state(() => window.editor.project.project.manifest().build.scenes.map((s) => s.enabled).join())) === 'true,true,true,true,true,true,false');
@@ -2660,7 +2667,7 @@ if (entries['index.html']) {
   // A game built with Compress textures (tests/fixtures/texture-project): its color and normal maps arrive as KTX2 and
   // are uploaded compressed (the normal map linear), the HUD badge stays a PNG.
   mkdirSync(`${OUT}/game-compressed`, { recursive: true });
-  const cBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/tests/fixtures/texture-project`, '--compress-textures', '--out', `${OUT}/game-compressed/index.html`], { cwd: repo, encoding: 'utf8' });
+  const cBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/tests/fixtures/texture-project`, '--compress-textures-always', '--out', `${OUT}/game-compressed/index.html`], { cwd: repo, encoding: 'utf8' });
   const cPage = await browser.newPage();
   const cErrors = [];
   cPage.on('console', (m) => {
@@ -2683,7 +2690,7 @@ if (entries['index.html']) {
   await cPage.close();
   // The Material Lab with Compress textures: its model's textures (inside material-lab.glb) compressed too.
   if (existsSync(`${repo}/examples/MaterialLab/project.json`)) {
-    const mBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/examples/MaterialLab`, '--compress-textures', '--out', `${OUT}/game-lab-compressed/index.html`], { cwd: repo, encoding: 'utf8' });
+    const mBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/examples/MaterialLab`, '--compress-textures-always', '--out', `${OUT}/game-lab-compressed/index.html`], { cwd: repo, encoding: 'utf8' });
     const mPage = await browser.newPage();
     const mErrors = [];
     mPage.on('console', (m) => {
