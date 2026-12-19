@@ -5,6 +5,7 @@ import type { Project } from '../engine/project';
 import type { ScriptLibrary } from '../engine/scripting';
 import { assetsUseKTX2, projectUsesPhysics } from '../engine/buildInfo';
 import { compressProject, gameHTML, gameTitle, hasCamera, type BasisFiles } from '../gamePage';
+import { compressTextures, type CompressionReport, type TextureEncoder } from '../textureCompression';
 import { createZip } from '../zip';
 
 export interface BuiltGame {
@@ -15,6 +16,8 @@ export interface BuiltGame {
   html: string;
   /** Whether the game includes physics (Rapier); without it the page is about 4.4 MB smaller. */
   physics: boolean;
+  /** What Compress textures did, when it's on. */
+  compression?: CompressionReport;
   /** What may be wrong with the game: scripts that don't compile, scenes without a camera. */
   warnings: string[];
 }
@@ -24,19 +27,23 @@ export async function buildGame(
   scripts: ScriptLibrary,
   runtime: (physics: boolean) => Promise<string>,
   basis: () => Promise<BasisFiles>,
+  encoder: () => Promise<TextureEncoder>,
 ): Promise<BuiltGame> {
   const scenes = project.buildScenes();
   if (!scenes.length) throw new Error('The build includes no scenes (see the build settings in project.json)');
   const title = gameTitle(project);
   const physics = projectUsesPhysics(project, scenes);
   const subset = project.subset(scenes);
+  const compression = project.build.compressTextures ? await compressTextures(subset, subset.scenes, await encoder()) : undefined;
   const html = gameHTML(title, await runtime(physics), await compressProject(subset.encode()), assetsUseKTX2(subset.assets) ? await basis() : undefined);
   const warnings: string[] = [];
   const broken = scripts.scripts.filter((s) => s.compileError);
   if (broken.length) warnings.push(`${broken.map((s) => `${s.name}.ts`).join(', ')} ${broken.length > 1 ? "don't" : "doesn't"} compile`);
   const noCamera = scenes.filter((s) => !hasCamera(s.data.objects)).map((s) => s.name);
   if (noCamera.length) warnings.push(`${noCamera.join(', ')} ${noCamera.length > 1 ? 'have' : 'has'} no camera`);
-  return { title, scenes: scenes.map((s) => s.name), html, physics, warnings };
+  const failed = compression?.skipped.filter((s) => s.warn) ?? [];
+  if (failed.length) warnings.push(`textures left uncompressed: ${failed.map((s) => `${s.name} (${s.reason})`).join(', ')}`);
+  return { title, scenes: scenes.map((s) => s.name), html, physics, ...(compression ? { compression } : {}), warnings };
 }
 
 /** The game as a .zip holding index.html, as the editor downloads it. */

@@ -1,4 +1,5 @@
-import { assetsUseKTX2, projectUsesPhysics, type Project, type ProjectScene } from '../engine';
+import { assetsUseKTX2, basisFactory, projectUsesPhysics, type Project, type ProjectScene } from '../engine';
+import { compressTextures, createBasisEncoder, type TextureEncoder } from '../textureCompression';
 import type { Editor } from './editor';
 import { compressProject, gameHTML, gameTitle, hasCamera, type BasisFiles } from '../gamePage';
 import { createZip } from '../zip';
@@ -16,6 +17,7 @@ export class BuildDialog {
   private readonly titleInput: HTMLInputElement;
   private readonly physicsSelect: HTMLSelectElement;
   private readonly physicsHint: HTMLSpanElement;
+  private readonly compressCheck: HTMLInputElement;
   private readonly buildButton: HTMLButtonElement;
   private readonly status: HTMLElement;
   private dragged: string | null = null;
@@ -92,6 +94,22 @@ export class BuildDialog {
     this.physicsHint = el('span', 'build-physics-hint');
     physicsRow.append(physicsLabel, this.physicsSelect, this.physicsHint);
 
+    // Compress textures: PNG and JPEG textures become KTX2 in the game (the encoder loads only for that).
+    const compressRow = el('label', 'build-field');
+    const compressLabel = el('span');
+    compressLabel.textContent = 'Compress textures';
+    this.compressCheck = el('input', 'build-compress');
+    this.compressCheck.type = 'checkbox';
+    this.compressCheck.addEventListener('change', () => {
+      const p = this.project;
+      if (this.compressCheck.checked) p.build.compressTextures = true;
+      else delete p.build.compressTextures;
+      this.editor.project.markChanged();
+    });
+    const compressHint = el('span', 'build-physics-hint');
+    compressHint.textContent = 'KTX2: smaller downloads, compressed on the GPU (slower builds)';
+    compressRow.append(compressLabel, this.compressCheck, compressHint);
+
     const footer = el('div', 'build-footer');
     this.status = el('span', 'build-status');
     this.status.setAttribute('role', 'status');
@@ -99,7 +117,7 @@ export class BuildDialog {
     this.buildButton.title = 'Download the game as a .zip';
     footer.append(this.status, button('Close', 'btn', () => this.close()), this.buildButton);
 
-    card.append(header, listTitle, this.list, hint, titleRow, physicsRow, footer);
+    card.append(header, listTitle, this.list, hint, titleRow, physicsRow, compressRow, footer);
     this.root.append(card);
   }
 
@@ -129,6 +147,7 @@ export class BuildDialog {
     this.titleInput.value = gameTitle(p);
     this.titleInput.placeholder = p.name;
     this.physicsSelect.value = p.build.physics ?? 'auto';
+    this.compressCheck.checked = !!p.build.compressTextures;
     this.physicsHint.textContent = projectUsesPhysics(p) ? 'included' : 'left out (4.4 MB smaller): nothing uses it';
     const entries = p.buildList();
     let index = 0;
@@ -239,6 +258,15 @@ export class BuildDialog {
       const runtime = await res.text();
       const title = gameTitle(project);
       const subset = project.subset(scenes);
+      let compressed = '';
+      if (project.build.compressTextures) {
+        this.status.textContent = 'Compressing textures…';
+        const report = await compressTextures(subset, subset.scenes, await basisEncoder(), decodeImage);
+        const before = report.compressed.reduce((n, c) => n + c.before, 0), after = report.compressed.reduce((n, c) => n + c.after, 0);
+        if (report.compressed.length) compressed = `, ${report.compressed.length} texture${report.compressed.length > 1 ? 's' : ''} compressed (${kb(before)} → ${kb(after)})`;
+        const failed = report.skipped.filter((x) => x.warn);
+        if (failed.length) warnings.push(`textures left uncompressed: ${failed.map((x) => `${x.name} (${x.reason})`).join(', ')}`);
+      }
       const html = gameHTML(title, runtime, await compressProject(subset.encode()), assetsUseKTX2(subset.assets) ? await basisFiles() : undefined);
       const zip = await createZip([{ name: 'index.html', data: html }]);
       const file = `${fileSafe(title)}.zip`;
@@ -249,7 +277,7 @@ export class BuildDialog {
       if (broken.length) warnings.push(`${broken.map((s) => `${s.name}.ts`).join(', ')} ${broken.length > 1 ? 'have' : 'has'} errors`);
       if (noCamera.length) warnings.push(`${noCamera.join(', ')} ${noCamera.length > 1 ? 'have' : 'has'} no camera`);
       const size = zip.byteLength >= 1e6 ? `${(zip.byteLength / 1e6).toFixed(1)} MB` : `${Math.ceil(zip.byteLength / 1e3)} kB`;
-      this.status.textContent = `Built ${file} (${scenes.length} scene${scenes.length > 1 ? 's' : ''}, ${size}${physics ? '' : ', without physics'})`;
+      this.status.textContent = `Built ${file} (${scenes.length} scene${scenes.length > 1 ? 's' : ''}, ${size}${physics ? '' : ', without physics'}${compressed})`;
       this.editor.notify(`Built ${file}`, 'success');
       if (warnings.length) this.editor.notify(`Build warning: ${warnings.join('; ')}`, 'error');
       return true;
@@ -271,6 +299,37 @@ async function basisFiles(): Promise<BasisFiles> {
   if (!script.ok || !wasm.ok || !license.ok) throw new Error('Could not get the KTX2 transcoder for the game');
   return { script: await script.text(), wasm: new Uint8Array(await wasm.arrayBuffer()), license: await license.text() };
 }
+
+let encoderReady: Promise<TextureEncoder> | null = null;
+
+/** Basis Universal's encoder (public/basis/), fetched the first time a build compresses textures. */
+function basisEncoder(): Promise<TextureEncoder> {
+  return (encoderReady ??= (async () => {
+    const base = `${import.meta.env.BASE_URL}basis/`;
+    const [script, wasm] = await Promise.all([fetch(`${base}basis_encoder.js`), fetch(`${base}basis_encoder.wasm`)]);
+    if (!script.ok || !wasm.ok) throw new Error('Could not get the texture encoder');
+    return createBasisEncoder(basisFactory(await script.text()), new Uint8Array(await wasm.arrayBuffer()));
+  })().catch((err) => {
+    encoderReady = null;
+    throw err;
+  }));
+}
+
+/** An image the encoder can't read itself (WebP) as pixels, through the browser's decoder. */
+async function decodeImage(bytes: Uint8Array, _name: string): Promise<{ rgba: Uint8Array; width: number; height: number } | null> {
+  try {
+    const bitmap = await createImageBitmap(new Blob([bytes.slice()]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    return { rgba: new Uint8Array(data.buffer), width: bitmap.width, height: bitmap.height };
+  } catch {
+    return null; // the build reports it as left uncompressed
+  }
+}
+
+const kb = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} kB`);
 
 function fileSafe(name: string): string {
   return name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Game';

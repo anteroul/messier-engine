@@ -2297,6 +2297,22 @@ await page.keyboard.press('Escape');
 check('Esc closes build settings', await page.$eval('#build-dialog', (e) => e.hidden));
 await page.click('.btn[data-action="build-settings"]');
 check('the toolbar Build button opens build settings', await page.$eval('#build-dialog', (e) => !e.hidden));
+// Compress textures: the editor loads the encoder and the project's images (the sky dropped above) become KTX2, so the
+// game carries the transcoder.
+await page.click('.build-compress');
+const compressOn = await state(() => window.editor.project.project.build.compressTextures === true);
+await state(() => (window.__downloads = []));
+await page.click('.build-run');
+await page.waitForFunction(() => window.__downloads.length > 0, { timeout: 60000 }).catch(() => {});
+const compressedBuild = await state(async () => {
+  const dl = window.__downloads[0];
+  return dl ? { status: document.querySelector('.build-status')?.textContent ?? '', bytes: Array.from(new Uint8Array(await (await fetch(dl.href)).arrayBuffer())) } : null;
+});
+const compressedHtml = compressedBuild ? unzip(Buffer.from(compressedBuild.bytes))['index.html']?.toString() ?? '' : '';
+check('Compress textures: the editor compresses the project\'s images, and the game carries the transcoder', compressOn && /compressed/.test(compressedBuild?.status ?? '') && compressedHtml.includes('id="messier-basis"'),
+  compressedBuild?.status);
+await page.click('.build-compress');
+check('…and turns off again', await state(() => window.editor.project.project.build.compressTextures === undefined));
 await page.keyboard.press('Escape');
 check('build settings are saved with the project', (await state(() => window.editor.project.project.manifest().build.scenes.map((s) => s.enabled).join())) === 'true,true,true,true,true,true,false');
 
@@ -2641,6 +2657,30 @@ if (entries['index.html']) {
   check('a game with a KTX2 texture plays from file://, the texture compressed on the GPU', ktxBuilt.status === 0 && ktx.compressed && ktx.levels === 7 && (ktx.device === 'rgba8' || !ktx.format?.startsWith('rgba')) && ktxErrors.length === 0,
     JSON.stringify({ out: ktxBuilt.stdout.trim() || ktxBuilt.stderr.trim(), ktx, ktxErrors }));
   await ktxPage.close();
+  // A game built with Compress textures (tests/fixtures/texture-project): its color and normal maps arrive as KTX2 and
+  // are uploaded compressed (the normal map linear), the HUD badge stays a PNG.
+  mkdirSync(`${OUT}/game-compressed`, { recursive: true });
+  const cBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/tests/fixtures/texture-project`, '--compress-textures', '--out', `${OUT}/game-compressed/index.html`], { cwd: repo, encoding: 'utf8' });
+  const cPage = await browser.newPage();
+  const cErrors = [];
+  cPage.on('console', (m) => {
+    if (m.type() === 'error' || m.type() === 'warning') cErrors.push(`${m.type()}: ${m.text()}`);
+  });
+  cPage.on('pageerror', (e) => cErrors.push(`pageerror: ${e.message}`));
+  await cPage.goto(`file://${OUT}/game-compressed/index.html`);
+  await cPage.waitForFunction(() => window.engine?.playing && window.engine.scene.findByName('Cube')?.material?.normalTexture?.gpuLinear, { timeout: 15000 }).catch(() => {});
+  await sleep(500);
+  const c = await cPage.evaluate(() => {
+    const m = window.engine?.scene.findByName('Cube')?.material;
+    const badge = window.engine?.scene.findByName('Badge')?.components.find((x) => 'texture' in x && 'preserveAspect' in x)?.texture;
+    return { color: m?.baseColorTexture?.gpu?.format, normal: m?.normalTexture?.gpuLinear?.format, badge: badge ? !!badge.compressed : null, device: window.engine?.renderer.compressedFormat };
+  });
+  await cPage.screenshot({ path: `${OUT}/ui-game-compressed.png` });
+  const native = (f) => c.device === 'rgba8' || !f?.startsWith('rgba');
+  check('a game built with Compress textures plays, its color and normal maps compressed on the GPU (the normal map linear), the HUD badge not',
+    cBuilt.status === 0 && native(c.color) && c.color?.endsWith('-srgb') && native(c.normal) && !c.normal?.endsWith('-srgb') && c.badge === false && cErrors.length === 0,
+    JSON.stringify({ out: cBuilt.stdout.trim() || cBuilt.stderr.trim(), c, cErrors }));
+  await cPage.close();
 }
 
 // --- ☰ menu: rename the open scene in place, delete it

@@ -128,9 +128,12 @@ export function manifestText(project: Project): string {
   )}\n`;
 }
 
-/** An asset's .meta file: its id, and its import settings (`stream`: a sound file streams as it plays). */
-export function metaText(id: string, settings: Pick<Asset, 'stream'> = {}): string {
-  return `${JSON.stringify({ id, format: META_FORMAT, ...(settings.stream ? { stream: true } : {}) }, null, 2)}\n`;
+/**
+ * An asset's .meta file: its id, and its import settings (`stream`: a sound file streams as it plays; `compress: false`:
+ * builds never compress the image).
+ */
+export function metaText(id: string, settings: Pick<Asset, 'stream' | 'compress'> = {}): string {
+  return `${JSON.stringify({ id, format: META_FORMAT, ...(settings.stream ? { stream: true } : {}), ...(settings.compress === false ? { compress: false } : {}) }, null, 2)}\n`;
 }
 
 /** The id in an asset's .meta file, or null when it has none (or it can't be read). */
@@ -139,10 +142,10 @@ export async function readMeta(io: FolderIO, assetPath: string): Promise<string 
 }
 
 /** What an asset's .meta file holds, or null when it has no id (or it can't be read). */
-export async function readAssetMeta(io: FolderIO, assetPath: string): Promise<{ id: string; stream: boolean } | null> {
+export async function readAssetMeta(io: FolderIO, assetPath: string): Promise<{ id: string; stream: boolean; compress: boolean } | null> {
   try {
     const json: unknown = JSON.parse(text(await io.read(metaPath(assetPath))));
-    return isObject(json) && typeof json.id === 'string' && json.id ? { id: json.id, stream: json.stream === true } : null;
+    return isObject(json) && typeof json.id === 'string' && json.id ? { id: json.id, stream: json.stream === true, compress: json.compress !== false } : null;
   } catch {
     return null;
   }
@@ -186,6 +189,7 @@ export async function loadProjectFolder(io: FolderIO): Promise<LoadedFolder> {
   if (isObject(manifest.build)) {
     if (typeof manifest.build.title === 'string') project.build.title = manifest.build.title;
     if (manifest.build.physics === 'always') project.build.physics = 'always';
+    if (manifest.build.compressTextures === true) project.build.compressTextures = true;
     for (const e of Array.isArray(manifest.build.scenes) ? manifest.build.scenes : []) {
       if (isObject(e) && typeof e.id === 'string') project.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
     }
@@ -237,6 +241,7 @@ export async function importAssetFile(io: FolderIO, path: string, project: Proje
   const bytes = await io.read(path);
   const asset: Asset = { id, name: fileStem(path), path: relative, files: [{ name: fileName(path), bytes }] };
   if (meta?.id === id && meta.stream && assetKind(path) === 'sound') asset.stream = true;
+  if (meta?.id === id && !meta.compress && assetKind(path) === 'image') asset.compress = false;
   const existing = project.assets.findIndex((a) => a.id === id || a.path === relative);
   if (existing >= 0) project.assets.splice(existing, 1, asset);
   else project.assets.push(asset);
@@ -297,6 +302,7 @@ export async function writeProjectFolder(io: FolderIO, project: Project): Promis
     title: project.build.title,
     scenes: project.build.scenes.filter((e) => sceneIds.has(e.id)).map((e) => ({ id: sceneIds.get(e.id)!, enabled: e.enabled })),
     ...(project.build.physics ? { physics: project.build.physics } : {}),
+    ...(project.build.compressTextures ? { compressTextures: true as const } : {}),
   };
   out.scripts = project.scripts.map((s) => ({ ...s }));
   out.input = { actions: project.input.actions.map(copyAction) };
