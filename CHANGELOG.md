@@ -12,6 +12,11 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- **Occlusion culling:** large groups of look-alike meshes (the ones culled on the GPU) aren't drawn where nearer
+  surfaces hide them. The camera's view draws what was visible last frame, builds a depth pyramid from it, and draws
+  the rest only if the pyramid doesn't hide it, so nothing pops in late. Lanternfall's valley draws about 145 fewer
+  objects and 12% fewer triangles, and its GPU time falls from 1.52 to 1.28 ms. `renderer.occlusionCulling` turns it
+  off; the profiler's counters show how many objects it hid.
 - Split builds: Build Settings' **Assets: Separate files** (and `messier build --split`) keeps a game's large assets as
   files beside its page, each fetched when the first scene that needs it loads, for a faster start on web hosts. Such
   a game must be served over HTTP; opened from the disk it says so.

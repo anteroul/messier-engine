@@ -109,6 +109,52 @@ g.setOutputSize(100, 50);
   eq('render passes are labeled', [...passDescs.keys()], ['make a', 'make b', 'composite']);
 }
 
+// ---- a read between two writers sees the first one's output, and the second writer waits for it (occlusion culling:
+// the depth pyramid reads what the main pass drew before the late main pass adds to it)
+{
+  reset();
+  ran.length = 0;
+  const out = g.importTexture('canvas', imported('canvas'));
+  const depth = g.createTexture('depth', { format: 'rgba8unorm' });
+  g.addRenderPass('early', (p) => {
+    p.colorAttachment(depth);
+    return exec('early');
+  });
+  g.addComputePass('pyramid', (p) => {
+    p.read(depth);
+    p.sideEffect();
+    return exec('pyramid');
+  });
+  g.addRenderPass('late', (p) => {
+    p.colorAttachment(depth, { loadOp: 'load' });
+    return exec('late');
+  });
+  g.addRenderPass('show', (p) => {
+    p.read(depth);
+    p.colorAttachment(out);
+    return exec('show');
+  });
+  eq('the reader between writers runs between them; a reader after both after both', g.execute().passes, ['early', 'pyramid', 'late', 'show']);
+  reset();
+  const out2 = g.importTexture('canvas', imported('canvas'));
+  const d2 = g.createTexture('depth', { format: 'rgba8unorm' });
+  g.addComputePass('reader first', (p) => {
+    p.read(d2);
+    p.sideEffect();
+    return exec('reader first');
+  });
+  g.addRenderPass('w1', (p) => {
+    p.colorAttachment(d2);
+    return exec('w1');
+  });
+  g.addRenderPass('w2', (p) => {
+    p.colorAttachment(d2, { loadOp: 'load' });
+    p.colorAttachment(out2);
+    return exec('w2');
+  });
+  eq('a reader declared before every writer still comes after all of them', g.execute().passes, ['w1', 'w2', 'reader first']);
+}
+
 // ---- culling
 {
   reset();

@@ -333,8 +333,19 @@ export class FrameGraph {
         throw new Error(`Frame graph: pass "${reader.name}" reads "${r.name}", which no earlier pass writes`);
       }
       r.writers.forEach((w, i) => i > 0 && deps.get(w)!.add(r.writers[i - 1]));
-      // A load is ordered among the writers; a plain read comes after all of them.
-      for (const p of r.readers) if (!p.writes.has(r)) for (const w of r.writers) deps.get(p)!.add(w);
+      // A load is ordered among the writers. A plain read declared before every writer comes after all of them; one
+      // declared between writers reads what the earlier ones wrote, and the later ones wait for it (occlusion culling
+      // reads the depth the main pass wrote before the late main pass adds to it).
+      const index = (p: Pass) => this.passes.indexOf(p);
+      for (const p of r.readers) {
+        if (p.writes.has(r)) continue;
+        const before = r.writers.filter((w) => index(w) < index(p));
+        if (!before.length) for (const w of r.writers) deps.get(p)!.add(w);
+        else {
+          for (const w of before) deps.get(p)!.add(w);
+          for (const w of r.writers) if (index(w) > index(p)) deps.get(w)!.add(p);
+        }
+      }
     }
     const out: Pass[] = [];
     const done = new Set<Pass>();

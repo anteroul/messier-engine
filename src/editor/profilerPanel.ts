@@ -65,7 +65,7 @@ export class ProfilerPanel {
     }
     if (stats) {
       rows.push(note('Renderer', ''));
-      rows.push(count('draw calls', stats.drawCalls), count('mesh instances', stats.instances), count('culled', stats.culled));
+      rows.push(count('draw calls', stats.drawCalls), count('mesh instances', stats.instances), count('culled', stats.culled), count('occluded', stats.occluded));
       rows.push(count('triangles', stats.triangles));
       rows.push(count('lights', stats.lights), count('lights over the cap', stats.lightsDropped), count('shadow casters', stats.shadowCasters));
       rows.push(count('2D elements', stats.elements2D));

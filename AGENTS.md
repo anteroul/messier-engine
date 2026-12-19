@@ -415,7 +415,8 @@ Engine.step(dt)                         src/engine/engine.ts
   into `local shadow map`), `environment capture` and `environment filter` (compute, only in frames whose sky
   changed); `particles` (compute, when a particle system has steps to run: it writes buffers, which the graph doesn't
   track, so it's a `sideEffect` declared before `main`); `mesh cull` (compute, when GPU culling has large groups, a
-  `sideEffect` before the shadow and main passes, see **Culling and instancing**); `light clustering` (compute, every frame, a `sideEffect`
+  `sideEffect` before the shadow and main passes, see **Culling and instancing**; with occlusion culling also `depth
+  pyramid` and `mesh cull late` after `main`, then `main late`); `light clustering` (compute, every frame, a `sideEffect`
   declared before `main` for the same reason: fills the cluster light lists, see **Lights**); `foliage` (compute, when
   there's foliage, a `sideEffect` declared before the shadow passes: culls it into objects and indirect arguments, see
   **Foliage**); `main` (meshes
@@ -489,6 +490,17 @@ Engine.step(dt)                         src/engine/engine.ts
   groups (a group out of a view costs no draw on the CPU; an indirect draw costs encoding even when empty) and blended
   renderers stay on the CPU. Counts reach `RenderStats` a few frames late (readback); `tests/render` compares both paths
   slot for slot and pixel for pixel, and turns GPU culling off for its same-frame count checks.
+  Occlusion culling (`renderer.occlusionCulling`, on with GPU culling) splits the main pass in two for those entries:
+  `mesh cull` draws early only what was seen last frame (a `seen` word per slot, zeroed for fresh slots and when
+  occlusion turns on), `main` draws that and the CPU batches (and foliage), `depth pyramid` (`hiz.wgsl`: mip 0 the
+  farthest sample of `main depth`, then min reductions in a persistent `r32float` chain, imported) and `mesh cull late`
+  test every entry in view against it (its box's nearest projected depth against the farthest over its screen rectangle,
+  at the level where that spans two texels; boxes reaching behind the camera always pass), draw late what wasn't drawn
+  early and isn't hidden, and set `seen`; `main late` (loads everything) draws those, then the sky, blended meshes and
+  particles. What's drawn early stays drawn, so the picture never changes, only the cost; a camera cut just makes one
+  frame's early set stale. The frame graph orders a plain read declared between two writers of a texture between them,
+  which is what puts the pyramid between the two main passes. Shadow views get no occlusion. `RenderStats.occluded`
+  counts the hidden ones (also in `culled`), read back late; `tests/render` checks a wall hiding a row of boxes.
     Batches keep the order of their groups' first renderer. Levels of detail (`lod.ts`, `simplify.ts`): a renderer with
   `lod` on draws its mesh's chain (`meshLods()`: up to `LOD_LEVELS` coarser meshes, built on first use by a quadric
   edge-collapse simplifier that locks borders and seams, shared by every renderer of the mesh, not saved; none for
