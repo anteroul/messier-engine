@@ -43,6 +43,8 @@ export interface Asset {
   path?: string;
   /** A sound file that streams as it plays instead of being decoded whole when it loads (long music). */
   stream?: boolean;
+  /** An image that builds never compress (Build Settings' Compress textures), saved only when false. */
+  compress?: false;
 }
 
 export interface ProjectScene {
@@ -67,6 +69,11 @@ export interface BuildSettings {
    * absent, builds leave it out of games that don't. Saved only when set.
    */
   physics?: 'always';
+  /**
+   * Builds turn the project's PNG and JPEG textures into KTX2 (src/textureCompression.ts): smaller downloads, and
+   * compressed on the GPU. Saved only when on.
+   */
+  compressTextures?: true;
 }
 
 interface AssetEntry {
@@ -75,6 +82,7 @@ interface AssetEntry {
   /** Its place under assets/ in a project folder, so a browser copy saved to a folder keeps the layout. */
   path?: string;
   stream?: boolean;
+  compress?: false;
   files: { name: string; offset?: number; length: number }[];
 }
 
@@ -234,6 +242,7 @@ export class Project {
         name: a.name,
         ...(a.path ? { path: a.path } : {}),
         ...(a.stream ? { stream: true } : {}),
+        ...(a.compress === false ? { compress: false as const } : {}),
         files: a.files.map((f) => ({ name: f.name, length: f.bytes.byteLength })),
       })),
     };
@@ -318,6 +327,7 @@ export class Project {
     if (isObject(json.build)) {
       if (typeof json.build.title === 'string') p.build.title = json.build.title;
       if (json.build.physics === 'always') p.build.physics = 'always';
+      if (json.build.compressTextures === true) p.build.compressTextures = true;
       for (const e of Array.isArray(json.build.scenes) ? json.build.scenes : []) {
         if (isObject(e) && typeof e.id === 'string') p.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
       }
@@ -340,7 +350,7 @@ export class Project {
         files.push({ name: f.name, bytes });
       }
       if (files.length) {
-        p.assets.push({ id: entry.id, name: entry.name, ...(typeof a.path === 'string' && a.path ? { path: a.path } : {}), ...(a.stream === true ? { stream: true } : {}), files });
+        p.assets.push({ id: entry.id, name: entry.name, ...(typeof a.path === 'string' && a.path ? { path: a.path } : {}), ...(a.stream === true ? { stream: true } : {}), ...(a.compress === false ? { compress: false as const } : {}), files });
       }
     }
     return p;

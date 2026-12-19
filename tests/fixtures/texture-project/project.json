@@ -1,0 +1,10 @@
+{
+  "format": "messier-project-folder",
+  "version": 1,
+  "name": "texture-project",
+  "startScene": "scenes/Main.messier",
+  "build": {
+    "title": "",
+    "scenes": []
+  }
+}

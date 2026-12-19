@@ -216,6 +216,14 @@ ETC2 (the device features it requests) or RGBA, and writes the file's mips. BC7/
 RGBA's 4. Tests: fixtures in `tests/fixtures/` (ETC1S and UASTC quadrants, and a small project using one), transcoding
 in Node, every path uploading in Dawn, and a built game with a KTX2 texture playing in Chromium with BC7.
 
+**Compressed textures, at build time (done):** Build Settings' **Compress textures** and `messier build
+--compress-textures` run `src/textureCompression.ts`: roles from how scenes and prefabs use each image (ETC1S for
+colors, UASTC for the sky and for data maps, which skip sRGB; normal maps renormalize their mips; UI images stay),
+Basis Universal's encoder (`public/basis/basis_encoder.*`, 3.3 MB, loaded only by the editor's Build dialog and the
+CLI), and `.ktx2` files under the same asset ids in the build's subset. An asset's `.meta` `compress: false` opts it
+out. Textures inside `.glb` files aren't rewritten yet; the example projects keep theirs there, so none of them changes
+size, and Lanternfall has no image textures to measure.
+
 **Compressed textures (KTX2 / Basis Universal):**
 - Support `KHR_texture_basisu` in glTF and `.ktx2` image assets.
 - A transcoder (WASM, Apache-2.0) turns them into what the GPU takes: BC7 on desktop, ASTC or ETC2 on phones. The

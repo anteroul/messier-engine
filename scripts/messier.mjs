@@ -35,10 +35,11 @@ const USAGE = `Usage: messier <command> [folder] [options]   (folder: the projec
           Renders a scene through its camera into a PNG (default <scene>.png), after playing it for --seconds. Needs a
           GPU and the webgpu package (\`npm install webgpu\`, or the tests/ folder's after \`cd tests && npm install\`).
           Textures other than PNGs show plain white, and 2D text isn't drawn.
-  build [folder] [--out <file.zip|file.html>] [--physics always]
+  build [folder] [--out <file.zip|file.html>] [--physics always] [--compress-textures]
           Builds the game as File → Build does: one index.html with the runtime and the build scenes, zipped (default
           <title>.zip in the current directory), or the bare page for an .html --out. Games whose scenes and scripts
           use no physics leave it out (4.4 MB smaller) unless --physics always (or the project's build settings) says.
+          --compress-textures (or the build settings) turns PNG and JPEG textures into KTX2, compressed on the GPU.
   tool [folder] <name> [<json input>] | tool [folder] --list
           Runs one of the MCP server's tools on the project, e.g.
             messier tool . set_transform '{"object": "Cube", "position": [0, 2, 0]}'
@@ -55,7 +56,7 @@ const COMMANDS = {
   info: { flags: [], switches: ['--json'], positional: [0, 1] },
   run: { flags: ['--scene', '--seconds', '--frames', '--input', '--watch', '--seed', '--save'], switches: ['--json'], positional: [0, 1] },
   screenshot: { flags: ['--scene', '--out', '--width', '--height', '--seconds', '--input'], switches: [], positional: [0, 1] },
-  build: { flags: ['--out', '--physics'], switches: [], positional: [0, 1] },
+  build: { flags: ['--out', '--physics'], switches: ['--compress-textures'], positional: [0, 1] },
   tool: { flags: [], switches: ['--list'], positional: [0, 3] },
   mcp: { flags: [], switches: ['--no-bridge'], positional: [0, 1] },
 };
@@ -91,6 +92,13 @@ function basisFiles() {
   const dir = join(root, 'public/basis');
   return { script: readFileSync(join(dir, 'basis_transcoder.js'), 'utf8'), wasm: readFileSync(join(dir, 'basis_transcoder.wasm')), license: readFileSync(join(dir, 'LICENSE'), 'utf8') };
 }
+/** Basis Universal's encoder (public/basis/), loaded once, for builds with Compress textures on. */
+let encoderReady = null;
+function basisEncoder() {
+  const dir = join(root, 'public/basis');
+  return (encoderReady ??= cli.createBasisEncoder(cli.basisFactory(readFileSync(join(dir, 'basis_encoder.js'), 'utf8'), createRequire(import.meta.url)), readFileSync(join(dir, 'basis_encoder.wasm'))));
+}
+const kb = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} kB`);
 // KTX2 textures: Basis Universal's transcoder from the editor's public/basis/, read when the first one loads.
 cli.setTextureTranscoder(() =>
   cli.createBasisTranscoder(
@@ -201,13 +209,15 @@ async function build() {
   await session.sync();
   const { bundlePlayer } = await import('./player-plugin.mjs');
   if (flags['--physics'] === 'always') session.project.build.physics = 'always';
-  const game = await cli.buildGame(session.project, session.scripts, (physics) => bundlePlayer(root, undefined, { physics }), async () => basisFiles());
+  if (flags['--compress-textures'] !== undefined) session.project.build.compressTextures = true;
+  const game = await cli.buildGame(session.project, session.scripts, (physics) => bundlePlayer(root, undefined, { physics }), async () => basisFiles(), basisEncoder);
   const out = resolve(flags['--out'] ?? cli.gameFileName(game.title, '.zip'));
   const bytes = out.toLowerCase().endsWith('.html') ? Buffer.from(game.html) : await cli.zipGame(game);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, bytes);
   const size = bytes.byteLength >= 1e6 ? `${(bytes.byteLength / 1e6).toFixed(1)} MB` : `${Math.ceil(bytes.byteLength / 1e3)} kB`;
   console.log(`Built ${out} (${game.scenes.length} scene${game.scenes.length > 1 ? 's' : ''}: ${game.scenes.join(', ')}; ${size}${game.physics ? '' : '; without physics'})`);
+  for (const c of game.compression?.compressed ?? []) console.log(`compressed ${c.name} (${c.role}): ${kb(c.before)} → ${kb(c.after)}`);
   for (const w of game.warnings) console.log(`warning: ${w}`);
   return 0;
 }
@@ -375,6 +385,7 @@ function projectExtras(session, dir) {
   return cli.projectTools(session, {
     check: () => cli.checkProject(nodeFolder(dir), { typecheck, locateSyntaxError }),
     basis: async () => basisFiles(),
+    encoder: basisEncoder,
     runtime: async (physics) => {
       const { bundlePlayer } = await import('./player-plugin.mjs');
       if (!runtimes.has(physics)) runtimes.set(physics, bundlePlayer(root, undefined, { physics }));

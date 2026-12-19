@@ -567,6 +567,23 @@ export class ProjectManager {
     this.onAssetsChange?.();
   }
 
+  /** Whether builds may compress an image asset (Build Settings' Compress textures); saved in its .meta. */
+  async setAssetCompress(asset: Asset, compress: boolean): Promise<void> {
+    if ((asset.compress !== false) === compress) return;
+    if (compress) delete asset.compress;
+    else asset.compress = false;
+    if (this.folder && asset.path) {
+      const io = this.folder;
+      const meta = metaPath(joinPath(ASSETS_DIR, asset.path));
+      await this.enqueue(async () => {
+        await io.write(meta, metaText(asset.id, asset));
+        await this.watcher?.noteWrite(meta);
+      });
+    }
+    this.markChanged();
+    this.onAssetsChange?.();
+  }
+
   /** Renames an asset; in a folder project the file moves (with its .meta, so references hold). */
   async renameAsset(asset: Asset, name: string): Promise<void> {
     const clean = safeFileName(name.trim());
