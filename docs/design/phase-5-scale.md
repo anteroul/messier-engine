@@ -188,6 +188,12 @@ pass. Debugging GPU culling is hard, so the CPU reference comparison comes befor
 - **Authored LODs:** `MSFT_lod` from glTF, and an LOD group on a parent object (children as levels) for hand-made ones.
 - **Shadows:** casters use one level coarser than the camera's choice.
 
+**Authored LODs (done):** an `LODGroup` component whose children are its levels, each with a smallest screen size
+(the same measure as the automatic chains), optionally culled below the last; `updateLODGroups()` picks a level per
+group before the renderer gathers its draws and hides the others' mesh renderers for that frame only (a frame stamp, so
+nothing saved changes and removed groups leave no marks). glTF's `MSFT_lod` imports as one (`MSFT_screencoverage` as the
+sizes). Editor section with the level drawn now, `set_lod_group`.
+
 **Compressed geometry, decoding (done):** `loaders/meshopt.ts` is our own decoder of `EXT_meshopt_compression`'s three
 bitstreams (attributes 0xa0, triangles 0xe1, index sequences 0xd1) and three filters, so no dependency was added;
 meshoptimizer is a dependency of `tests/` only, where its encoder makes the fixtures and its decoder is the reference

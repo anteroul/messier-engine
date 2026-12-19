@@ -16,6 +16,7 @@ import { VERTEX_STRIDE_BYTES, type Mesh } from './mesh';
 import { LINEAR_TEXTURE_SLOTS, TEXTURE_SLOTS, type Material, type Texture } from './material';
 import { toHalf, type HdrImage } from './loaders/hdr';
 import type { CompressedFormat } from './textureTranscoder';
+import { lodHidden, updateLODGroups } from './lodGroup';
 import { Light, LIGHT_TYPE_INDEX } from './light';
 import { MeshRenderer } from './meshRenderer';
 import type { Scene } from './scene';
@@ -1223,7 +1224,9 @@ export class Renderer {
     // Gather live renderables and lights from the scene's component registry.
     const draws = this.draws;
     draws.length = 0;
-    for (const r of scene.query(MeshRenderer)) if (r.mesh && r.material && r.mesh.indices.length > 0) draws.push(r);
+    // Hand-made levels of detail: each LODGroup's other levels are hidden for this view.
+    updateLODGroups(scene, camera);
+    for (const r of scene.query(MeshRenderer)) if (r.mesh && r.material && r.mesh.indices.length > 0 && !lodHidden(r)) draws.push(r);
     // Terrain chunks, each at the detail its distance from the camera calls for: renderers of objects outside the scene.
     for (const t of scene.query(Terrain)) for (const r of t.renderers(camera.position)) draws.push(r);
     const viewProj = camera.viewProjection();

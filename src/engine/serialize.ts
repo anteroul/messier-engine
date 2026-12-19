@@ -19,6 +19,7 @@ import { AUDIO_SOURCE_FIELDS, AudioSource } from './audioSource';
 import { JOINT_FIELDS, JOINT_TYPES, Joint } from './joint';
 import { CHARACTER_FIELDS, CharacterController } from './characterController';
 import { WATER_FIELDS, WaterVolume } from './water';
+import { LOD_GROUP_FIELDS, LODGroup } from './lodGroup';
 import { PARTICLE_BLENDS, PARTICLE_FIELDS, PARTICLE_SHAPES, PARTICLE_SPACES, ParticleSystem } from './particles';
 import { FOLIAGE_FIELDS, Foliage } from './foliage';
 import { TERRAIN_FIELDS, TERRAIN_LAYERS, Terrain, TerrainLayer, type TerrainData } from './terrain';
@@ -83,6 +84,7 @@ export interface ObjectData {
   joint?: Json;
   characterController?: Json;
   waterVolume?: Json;
+  lodGroup?: Json;
   /** ParticleSystem fields plus `texture` (a ref to an image asset). */
   particles?: Json;
   /** Foliage settings (FOLIAGE_FIELDS); what it scatters is its source object's mesh and material. */
@@ -449,6 +451,8 @@ function objectFields(o: GameObject, warnings: string[]): ObjectData {
   if (character) d.characterController = pickData(character, CHARACTER_FIELDS);
   const water = o.getComponent(WaterVolume);
   if (water) d.waterVolume = pickData(water, WATER_FIELDS);
+  const lodGroup = o.getComponent(LODGroup);
+  if (lodGroup) d.lodGroup = pickData(lodGroup, LOD_GROUP_FIELDS);
   const foliage = o.getComponent(Foliage);
   if (foliage) d.foliage = pickData(foliage, FOLIAGE_FIELDS);
   const terrain = o.getComponent(Terrain);
@@ -670,6 +674,12 @@ function dataToObject(d: Json, scene: Scene, res: SceneResources, warnings: stri
   }
   if (isObject(d.characterController)) o.attachComponent(assignKnown(new CharacterController(), d.characterController, CHARACTER_FIELDS));
   if (isObject(d.waterVolume)) o.attachComponent(assignKnown(new WaterVolume(), d.waterVolume, WATER_FIELDS));
+  if (isObject(d.lodGroup)) {
+    const g = assignKnown(new LODGroup(), d.lodGroup, LOD_GROUP_FIELDS);
+    if (!Array.isArray(d.lodGroup.levels) || !d.lodGroup.levels.every((v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) g.levels = new LODGroup().levels;
+    else g.levels = [...(d.lodGroup.levels as number[])];
+    o.attachComponent(g);
+  }
   if (isObject(d.foliage)) o.attachComponent(assignKnown(new Foliage(), d.foliage, FOLIAGE_FIELDS));
   if (isObject(d.terrain)) {
     const t = assignKnown(new Terrain(), d.terrain, TERRAIN_FIELDS);

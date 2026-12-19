@@ -9,6 +9,7 @@ import { MorphTargets } from '../morph';
 import { AnimationClip, type AnimatedProperty, type AnimationChannel } from '../animation';
 import { Animator } from '../animator';
 import { MeshRenderer } from '../meshRenderer';
+import { LODGroup } from '../lodGroup';
 import { VERTEX_STRIDE_FLOATS } from '../mesh';
 import { mimeFromName, type ResourceResolver } from './resources';
 import { decodeMeshopt } from './meshopt';
@@ -352,16 +353,53 @@ export async function loadGLTF(data: ArrayBuffer, name: string, resolve: Resourc
     if (lightIndex !== undefined) obj.light = makeLight(lightIndex);
     if (n.camera !== undefined) obj.camera = makeCamera(n.camera);
     for (const c of n.children ?? []) obj.add(buildNode(c, depth + 1));
+    const lods: unknown = n.extensions?.MSFT_lod?.ids;
+    if (Array.isArray(lods) && lods.length) makeLodGroup(obj, n, lods.filter((i): i is number => typeof i === 'number' && !!json.nodes[i]), depth);
     return obj;
   };
 
+  // MSFT_lod: the node is an LODGroup. What it drew (its mesh and its children) moves into a first child, LOD0, and each
+  // listed node becomes the next level, at the group's place (its own transform is the group's). MSFT_screencoverage
+  // gives each level's smallest size, used as the LODGroup's screen sizes, with culling below the last.
+  const makeLodGroup = (obj: GameObject, n: Json, ids: number[], depth: number) => {
+    const base = new GameObject('LOD0');
+    for (const c of [...obj.children]) base.add(c);
+    const renderer = obj.getComponent(MeshRenderer);
+    if (renderer) {
+      base.attachComponent(renderer.clone());
+      obj.detachComponent(renderer);
+    }
+    obj.add(base);
+    ids.forEach((id, k) => {
+      const level = buildNode(id, depth + 1);
+      level.name = `LOD${k + 1}${json.nodes[id].name ? ` ${json.nodes[id].name}` : ''}`;
+      level.transform.position = [0, 0, 0];
+      level.transform.rotation = [0, 0, 0, 1];
+      level.transform.scale = [1, 1, 1];
+      obj.add(level);
+    });
+    const coverage: unknown = n.extras?.MSFT_screencoverage;
+    const count = ids.length + 1;
+    const group = new LODGroup();
+    if (Array.isArray(coverage) && coverage.length >= count && coverage.every((v) => typeof v === 'number' && v >= 0)) {
+      group.levels = (coverage as number[]).slice(0, count);
+      group.cull = true;
+    } else {
+      group.levels = Array.from({ length: count }, (_, i) => 0.25 / 2 ** i);
+    }
+    obj.attachComponent(group);
+  };
+  // Nodes that are other nodes' levels of detail are built there, not as roots.
+  const lodNodes = new Set<number>((json.nodes ?? []).flatMap((n: Json) => (Array.isArray(n.extensions?.MSFT_lod?.ids) ? n.extensions.MSFT_lod.ids : [])));
+
   const sceneIndex = json.scene ?? 0;
-  const roots: number[] =
+  const roots: number[] = (
     json.scenes?.[sceneIndex]?.nodes ??
     // No scenes: use every node that is not someone's child.
     (json.nodes ?? [])
       .map((_: Json, i: number) => i)
-      .filter((i: number) => !(json.nodes as Json[]).some((n) => (n.children ?? []).includes(i)));
+      .filter((i: number) => !(json.nodes as Json[]).some((n) => (n.children ?? []).includes(i)))
+  ).filter((i: number) => !lodNodes.has(i));
   const animationDefs: Json[] = json.animations ?? [];
   // A single root node is returned directly instead of wrapping it, unless an animation moves it: then the wrapper
   // keeps where the model is placed apart from where the animation puts it.
