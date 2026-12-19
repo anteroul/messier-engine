@@ -1325,7 +1325,10 @@ export class Renderer {
     // Morphing renderers' weights (and the deltas of meshes drawn with targets for the first time), and their bounds.
     this.morphs.prepare(draws, taa && this.historyValid);
     list.morphs = this.morphs.weightCount > 1 ? this.morphs : null;
-    list.build(draws, viewProj, camera.position, [...cascades.map((c) => c.viewProj), ...localViews], this.frustumCulling);
+    // Levels of detail by screen size: cot(fov / 2) turns a radius over a distance into a share of half the screen
+    // (orthographic views keep level 0).
+    const lodScale = camera.orthographic ? 0 : 1 / Math.tan(((camera.fovDeg * Math.PI) / 180) / 2);
+    list.build(draws, viewProj, camera.position, [...cascades.map((c) => c.viewProj), ...localViews], this.frustumCulling, lodScale);
     if (taa) {
       // Where each renderer was this frame, for the next frame's motion vectors.
       for (const r of draws) {

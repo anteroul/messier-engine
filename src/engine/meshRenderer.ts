@@ -12,6 +12,11 @@ export class MeshRenderer extends Component {
   mesh: Mesh | null = null;
   material: Material | null = null;
   castShadows = true;
+  /**
+   * Draws coarser copies of the mesh as it gets small on screen (lod.ts; built on first use, and not for skinned or
+   * morphing meshes). Shadows use one level coarser than the camera's.
+   */
+  lod = false;
   /** A weight per morph target of the mesh (mesh.morph), sized to it by syncMorphWeights(); empty without targets. */
   morphWeights: number[] = [];
 
@@ -49,6 +54,7 @@ export class MeshRenderer extends Component {
     r.mesh = this.mesh;
     r.material = this.material?.clone() ?? null;
     r.castShadows = this.castShadows;
+    r.lod = this.lod;
     r.morphWeights = [...this.morphWeights];
     r.enabled = this.enabled;
     return r;

@@ -2417,6 +2417,35 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
   check('…and it covers the sky too', skyFogged.reduce((a, b) => a + b) < skyClear.reduce((a, b) => a + b) * 0.8, JSON.stringify({ skyFogged, skyClear }));
 }
 
+// ---- levels of detail: a field of spheres going off into the distance draws far fewer triangles with lod on, and
+// looks the same (each level is only used where it's small on screen).
+{
+  const { Material, Light, MeshRenderer, createSphere } = engine;
+  const device = renderer.device;
+  const bpr = Math.ceil((W * 4) / 256) * 256;
+  const s = new Scene();
+  s.ambientIntensity = 0.3;
+  const sun = s.add(new GameObject('Sun'));
+  sun.light = new Light('directional', [1, 1, 1], 2);
+  sun.light.castShadows = true;
+  sun.transform.rotation = quat.lookRotation(vec3.normalize([0.3, -1, -0.4]));
+  const ball = createSphere(1, 64, 32);
+  const renderers: InstanceType<typeof MeshRenderer>[] = [];
+  for (let z = 0; z < 20; z++) for (let x = -4; x <= 4; x++) {
+    const o = s.add(new GameObject(`Ball ${x} ${z}`));
+    o.mesh = ball;
+    o.material = new Material('Ball', { baseColor: [0.8, 0.3, 0.2, 1], roughness: 0.6 });
+    o.transform.position = [x * 4, 0, -z * 8];
+    renderers.push(o.getComponent(MeshRenderer)!);
+  }
+  s.updateMatrices();
+  const cam = new Camera();
+  cam.position = [0, 3, 12];
+  cam.target = [0, 0, -40];
+  cam.aspect = W / H;
+  cam.far = 400;
+  const frame = async () => {
+    const stats = { ...renderer.render(s, cam, { time: 0 }) };
 // ---- HDR skies: a .hdr panorama keeps radiance above 1, so a sky of 2 lights a matte floor four times as much as one
 // of 0.5 (an 8-bit image tops out at 1), and a moon of 40 stays a bright disc. A low exposure keeps them all short of
 // the tone curve's shoulder.
@@ -2458,6 +2487,22 @@ writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 1
     await buf.mapAsync(GPUMapMode.READ);
     const px = new Uint8Array(buf.getMappedRange()).slice();
     buf.destroy();
+    return { stats, px };
+  };
+  device.pushErrorScope('validation');
+  const full = await frame();
+  for (const r of renderers) r.lod = true;
+  const lod = await frame();
+  const err = await device.popErrorScope();
+  // Pixels that differ visibly (more than 24 in some channel) between the two frames.
+  let differing = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = y * bpr + x * 4;
+    if (Math.max(Math.abs(full.px[o] - lod.px[o]), Math.abs(full.px[o + 1] - lod.px[o + 1]), Math.abs(full.px[o + 2] - lod.px[o + 2])) > 24) differing++;
+  }
+  check('levels of detail: a field of spheres draws far fewer triangles, without errors', !err && lod.stats.triangles < full.stats.triangles * 0.5,
+    err?.message ?? `${full.stats.triangles} → ${lod.stats.triangles} triangles, ${full.stats.drawCalls} → ${lod.stats.drawCalls} draws`);
+  check('…and looks nearly the same', differing < W * H * 0.01, `${differing} pixels differ`);
     return px;
   };
   const bgra = (fakeContext as any).format === 'bgra8unorm';

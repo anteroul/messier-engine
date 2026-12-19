@@ -212,6 +212,18 @@ size check; Lanternfall benchmark row and download size.
 **Risks:** each WASM module adds download size to every game; load them only when a project uses compressed
 assets. Simplifying skinned meshes must keep joint weights valid.
 
+**Done so far: mesh LOD chains and selection.** `simplify.ts` is a quadric-error edge-collapse simplifier in plain
+TypeScript (half-edge collapses only, so levels reuse the mesh's vertices; border and seam vertices locked so pieces
+don't crack apart; collapses that flip a triangle or break the link condition refused; deterministic), and
+`simplifyLevels()` takes a whole chain in one run (about 0.6 s for 65,000 triangles down to an eighth). A
+MeshRenderer's `lod` (saved only when on) draws `meshLods()`: up to three levels of about half the triangles each,
+built on first use and shared, none for skinned or morphing meshes (their weights would have to follow). `DrawList`
+picks a level per renderer from its box's size on screen, with hysteresis, splits each group into a batch per level,
+and gives shadow casters one level coarser. A render test's field of 180 spheres goes from 706,000 to 134,000
+triangles with 354 pixels visibly different. Left: the `.messier/cache/` for big meshes, `MSFT_lod` and LOD groups,
+selection in the GPU culling pass (foliage has its own `lodSource`), and the compression half, which waits for a
+decision on its two runtime dependencies.
+
 ## 4. Terrain and foliage
 
 **Goal:** big outdoor worlds that can be edited in the editor, without generating ground meshes in code.

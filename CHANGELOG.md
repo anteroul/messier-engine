@@ -22,6 +22,9 @@ Add a line under **Unreleased** with every user-visible change.
   blend over a terrain where they're painted: **＋ Layer** in its section, then 🖌 on a layer and drag. Without layers
   the object's material colors it, as before. `.terrain` files gain the painted weights (version 2; version 1 still
   opens).
+- Levels of detail: a mesh's **Level of detail** checkbox (or `update_object`'s `lod`) draws simplified copies of it
+  as it gets small on screen, built automatically, with shadows one level coarser still. A field of spheres drops
+  from 706,000 to 134,000 triangles and looks the same.
 - HDR skies: `.hdr` (Radiance) panoramas import like other images and keep their full brightness, so a sun or moon
   in the image glows and lights the scene as bright as it really is. Lanternfall's night sky is one, with a bright moon
   and stars.

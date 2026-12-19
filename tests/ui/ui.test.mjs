@@ -1811,6 +1811,23 @@ check('a scene keeps its undo history across scene switches', keptUndo.canUndo &
   await sleep(100);
 }
 
+// --- Level of detail from the inspector: the sphere's chain is built and shown, and undo turns it off again
+{
+  await state(() => window.editor.select(window.engine.scene.findByName('Gold Sphere')));
+  await sleep(200);
+  await page.click('.object-lod');
+  await sleep(200);
+  const on = await state(() => ({
+    lod: window.engine.scene.findByName('Gold Sphere').components.find((c) => 'castShadows' in c && 'mesh' in c).lod,
+    hint: [...document.querySelectorAll('#inspector .hint')].map((h) => h.textContent).find((t) => t.includes('levels of detail')) ?? '',
+  }));
+  const label = await state(() => window.editor.history.undo()?.label ?? null);
+  const off = await state(() => window.engine.scene.findByName('Gold Sphere').components.find((c) => 'castShadows' in c && 'mesh' in c).lod);
+  check('the inspector turns a mesh\'s levels of detail on (showing the chain), and undo turns them off', on.lod === true && /levels of detail \d+/.test(on.hint) && off === false && /level of detail/.test(label ?? ''),
+    JSON.stringify({ on, label, off }));
+  await state(() => window.editor.select(null));
+}
+
 // --- Fog from the inspector: the scene fades into it, and it's one undo step
 {
   await state(() => window.editor.select(null));
