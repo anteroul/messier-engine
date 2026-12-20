@@ -74,12 +74,15 @@ Measured with [Lanternfall](design/lanternfall.md)'s benchmark: from about 140 f
 
 Plan: [design/phase-6-platform.md](design/phase-6-platform.md).
 
-- [ ] Mobile quality tiers
+- [x] Mobile quality tiers: `low`, `medium`, `high` and `auto`
 - [ ] Docs, tutorials, templates
+- [ ] Graphics coverage: report which graphics path a game got; WebGPU compatibility mode (OpenGL ES 3.1) for older
+  Android phones
 - [ ] Plugin / package system
+- [ ] WebGL2 fallback (decided: build it, as the `low` tier's backend behind a shared renderer interface; about one phone
+  player in six or seven has no WebGPU)
 - [ ] Networking: WebSocket, WebRTC
 - [ ] Desktop export: Electron first, Tauri later
-- [?] WebGL2 fallback: only if measured WebGPU coverage requires it
 
 ## Alongside: the command line and agent tools
 

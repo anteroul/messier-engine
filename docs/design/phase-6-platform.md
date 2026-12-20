@@ -1,7 +1,8 @@
 # Phase 6: Platform
 
-**Status:** plan, not started. Roadmap: Phase 6 (WebGL2 fallback; mobile quality tiers; plugin / package system;
-networking; desktop export; docs, tutorials, templates).
+**Status:** in progress: step 1 (mobile quality tiers) built. Roadmap: Phase 6 (mobile quality tiers; docs,
+tutorials, templates; graphics coverage and WebGPU compatibility mode; plugin / package system; WebGL2 fallback;
+networking; desktop export).
 
 Phase 6 takes games made in Messier to more devices and more places, and opens the engine to other people's code.
 Each item has a goal, a design against what exists today, the files it touches, steps, tests and risks, as in the
@@ -13,10 +14,13 @@ Each item has a goal, a design against what exists today, the files it touches, 
 | --- | --- | --- |
 | 1 | Mobile quality tiers | Phones are where most web games are played; Phase 5's features need a way to scale down |
 | 2 | Docs, tutorials, templates | Runs alongside everything else, so new features ship documented |
-| 3 | Plugin / package system | Lets people share scripts, prefabs and tools, which networking helpers and templates can then use |
-| 4 | Networking | Needs packages for its helpers, and a determinism decision before rollback netcode |
-| 5 | Desktop export | Packaging only; gains most once the rest is in |
-| 6 | WebGL2 fallback (`[?]`) | Only if measured WebGPU coverage requires it (see below) |
+| 3 | Graphics coverage: reporting, WebGPU compatibility mode | Measures who can't play, and reaches older Android phones with the same renderer |
+| 4 | Plugin / package system | Lets people share scripts, prefabs and tools, which networking helpers and templates can then use |
+| 5 | WebGL2 fallback | The largest item: a second, reduced backend for the phones and browsers WebGPU still misses |
+| 6 | Networking | Needs packages for its helpers, and a determinism decision before rollback netcode |
+| 7 | Desktop export | Packaging only; gains most once the rest is in |
+
+Steps 4 and 5 don't depend on each other; the WebGL2 backend can start once step 3's measurements are in.
 
 ## 1. Mobile quality tiers
 
@@ -85,7 +89,56 @@ wiki.
 
 **Risks:** docs drift; generated reference and tested tutorials are the answer.
 
-## 3. Plugin / package system
+## 3. Graphics coverage: reporting, WebGPU compatibility mode
+
+**Goal:** know how many players can't run a Messier game, and reach older Android phones without a second renderer.
+
+**Where WebGPU stands (December 2026; recheck the [implementation status](https://github.com/gpuweb/gpuweb/wiki/Implementation-Status)
+before each step):**
+
+| Platform | WebGPU | Missed |
+| --- | --- | --- |
+| iOS / iPadOS | On by default since iOS 26, in every iOS browser (all WebKit) | iPhones that can't run iOS 26, and anyone who hasn't updated |
+| Android, Chrome | Chrome 121+, Android 12+, Qualcomm and ARM GPUs; Imagination from Android 16 (Chrome 139) | Samsung Xclipse (Exynos) GPUs, older Android, devices without Vulkan 1.1 |
+| Android, Firefox | Not shipped (behind a flag) | Every Firefox for Android player |
+
+Published estimates put hardware WebGPU at roughly 80–85% of mobile users: about one phone player in six or seven
+can't play. For games shared as links, that's too many, which settles the fallback question: Messier gets one (step 5).
+
+**Design:**
+- **Reporting:** the player already tells a software adapter from a GPU (`gpuAdapter.ts`) and shows a page when
+  WebGPU is missing. It records which path it got (WebGPU, compatibility, WebGL2 later, software, none) and hands it
+  to the game (`renderer.backend`, readable from scripts) and to an optional report URL in the build settings, so
+  authors with analytics can count it. Nothing is sent anywhere unless the author sets one.
+- **Compatibility mode:** Chrome 146 ships WebGPU's compatibility mode (`requestAdapter({ featureLevel: 'compatibility' })`),
+  a restricted WebGPU on OpenGL ES 3.1, which covers Android devices whose Vulkan isn't usable. It's still WebGPU, so
+  WGSL, the frame graph and the compute passes stay. `Renderer.create` asks for a core adapter first and a
+  compatibility one when there's none, and that device runs at the `low` tier at most.
+- **What compatibility mode takes away, and the changes it needs:**
+  - **Storage buffers in the vertex stage:** the compatibility default is 0, and about half of such devices allow none.
+    Every mesh and shadow vertex stage reads `objects`, `instances`, joints and morph data from storage buffers (group
+    2). Those devices get vertex stages that read the same data from textures (`textureLoad` of `rgba32float` rows),
+    written from the same CPU arrays: a variant key field (`objectSource: 'storage' | 'texture'`), as the shader
+    variant system intends for bindings.
+  - **One view dimension per texture** (`textureBindingViewDimension`): the environment cubes are written through
+    `2d-array` views and sampled as cubes, so they're created with `cube` as their binding dimension and written
+    through storage views only; the shadow maps are already `2d-array` everywhere.
+  - **No cube arrays, fewer per-stage resources, no copies from compressed textures:** checked against the device's
+    limits at startup; what doesn't fit turns off (GPU culling and occlusion culling fall back to the CPU path, as
+    without `indirect-first-instance`).
+- **Testing:** Dawn under Node can be forced onto its OpenGL ES backend, so `test:render` runs the scene a second
+  time on a compatibility device and compares it with the core one at `low`.
+
+**Files:** `gpuAdapter.ts`, `renderer.ts` (adapter request, limits), `pipelines.ts` (the variant), `meshData.wgsl`,
+`shadow.wgsl`, `environment.ts`, `src/player.ts`, `src/gamePage.ts`, `src/editor/build.ts`, `tests/render`.
+
+**Steps:** reporting; the compatibility adapter with features turned off by limits; vertex data from textures; the
+environment cubes; the render test on the OpenGL ES backend; a real Android device without Vulkan.
+
+**Risks:** compatibility devices are the slowest phones there are, so the `low` tier must be tuned on one. Driver
+bugs on old OpenGL ES stacks; the render test catches only Dawn's.
+
+## 4. Plugin / package system
 
 **Goal:** share and reuse scripts, prefabs, assets and editor tools between projects and people.
 
@@ -114,7 +167,56 @@ trust prompt; agent tools.
 contains before it's trusted. Breaking API changes in the engine break packages; packages declare the engine versions
 they support.
 
-## 4. Networking
+## 5. WebGL2 fallback
+
+**Decided:** build it. Step 3's table is why: iPhones before iOS 26, Firefox for Android and Samsung's Xclipse phones
+have no WebGPU at all, compatibility mode or not.
+
+**Goal:** a game that can't get WebGPU still plays, at the `low` tier's look, instead of showing an error page.
+
+**Design:**
+- **The fallback is the `low` tier and nothing more.** It never has to match `high`: `QUALITY_PRESETS.low` (render
+  scale, one or two cascades, the light cap, no bloom) defines what it must draw, and a game on it stays at `low`
+  whatever its level asks.
+- **A backend interface first.** `Renderer` is WebGPU from end to end today. Before any WebGL code, the work that
+  doesn't touch the GPU moves behind an interface both backends share: `DrawList` (groups, slots, culling, LOD
+  choice), light selection, cascades and local shadow assignment, the 2D batches, `RenderStats`. The interface takes
+  the frame's draws, lights and passes; the WebGPU backend is today's renderer behind it, and the scene, 2D, UI,
+  editor and `tests/render` don't change. This is a pure refactor, checked pixel for pixel, and it lands on its own.
+- **The WebGL2 backend:**
+  - **No compute:** particles simulated on the CPU into a vertex buffer (the same `ParticleStep`s, the same spawn
+    rules); lights through a fixed loop over the frame's most relevant lights (the `low` cap), not clusters; CPU culling
+    only; foliage culled on the CPU (`cullFoliage()` already exists as the compute pass's reference); no occlusion
+    culling.
+  - **Shaders:** GLSL ES 3.0 generated from the WGSL at build time (a translator such as naga or Tint in a build
+    script, never in games), checked in CI for every variant `allMeshVariantKeys()` lists for this backend.
+  - **Instancing:** object data from a texture, as compatibility mode's vertex stages do (step 3), so both share it.
+  - **Post-processing:** MSAA, no TAA; tone mapping as a fullscreen pass; no bloom (off at `low` anyway).
+  - **Shadows:** the cascades in a depth texture array, point and spot shadows within the `low` tier's six layers.
+  - **Sky lighting:** the environment cubes are baked once per sky change with render passes into each face instead
+    of compute (rarely, so the cost is fine).
+  - **The frame graph** keeps declaring passes; this backend maps transients onto framebuffers and renderbuffers.
+- **What isn't there says so:** a feature the backend can't draw (GPU-only effects, a future compute feature) is listed
+  in `renderer.limits`, the editor warns when a scene relies on one, and `messier check` reports it for projects that
+  target the fallback.
+- **The editor stays WebGPU-only;** the fallback is for players. Play's quality menu gains a WebGL2 preview (the
+  editor can create a WebGL2 context next to its WebGPU one), so authors see it without a second device.
+- **Every renderer feature from here on** ships with a WebGL2 path or an entry in `renderer.limits`. That's the
+  lasting cost, and why the `low` tier bounds it.
+
+**Files:** `renderer.ts` split into the interface and `renderers/webgpu/`; new `renderers/webgl2/`; `particles.ts`
+(CPU simulation), `foliageRenderer.ts`, a shader translation script, `src/player.ts` (backend choice),
+`gpuAdapter.ts`, `tests/render` (both backends), the editor's Play quality menu.
+
+**Steps:** the backend interface (pure refactor); WebGL2 meshes, materials and lights; shadows; 2D and the overlay; CPU
+particles and foliage; the environment bake; the player choosing it; the editor preview; tuning on an iPhone on iOS
+18 and a Samsung Xclipse phone.
+
+**Risks:** the largest item in Phase 6, estimated at several months. Two backends double the surface for rendering
+bugs: `tests/render` runs every scene on both and compares them at `low` within a tolerance. Shader translation
+can fail on WGSL features GLSL ES lacks; keeping the translated set in CI shows it when a shader change breaks it.
+
+## 6. Networking
 
 **Goal:** multiplayer web games: talking to a server, and players connecting to each other.
 
@@ -136,7 +238,7 @@ transport for `run`), an example project.
 **Risks:** NAT traversal fails for some players without a TURN relay, which costs money to run; documented, with TURN
 configuration left to the game.
 
-## 5. Desktop export
+## 7. Desktop export
 
 **Goal:** a downloadable game for Windows, macOS and Linux (and stores such as Steam later) from the same project.
 
@@ -158,20 +260,3 @@ shell template, `scripts/player-plugin.mjs` (licenses).
 
 **Risks:** platform packaging tools are a build-time dependency, kept out of the engine and the editor; unsigned
 macOS apps are hard to open, so signing must be explained clearly.
-
-## 6. WebGL2 fallback (`[?]`, gated)
-
-**Decision first:** build this only if measured WebGPU coverage among players requires it. WebGPU now ships in the
-major desktop browsers and on most current phones; the gap is older phones and some embedded browsers. Measure first:
-the built player already detects when WebGPU is missing or software-rendered (`gpuAdapter.ts`), so a game can report
-it, and that data decides.
-
-**If built, the cost is large.** It would be a reduced **compatibility renderer** next to the WebGPU one, not a
-port:
-- no compute: particles simulated on the CPU, no light clustering (the old 128-light loop), no GPU culling;
-- shaders translated from WGSL to GLSL at build time (a build-time tool, never in games);
-- fewer post effects (no TAA; bloom optional), lower shadow quality;
-- the frame graph's resource model mapped onto WebGL framebuffers.
-
-Every renderer feature added afterwards would need two implementations, so this is a lasting cost, not a one-off.
-Estimated at several months, which is why it waits for data.
