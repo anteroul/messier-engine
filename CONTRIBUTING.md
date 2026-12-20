@@ -9,7 +9,8 @@ Messier is owned and licensed by Antero Lindell. So that it can keep being licen
 software, **every contributor signs the Individual Contributor Licence Agreement (ICLA) before any of their work is
 merged.**
 
-- **How to sign:** <!-- TODO: where the ICLA is and how to return it (e.g. "Email antero.lindell@… for a copy, sign it and send it back", or a link to the document). -->
+- **How to sign:** email [antero.lindell@gmail.com](mailto:antero.lindell@gmail.com) for a copy of the ICLA, sign
+  it and send it back to the same address.
 - You sign once. The ICLA covers everything you contribute afterwards, and the contributions you made before you
   signed.
 - A pull request from someone who hasn't signed stays open, unmerged, until they have. Nothing is merged on the
