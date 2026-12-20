@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="public/brand/messier-logo-white.svg" />
+  <img alt="Messier Engine" src="public/brand/messier-logo.svg" width="420" />
+</picture>
+
 # Messier Engine
 
 A browser-based 3D game engine written in TypeScript on **WebGPU**, with a built-in real-time scene editor. Make a
