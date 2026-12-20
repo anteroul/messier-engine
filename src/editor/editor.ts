@@ -76,6 +76,9 @@ import {
   mat4,
   quat,
   sceneManager,
+  quality,
+  isQualityLevel,
+  type QualityLevel,
   vec3,
   worldBounds,
   boxCorners,
@@ -111,7 +114,7 @@ import { PreferencesDialog } from './preferencesDialog';
 import { ProfilerPanel } from './profilerPanel';
 import { TimelinePanel } from './timeline';
 import { bindPanelResizing } from './resize';
-import { bindGamepads, bindPointer, bindTextInput, isGameTextInput } from '../inputBinding';
+import { bindGamepads, bindPointer, bindTextInput, isGameTextInput, isMobileDevice } from '../inputBinding';
 import { InputDialog } from './inputDialog';
 import { MixerDialog } from './mixerDialog';
 import { LayersDialog } from './layersDialog';
@@ -226,6 +229,8 @@ export class Editor {
   view2D = false;
   /** The screen shape the 2D view and Play preview: 'free' fills the viewport, or a width:height ratio. */
   screenShape = 'free';
+  /** The quality Play runs at: the project's (Build Settings), or a level to preview. The editor's own view is always high. */
+  playQuality: QualityLevel | 'project' = 'project';
 
   private pointerMode: PointerMode = 'none';
   /**
@@ -1474,6 +1479,13 @@ export class Editor {
     this.syncViewMode();
   }
 
+  /** Sets the quality Play runs at ('project': Build Settings' choice); applies at once while playing. */
+  setPlayQuality(level: QualityLevel | 'project'): void {
+    this.playQuality = level;
+    if (this.engine.playing) quality.set(level === 'project' ? this.project.project.quality : level);
+    this.updateToolbar();
+  }
+
   /** Sets the 2D view's screen shape ('free' or 'w:h'). */
   setScreenShape(shape: string): void {
     this.screenShape = shape;
@@ -2010,6 +2022,7 @@ export class Editor {
     this.history.onChange = () => this.updateToolbar();
     this.engine.setActiveScene(edit.clone());
     this.engine.setPlaying(true);
+    quality.set(this.playQuality === 'project' ? pm.project.quality : this.playQuality);
     this.sceneSwitched(selected);
     // Play shows the game through its camera (when it has one) until Stop, unless toggled off meanwhile.
     this.cameraViewBeforePlay = this.cameraView;
@@ -2027,6 +2040,7 @@ export class Editor {
     const selected = this.selectionPaths();
     sceneManager.detach();
     this.engine.setPlaying(false);
+    quality.set('high');
     if (this.editScene) this.engine.setActiveScene(this.editScene);
     if (this.editHistory) this.history = this.editHistory;
     this.editScene = this.editHistory = null;
@@ -2084,7 +2098,9 @@ export class Editor {
       const s = this.lastStats;
       this.ui.stats.textContent = `${this.engine.fps.toFixed(0)} fps · ${s.drawCalls} draws${s.culled ? ` · ${s.culled} culled` : ''} · ${formatCount(s.triangles)} tris · ${s.lights} lights${s.lightsDropped ? ` (${s.lightsDropped} over the cap)` : ''}${
         s.shadowCasters ? ` · ${s.shadowCasters} shadow casters` : ''
-      }${this.engine.viewObject ? ` · viewing ${this.engine.viewObject.name}` : ''}`;
+      }${this.engine.viewObject ? ` · viewing ${this.engine.viewObject.name}` : ''}${
+        this.engine.playing && (quality.current !== 'high' || quality.level === 'auto') ? ` · ${quality.current} quality${quality.level === 'auto' ? ' (auto)' : ''}` : ''
+      }`;
     }
   }
 
@@ -2847,6 +2863,13 @@ export class Editor {
       this.setScreenShape(shape.value);
       shape.blur();
     });
+    // `auto` previews start from this device (the game does the same on a phone).
+    quality.setDevice({ mobile: isMobileDevice() });
+    const qualitySelect = this.ui.viewport.querySelector<HTMLSelectElement>('.view-quality');
+    qualitySelect?.addEventListener('change', () => {
+      this.setPlayQuality(isQualityLevel(qualitySelect.value) ? qualitySelect.value : 'project');
+      qualitySelect.blur();
+    });
     // The letterbox follows the viewport as panels open and close and the window resizes.
     new ResizeObserver(() => this.applyScreenShape()).observe(this.ui.viewport);
     const sceneSelect = this.ui.toolbar.querySelector<HTMLSelectElement>('.scene-select');
@@ -2926,6 +2949,11 @@ export class Editor {
     set('view-2d', this.view2D);
     const shape = this.ui.viewport.querySelector<HTMLSelectElement>('.view-aspect');
     if (shape) shape.hidden = !this.view2D;
+    const qualitySelect = this.ui.viewport.querySelector<HTMLSelectElement>('.view-quality');
+    if (qualitySelect) {
+      qualitySelect.hidden = !this.view2D && !this.engine.playing;
+      qualitySelect.value = this.playQuality;
+    }
     set('profiler', this.profiler.visible);
     set('timeline', this.timeline.visible);
     set('assistant', this.assistant?.visible ?? false);

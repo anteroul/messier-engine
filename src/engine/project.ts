@@ -15,6 +15,7 @@ import { isObject } from './data';
 import { copyAction, inputSettingsJSON, readInputSettings, type InputSettings } from './inputActions';
 import { audioSettingsJSON, readAudioSettings, type AudioSettings } from './audioBus';
 import { DEFAULT_LAYERS_2D, layers2DJSON, readLayers2D } from './layers2D';
+import { readQualityLevel, type QualityLevel } from './quality';
 
 // A project is a set of scenes plus the scripts and imported assets they share. On disk it is a folder (see
 // projectFolder.ts). Packed, as a built game carries it (and as single-file projects were saved before project
@@ -114,6 +115,8 @@ export interface ProjectManifest {
   audio?: AudioSettings;
   /** The 2D layers, bottom to top; left out while they're the default ones. */
   layers2D?: string[];
+  /** The quality level the game starts at; left out while it's `auto`. */
+  quality?: QualityLevel;
   assets: AssetEntry[];
 }
 
@@ -129,6 +132,8 @@ export class Project {
   audio: AudioSettings = { buses: [] };
   /** The project's 2D layers, bottom to top (see layers2D.ts). */
   layers2D: string[] = [...DEFAULT_LAYERS_2D];
+  /** The quality level a built game starts at (quality.ts): `auto` follows the device and the frame rate. */
+  quality: QualityLevel = 'auto';
   /**
    * Imported files. Kept in memory even when no scene uses them anymore (undo
    * can bring the objects back); only referenced assets are written out.
@@ -173,6 +178,7 @@ export class Project {
     p.input = { actions: this.input.actions.map(copyAction) };
     p.audio = { buses: this.audio.buses.map((b) => ({ ...b })) };
     p.layers2D = [...this.layers2D];
+    p.quality = this.quality;
     const ids = this.usedAssetIds(p.scenes);
     p.assets = this.assets.filter((a) => ids.has(a.id));
     return p;
@@ -250,6 +256,7 @@ export class Project {
       ...(input ? { input } : {}),
       ...(audio ? { audio } : {}),
       ...(layers2D ? { layers2D } : {}),
+      ...(this.quality !== 'auto' ? { quality: this.quality } : {}),
       assets: this.referencedAssets().map((a) => ({
         id: a.id,
         name: a.name,
@@ -380,6 +387,7 @@ export class Project {
     p.input = readInputSettings(json.input);
     p.audio = readAudioSettings(json.audio);
     p.layers2D = readLayers2D(json.layers2D);
+    p.quality = readQualityLevel(json.quality);
     for (const a of Array.isArray(json.assets) ? json.assets : []) {
       if (!isObject(a) || typeof a.id !== 'string' || !Array.isArray(a.files)) continue;
       const entry: AssetEntry = { id: a.id, name: typeof a.name === 'string' ? a.name : a.id, files: [] };

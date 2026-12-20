@@ -52,6 +52,19 @@ phone.
 
 **Risks:** desktop emulation lies about phone performance, so tiers are tuned on real devices.
 
+**Status:** built: `quality.ts` (presets, `auto` and its governor), wired to the render scale, both shadow maps'
+sizes, cascade and shadow layer caps, a light cap, the LOD bias, particles and bloom; the project's level (Build
+Settings, project.json), the player and the runtime API; the editor's Play preview (a menu at the bottom right of the
+viewport, shown in the 2D view and in Play); `get_quality` / `set_quality`. Left:
+- **Antialiasing per tier.** A "none" mode needs main-pass variants with one sample and no velocity target (and sky,
+  particle and tonemap pipelines for it), so tiers keep the scene's MSAA or TAA for now. MSAA is cheap on the tile-based
+  GPUs phones have; TAA's extra pass is the one to drop on low.
+- **The cluster grid.** Its size is compiled into the WGSL (`CLUSTER_WGSL`), so a tier can't change it without
+  pipelines per grid; the light cap covers the cost for now.
+- **The governor can't see headroom** past the display's refresh rate, and a phone in a 30 Hz power-saving mode looks
+  slow to it: it would settle at low. GPU timings (`profiler.gpu`, where `timestamp-query` exists) could tell them apart.
+- **Measuring on a real mid-range phone** (Lanternfall), then tuning the presets.
+
 ## 2. Docs, tutorials, templates
 
 **Goal:** a newcomer goes from nothing to a published game without help, and every feature is documented when it

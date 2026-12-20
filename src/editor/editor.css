@@ -453,7 +453,8 @@ body.resizing-rows * {
   flex-shrink: 0;
 }
 
-.view-aspect {
+.view-aspect,
+.view-quality {
   align-self: center;
   margin-right: 6px;
   padding: 2px 4px;
@@ -1101,7 +1102,8 @@ body.playing #viewport {
 .viewport-tab.active {
   color: var(--accent-text);
 }
-body.playing .viewport-tabs {
+/* Play keeps only the quality menu, to switch tiers while the game runs. */
+body.playing .viewport-tabs > :not(.view-quality) {
   display: none;
 }
 #profiler {
@@ -1940,6 +1942,8 @@ input.script-name {
   box-shadow: var(--shadow);
   padding: 14px 18px 16px;
   width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2037,16 +2041,16 @@ input.script-name {
 .build-hint code {
   color: var(--accent-text);
 }
+/* A label and its control side by side, the hint under the control. */
 .build-field {
-  display: flex;
+  display: grid;
+  grid-template-columns: 9em 1fr;
   align-items: center;
-  gap: 10px;
-}
-.build-field input {
-  flex: 1;
+  column-gap: 10px;
+  row-gap: 2px;
 }
 .build-physics-hint {
-  flex: 1;
+  grid-column: 2;
   color: var(--muted);
   font-size: 12px;
 }

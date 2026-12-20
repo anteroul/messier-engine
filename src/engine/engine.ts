@@ -15,6 +15,7 @@ import { draw2d } from './draw2d';
 import { Signal } from './signal';
 import { Time } from './time';
 import { profiler } from './profiler';
+import { quality } from './quality';
 import { initPhysics } from './physics';
 
 export interface FrameInfo {
@@ -194,7 +195,7 @@ export class Engine {
     scene.updateMatrices();
     p.end();
     p.begin('render');
-    this.render(scene, dt);
+    this.render(scene, dt, frameMs);
     p.end();
     // Scripts' mouse rays go through the view this frame was rendered from.
     input.setView(this.view, this.renderer.canvas.clientWidth, this.renderer.canvas.clientHeight);
@@ -211,7 +212,7 @@ export class Engine {
     p.endFrame(frameMs);
   }
 
-  private render(scene: Scene, dt: number): void {
+  private render(scene: Scene, dt: number, frameMs: number): void {
     // After the update, so a camera moved by a behaviour is rendered where it is now.
     const camObj = this.useSceneCamera ? scene.activeCamera() : null;
     this.viewObject = camObj;
@@ -220,6 +221,8 @@ export class Engine {
     const canvas = this.renderer.canvas;
     // Hidden viewport (e.g. the editor's Scripts tab): keep simulating, skip drawing.
     if (canvas.clientWidth === 0 || canvas.clientHeight === 0) return;
+    // `auto` quality follows the frame rate of the frames actually drawn.
+    quality.frame(frameMs / 1000);
     view.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
     this.overlay.begin(view, canvas.clientHeight);
     const frame: FrameInfo = { dt, time: this.time, playTime: this.playing ? Time.time : 0, alpha: this.playing ? Time.alpha : 0 };

@@ -14,10 +14,18 @@ Add a line under **Unreleased** with every user-visible change.
 
 - Search boxes in the hierarchy and the Assets panel: type part of a name to see only the matching objects (with their
   parents) or files. `Ctrl+F` jumps to the search, `Enter` selects every matching object, and `Esc` clears it.
+- Quality tiers (`high`, `medium`, `low`, and `auto`) so one game runs on phones and looks its best on desktops.
+  Lower tiers render fewer pixels, with smaller shadow maps and fewer cascades, fewer lights, coarser levels of detail
+  sooner, fewer particles and (low) no bloom; scenes don't change. A built game starts at the project's level (Build
+  settings → Quality, saved in project.json); `auto`, the default, starts at medium on phones and low without a
+  graphics card, then follows the frame rate. Scripts change it with `quality.set()`; Play previews any tier from the
+  viewport's quality menu; agents get `get_quality` and `set_quality`.
+
 ### Changed
 
 - New logo: the editor's toolbar and the browser tab show the Messier app icon, and the official logos (icon and
   wordmark, in black and white) are in `public/brand/`.
+- Build settings: hints sit under their settings, and the dialog scrolls in short windows.
 
 ## [0.16.0] - 2026-12-19
 

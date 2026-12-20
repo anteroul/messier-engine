@@ -186,3 +186,12 @@ export function bindTextInput(canvas: HTMLCanvasElement, options: { active?: () 
     if (input.wantsTextInput && active()) focus();
   });
 }
+
+/** Whether the page runs on a phone or a tablet, for `auto` quality's starting tier. */
+export function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const hint = (navigator as { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile;
+  if (hint === true) return true;
+  // iPadOS asks for desktop pages and says it's a Mac; only its touch screen gives it away.
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+}

@@ -7,6 +7,7 @@ import { isObject } from './data';
 import { copyAction, inputSettingsJSON, readInputSettings } from './inputActions';
 import { audioSettingsJSON, readAudioSettings } from './audioBus';
 import { layers2DJSON, readLayers2D } from './layers2D';
+import { readQualityLevel } from './quality';
 import { MODEL_EXTENSIONS, isAudioFile, isImageFile, loadModelFromBytes, newAssetId, recordingResolver, type MemoryFile, type ResourceResolver } from './loaders';
 
 // A project on disk, Godot/Unity style:
@@ -122,6 +123,7 @@ export function manifestText(project: Project): string {
       ...(input ? { input } : {}),
       ...(audio ? { audio } : {}),
       ...(layers2D ? { layers2D } : {}),
+      ...(project.quality !== 'auto' ? { quality: project.quality } : {}),
     },
     null,
     2,
@@ -198,6 +200,7 @@ export async function loadProjectFolder(io: FolderIO): Promise<LoadedFolder> {
   project.input = readInputSettings(manifest.input, warnings);
   project.audio = readAudioSettings(manifest.audio, warnings);
   project.layers2D = readLayers2D(manifest.layers2D, warnings);
+  project.quality = readQualityLevel(manifest.quality, warnings);
   for (const path of await listFiles(io, SCRIPTS_DIR)) {
     if (isScriptPath(path)) project.scripts.push({ name: fileStem(path), source: text(await io.read(path)) });
   }
@@ -310,6 +313,7 @@ export async function writeProjectFolder(io: FolderIO, project: Project): Promis
   out.input = { actions: project.input.actions.map(copyAction) };
   out.audio = { buses: project.audio.buses.map((b) => ({ ...b })) };
   out.layers2D = [...project.layers2D];
+  out.quality = project.quality;
 
   const usedAssets = new Set<string>();
   const unique = (path: string) => {

@@ -38,6 +38,7 @@ import { MAX_LOCAL_SHADOW_LAYERS, MAX_SHADOW_CASCADES, assignLocalShadows, compu
 import { frustumPlanes, selectLights } from './culling';
 import { EnvironmentMaps, type EnvironmentHandles } from './environment';
 import { describeAdapter, isSoftwareAdapter, type AdapterDescription } from './gpuAdapter';
+import { quality } from './quality';
 import { MeshPipelines, allMeshVariantKeys, meshVariantKey, type MeshPass, type MeshVariantKey } from './pipelines';
 import type { Antialiasing, PostProcessing } from './postProcessing';
 import { CLUSTER_WGSL } from './clusters';
@@ -48,10 +49,6 @@ import { TERRAIN_LAYERS, Terrain, type TerrainData } from './terrain';
 
 /** Lights a frame draws at most. Each pixel only loops over the ones its cluster lists (clusters.ts). */
 export const MAX_LIGHTS = 4096;
-/** Texels across each cascade's layer of the shadow map. */
-const SHADOW_MAP_SIZE = 2048;
-/** Texels across each layer of the point and spot light shadow map. */
-const LOCAL_SHADOW_MAP_SIZE = 1024;
 /**
  * Each shadow view's matrix sits at its own offset of the shadow frame buffer (uniform offsets align to 256): the
  * cascades first, then the point and spot light layers.
@@ -271,11 +268,12 @@ export class Renderer {
   /** Clustered lighting: the per-cluster light lists the main pass reads, and the pass that fills them. */
   readonly clusters: LightClustering;
   private readonly shadowFrameBuffer: GPUBuffer;
-  private readonly shadowMap: GPUTexture;
-  private readonly shadowMapView: GPUTextureView;
+  // Sized by the quality tier (`ensureShadowMaps()`).
+  private shadowMap!: GPUTexture;
+  private shadowMapView!: GPUTextureView;
   /** Point and spot light shadows: a layer per spot light, six per point light (see shadows.ts). */
-  private readonly localShadowMap: GPUTexture;
-  private readonly localShadowMapView: GPUTextureView;
+  private localShadowMap!: GPUTexture;
+  private localShadowMapView!: GPUTextureView;
   /** Each local shadow layer's matrix, for the main pass. */
   private readonly localShadowBuffer: GPUBuffer;
   private readonly localShadowData = new Float32Array(MAX_LOCAL_SHADOW_LAYERS * 16);
@@ -372,6 +370,8 @@ export class Renderer {
     this.device = device;
     this.adapter = adapter;
     this.softwareAdapter = isSoftwareAdapter(adapter);
+    // `auto` quality starts low on a software adapter.
+    quality.setDevice({ software: this.softwareAdapter });
     this.compressedFormat = device.features.has('texture-compression-bc') ? 'bc7' : device.features.has('texture-compression-astc') ? 'astc' : device.features.has('texture-compression-etc2') ? 'etc2' : 'rgba8';
     device.lost.then((info) => console.error(`WebGPU device lost (${info.reason}): ${info.message}`));
     device.addEventListener('uncapturederror', (e) => console.error('WebGPU error:', (e as GPUUncapturedErrorEvent).error.message));
@@ -605,21 +605,7 @@ export class Renderer {
       size: SHADOW_SLOTS * SHADOW_SLOT_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    // A layer per cascade.
-    this.shadowMap = device.createTexture({
-      label: 'shadow-map',
-      size: [SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, MAX_SHADOW_CASCADES],
-      format: SHADOW_FORMAT,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    this.shadowMapView = this.shadowMap.createView({ dimension: '2d-array' });
-    this.localShadowMap = device.createTexture({
-      label: 'local-shadow-map',
-      size: [LOCAL_SHADOW_MAP_SIZE, LOCAL_SHADOW_MAP_SIZE, MAX_LOCAL_SHADOW_LAYERS],
-      format: SHADOW_FORMAT,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    this.localShadowMapView = this.localShadowMap.createView({ dimension: '2d-array' });
+    this.ensureShadowMaps(quality.settings.shadowMapSize, quality.settings.localShadowMapSize);
     this.localShadowBuffer = device.createBuffer({
       label: 'local-shadow-matrices',
       size: MAX_LOCAL_SHADOW_LAYERS * 64,
@@ -725,8 +711,35 @@ export class Renderer {
     });
   }
 
+  /**
+   * The shadow maps at the quality tier's sizes: (re)made when a size changes, with the frame bind group that samples
+   * them. Returns whether they were.
+   */
+  private ensureShadowMaps(size: number, localSize: number): boolean {
+    if (this.shadowMap?.width === size && this.localShadowMap?.width === localSize) return false;
+    this.shadowMap?.destroy();
+    this.localShadowMap?.destroy();
+    // A layer per cascade.
+    this.shadowMap = this.device.createTexture({
+      label: 'shadow-map',
+      size: [size, size, MAX_SHADOW_CASCADES],
+      format: SHADOW_FORMAT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.shadowMapView = this.shadowMap.createView({ dimension: '2d-array' });
+    this.localShadowMap = this.device.createTexture({
+      label: 'local-shadow-map',
+      size: [localSize, localSize, MAX_LOCAL_SHADOW_LAYERS],
+      format: SHADOW_FORMAT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.localShadowMapView = this.localShadowMap.createView({ dimension: '2d-array' });
+    return true;
+  }
+
   private resizeIfNeeded(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // The quality tier's render scale lowers the canvas's resolution; the browser scales it up to the page.
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * quality.settings.renderScale;
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
     if (w === this.width && h === this.height) return;
@@ -1243,19 +1256,21 @@ export class Renderer {
     const stats = this.stats;
     stats.drawCalls = stats.triangles = stats.instances = stats.culled = stats.occluded = stats.lights = stats.lightsDropped = stats.shadowCasters = stats.elements2D = stats.particleSystems = stats.foliage = 0;
     const builds = this.meshPipelines.builds;
+    const q = quality.settings;
+    if (this.ensureShadowMaps(q.shadowMapSize, q.localShadowMapSize)) this.frameBindGroup = this.makeFrameBindGroup(this.frameSky);
 
     // Gather live renderables and lights from the scene's component registry.
     const draws = this.draws;
     draws.length = 0;
     // Hand-made levels of detail: each LODGroup's other levels are hidden for this view.
-    updateLODGroups(scene, camera);
+    updateLODGroups(scene, camera, q.lodBias);
     for (const r of scene.query(MeshRenderer)) if (r.mesh && r.material && r.mesh.indices.length > 0 && !lodHidden(r)) draws.push(r);
     // Terrain chunks, each at the detail its distance from the camera calls for: renderers of objects outside the scene.
     for (const t of scene.query(Terrain)) for (const r of t.renderers(camera.position)) draws.push(r);
     const viewProj = camera.viewProjection();
     // The lights that reach into the view, the most relevant first past MAX_LIGHTS (directional ones always).
     const lightObjects = this.frameLights;
-    stats.lightsDropped = selectLights(scene.query(Light), camera.position, frustumPlanes(viewProj, this.viewPlanes), MAX_LIGHTS, lightObjects);
+    stats.lightsDropped = selectLights(scene.query(Light), camera.position, frustumPlanes(viewProj, this.viewPlanes), Math.min(MAX_LIGHTS, q.maxLights), lightObjects);
     // Temporal antialiasing: a subpixel offset per frame (meshes only: viewProj stays unjittered for the helpers drawn
     // after the resolve), and the history starts over on a new size, scene or camera.
     const post = scene.post;
@@ -1307,7 +1322,7 @@ export class Renderer {
     });
     // Point and spot shadows: layers for the lights that reach into the view, nearest first. A light's params.z is its
     // first layer (-1: none), params.w the texel size per unit of distance (common.wgsl).
-    const localShadows = assignLocalShadows(localRequests, camera.position, frustumPlanes(viewProj, this.viewPlanes), MAX_LOCAL_SHADOW_LAYERS, LOCAL_SHADOW_MAP_SIZE);
+    const localShadows = assignLocalShadows(localRequests, camera.position, frustumPlanes(viewProj, this.viewPlanes), Math.min(MAX_LOCAL_SHADOW_LAYERS, q.localShadowLayers), q.localShadowMapSize);
     const localViews: Mat4[] = [];
     localShadows.forEach((ls, i) => {
       if (!ls) return;
@@ -1322,7 +1337,7 @@ export class Renderer {
     if (lightObjects.length > 0) device.queue.writeBuffer(this.lightBuffer, 0, ld, 0, lightObjects.length * LIGHT_FLOATS);
     stats.lights = lightObjects.length;
 
-    const cascades = shadowIndex >= 0 ? computeCascades(camera, shadowDir, scene.shadowDistance, scene.shadowCascades, SHADOW_MAP_SIZE) : [];
+    const cascades = shadowIndex >= 0 ? computeCascades(camera, shadowDir, scene.shadowDistance, Math.min(scene.shadowCascades, q.shadowCascades), q.shadowMapSize) : [];
     // Each shadow view's slot: its matrix, then the time (shadow.wgsl's ShadowFrame; foliage wind sways with it).
     const shadowTime = new Float32Array([options.time ?? 0, 0, 0, 0]);
     const writeShadowView = (slot: number, m: Readonly<Mat4>) => {
@@ -1343,7 +1358,7 @@ export class Renderer {
     fu[24] = lightObjects.length;
     fi[25] = shadowIndex;
     fv[26] = options.time ?? 0;
-    fv[27] = 1 / SHADOW_MAP_SIZE;
+    fv[27] = 1 / q.shadowMapSize;
     const sky = scene.sky;
     const skyMode = sky.effectiveMode;
     const skyTexture = skyMode === 'image' ? sky.texture : null;
@@ -1399,7 +1414,7 @@ export class Renderer {
     list.morphs = this.morphs.weightCount > 1 ? this.morphs : null;
     // Levels of detail by screen size: cot(fov / 2) turns a radius over a distance into a share of half the screen
     // (orthographic views keep level 0).
-    const lodScale = camera.orthographic ? 0 : 1 / Math.tan(((camera.fovDeg * Math.PI) / 180) / 2);
+    const lodScale = camera.orthographic ? 0 : q.lodBias / Math.tan(((camera.fovDeg * Math.PI) / 180) / 2);
     list.gpu = this.gpuCulling && this.device.features.has('indirect-first-instance');
     list.build(draws, viewProj, camera.position, [...cascades.map((c) => c.viewProj), ...localViews], this.frustumCulling, lodScale);
     if (taa) {
@@ -1568,7 +1583,7 @@ export class Renderer {
       this.historyIndex ^= 1;
       this.historyValid = true;
     }
-    const bloom = post.bloom > 0 ? this.addBloom(g, sceneColor, !taa, post, scene.exposure) : null;
+    const bloom = post.bloom > 0 && q.bloom ? this.addBloom(g, sceneColor, !taa, post, scene.exposure) : null;
     // With a sky, the background only shows where the sky pass doesn't draw (nowhere).
     const bg = skyMode === 'color' ? scene.background : [0, 0, 0];
     const td = this.tonemapData;

@@ -17,6 +17,7 @@ import {
 import { DEFAULT_ACTIONS, copyAction, type InputAction } from '../engine/inputActions';
 import type { BusSettings } from '../engine/audioBus';
 import { setLayers2D } from '../engine/layers2D';
+import type { QualityLevel } from '../engine/quality';
 import type { ChangeSet } from '../agent/changes';
 import { prefabText } from '../engine/prefab';
 import { GameObject, Scene } from '../engine/scene';
@@ -215,6 +216,16 @@ export class ProjectSession {
       setAudioBuses: (buses, changes) => session.setAudioBuses(buses, changes),
       layers2D: () => [...session.project.layers2D],
       setLayers2D: (layers, changes) => session.setLayers2D(layers, changes),
+      quality: () => session.project.quality,
+      setQuality: (level, changes) => {
+        const before = session.project.quality;
+        const apply = (l: QualityLevel) => {
+          session.project.quality = l;
+          session.manifestChanged = true;
+        };
+        changes.custom(() => apply(level), () => apply(before));
+        apply(level);
+      },
       animation: (id, index) => res.animation({ asset: id, index }),
       createAnimation: (clip, changes) => Promise.resolve(session.createAnimation(clip, changes)),
       writeAnimation: (id, clip, changes) => session.writeAnimation(id, clip, changes),
@@ -441,6 +452,7 @@ export class ProjectSession {
       inputActions: [...DEFAULT_ACTIONS.filter((d) => !p.input.actions.some((a) => a.name === d.name)), ...p.input.actions].map((a) => `${a.name} (${a.type})`),
       ...(p.audio.buses.length ? { audioBuses: p.audio.buses.map((b) => b.name) } : {}),
       layers2D: p.layers2D,
+      quality: p.quality,
       ...(this.loadWarnings.length ? { loadWarnings: this.loadWarnings } : {}),
     };
   }

@@ -2375,8 +2375,28 @@ check('Compress textures, always: the editor compresses the project\'s images, a
   /compressed/.test(always.status) && always.html.includes('id="messier-basis"'), always.status);
 await page.select('.build-compress', 'off');
 check('…and turns off again', await state(() => window.editor.project.project.build.compressTextures === undefined));
+await page.select('.build-quality', 'low');
+check('Quality: the level the game starts at, saved with the project', await state(() => window.editor.project.project.manifest().quality === 'low'));
 await page.keyboard.press('Escape');
 check('build settings are saved with the project', (await state(() => window.editor.project.project.manifest().build.scenes.map((s) => s.enabled).join())) === 'true,true,true,true,true,true,false');
+// Play runs at the game's quality (low: half the resolution) or the one picked to preview; the editor's view stays high.
+{
+  const scale = () => state(() => window.engine.renderer.width / (window.engine.renderer.canvas.clientWidth * Math.min(devicePixelRatio, 2)));
+  const editing = await scale();
+  await state(() => window.editor.startPlay());
+  await sleep(300);
+  const game = { scale: await scale(), menu: await page.$eval('.view-quality', (e) => !e.hidden && getComputedStyle(e).display !== 'none') };
+  await page.select('.view-quality', 'medium');
+  await sleep(300);
+  const previewed = await scale();
+  await state(() => window.editor.stopPlay());
+  await sleep(300);
+  const stopped = await scale();
+  await page.select('.view-quality', 'project');
+  check('Play runs at the game\'s quality or the previewed one, and the editor at high', Math.abs(editing - 1) < 0.01 && Math.abs(game.scale - 0.5) < 0.01 && game.menu
+    && Math.abs(previewed - 0.75) < 0.01 && Math.abs(stopped - 1) < 0.01, JSON.stringify({ editing, game, previewed, stopped }));
+  await state(() => (window.editor.project.project.quality = 'auto'));
+}
 
 // ---- Terrain: ＋ Add → Terrain makes a flat terrain (and its .terrain asset) that a click in the viewport picks
 {
