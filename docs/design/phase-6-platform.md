@@ -1,8 +1,8 @@
 # Phase 6: Platform
 
 **Status:** in progress: step 1 (mobile quality tiers) built. Roadmap: Phase 6 (mobile quality tiers; docs,
-tutorials, templates; graphics coverage and WebGPU compatibility mode; plugin / package system; WebGL2 fallback;
-networking; desktop export).
+tutorials, templates; graphics coverage and WebGPU compatibility mode; installable web games; plugin / package
+system; WebGL2 fallback; networking; native export for desktop and mobile).
 
 Phase 6 takes games made in Messier to more devices and more places, and opens the engine to other people's code.
 Each item has a goal, a design against what exists today, the files it touches, steps, tests and risks, as in the
@@ -15,12 +15,13 @@ Each item has a goal, a design against what exists today, the files it touches, 
 | 1 | Mobile quality tiers | Phones are where most web games are played; Phase 5's features need a way to scale down |
 | 2 | Docs, tutorials, templates | Runs alongside everything else, so new features ship documented |
 | 3 | Graphics coverage: reporting, WebGPU compatibility mode | Measures who can't play, and reaches older Android phones with the same renderer |
-| 4 | Plugin / package system | Lets people share scripts, prefabs and tools, which networking helpers and templates can then use |
-| 5 | WebGL2 fallback | The largest item: a second, reduced backend for the phones and browsers WebGPU still misses |
-| 6 | Networking | Needs packages for its helpers, and a determinism decision before rollback netcode |
-| 7 | Desktop export | Packaging only; gains most once the rest is in |
+| 4 | Installable web games | Home-screen games that play offline, on every phone, for a few days' work and no store |
+| 5 | Plugin / package system | Lets people share scripts, prefabs and tools, which networking helpers and templates can then use |
+| 6 | WebGL2 fallback | The largest item: a second, reduced backend for the phones and browsers WebGPU still misses |
+| 7 | Networking | Needs packages for its helpers, and a determinism decision before rollback netcode |
+| 8 | Native export: desktop and mobile stores | Packaging only; gains most once the rest is in, and mobile apps need the WebGL2 fallback |
 
-Steps 4 and 5 don't depend on each other; the WebGL2 backend can start once step 3's measurements are in.
+Steps 5 and 6 don't depend on each other; the WebGL2 backend can start once step 3's measurements are in.
 
 ## 1. Mobile quality tiers
 
@@ -103,7 +104,7 @@ before each step):**
 | Android, Firefox | Not shipped (behind a flag) | Every Firefox for Android player |
 
 Published estimates put hardware WebGPU at roughly 80–85% of mobile users: about one phone player in six or seven
-can't play. For games shared as links, that's too many, which settles the fallback question: Messier gets one (step 5).
+can't play. For games shared as links, that's too many, which settles the fallback question: Messier gets one (step 6).
 
 **Design:**
 - **Reporting:** the player already tells a software adapter from a GPU (`gpuAdapter.ts`) and shows a page when
@@ -138,7 +139,39 @@ environment cubes; the render test on the OpenGL ES backend; a real Android devi
 **Risks:** compatibility devices are the slowest phones there are, so the `low` tier must be tuned on one. Driver
 bugs on old OpenGL ES stacks; the render test catches only Dawn's.
 
-## 4. Plugin / package system
+## 4. Installable web games
+
+**Goal:** a player adds a Messier game to their phone's home screen and it opens full screen, offline, like an app,
+with no app store and nothing for the author to sign.
+
+**Design:**
+- **Build Settings → Installable** (`Project.build.installable`, `messier build --installable`): the zip gets, next to
+  `index.html`:
+  - `manifest.webmanifest`: the title, `display: fullscreen`, an orientation (any, landscape or portrait, a build
+    setting), background and theme colors, icons;
+  - icons at 192 and 512 pixels (and a maskable one), from an image asset the author picks, or a plain default made
+    from the title's first letter;
+  - `sw.js`, a service worker that caches the page and every file of the build when it's first opened (split builds'
+    `data/` files too, which `Project.fetchFile` then gets from the cache), so the game starts offline after one visit.
+    The cache is named after a hash of the build, and a new upload replaces it on the next visit.
+- **The page** links the manifest, registers the worker when the game is served over HTTP(S), and does nothing extra
+  from `file://`, where service workers don't exist (a single-file game still plays from the disk as before).
+- **iOS:** Safari has no install prompt; "Add to Home Screen" from the share menu uses the same manifest. The page sets
+  the Apple touch icon and status bar meta tags too.
+- **Save data** stays in `localStorage`, which an installed game keeps.
+
+**Files:** `src/gamePage.ts` (manifest link, worker registration), a new `src/serviceWorker.ts` (built into the zip, no
+DOM beyond the worker's), `src/zip.ts` callers in `src/editor/build.ts` and `src/cli/build.ts`, `src/player.ts`
+(`fetchFile` through the cache), `project.ts` (the setting).
+
+**Tests:** `test:ui` already serves and plays the built demo; it serves an installable build over HTTP, checks the
+worker cached every file, then plays it again with the network off.
+
+**Risks:** a stale cache keeps an old version running; the hash-named cache and "new version on the next visit" are
+the answer, and the player can show a small "updated, reload" notice. Some hosts (itch.io) serve games from a path or
+frame where a worker may not register; the game then simply isn't installable there.
+
+## 5. Plugin / package system
 
 **Goal:** share and reuse scripts, prefabs, assets and editor tools between projects and people.
 
@@ -167,7 +200,7 @@ trust prompt; agent tools.
 contains before it's trusted. Breaking API changes in the engine break packages; packages declare the engine versions
 they support.
 
-## 5. WebGL2 fallback
+## 6. WebGL2 fallback
 
 **Decided:** build it. Step 3's table is why: iPhones before iOS 26, Firefox for Android and Samsung's Xclipse phones
 have no WebGPU at all, compatibility mode or not.
@@ -216,7 +249,7 @@ particles and foliage; the environment bake; the player choosing it; the editor 
 bugs: `tests/render` runs every scene on both and compares them at `low` within a tolerance. Shader translation
 can fail on WGSL features GLSL ES lacks; keeping the translated set in CI shows it when a shader change breaks it.
 
-## 6. Networking
+## 7. Networking
 
 **Goal:** multiplayer web games: talking to a server, and players connecting to each other.
 
@@ -238,7 +271,12 @@ transport for `run`), an example project.
 **Risks:** NAT traversal fails for some players without a TURN relay, which costs money to run; documented, with TURN
 configuration left to the game.
 
-## 7. Desktop export
+## 8. Native export
+
+The same project as an app: on desktops first, then in the mobile stores. Both wrap the built game in a shell around a
+web engine rather than porting the engine, so a game behaves the same everywhere.
+
+### Desktop
 
 **Goal:** a downloadable game for Windows, macOS and Linux (and stores such as Steam later) from the same project.
 
@@ -260,3 +298,29 @@ shell template, `scripts/player-plugin.mjs` (licenses).
 
 **Risks:** platform packaging tools are a build-time dependency, kept out of the engine and the editor; unsigned
 macOS apps are hard to open, so signing must be explained clearly.
+
+### Mobile stores
+
+**Goal:** the same project as an iOS and Android app, for the App Store and Google Play.
+
+**Design:**
+- **A web-view shell (Capacitor or a small one of our own),** not a native engine: the game runs in the system's web
+  view exactly as in the browser. On iOS that's WebKit, which has WebGPU from iOS 26; on Android, whether the system
+  WebView has WebGPU on every device must be measured first. That's why this comes after the WebGL2 fallback: where the
+  view has no WebGPU, the game still runs.
+- **What changes for a mobile app:**
+  - save data through the same `save.setStorage()` hook, into the app's own storage;
+  - the screen orientation, the status bar and the safe area (notches) from the build settings, the latter readable
+    from scripts so HUDs stay clear of it;
+  - the app's icon and splash from the installable game's settings (step 4);
+  - pausing when the app goes to the background (audio, `Time`), which the browser does for a tab but a shell must
+    pass on.
+- **Building:** a **Mobile** target in Build Settings and `messier build --android` / `--ios`, producing a project for
+  Android Studio and one for Xcode with the game inside; the final signed build is made there. Building needs those
+  tools and the author's developer accounts, so it's documented rather than automated, like desktop signing.
+
+**Files:** as for desktop, plus a mobile shell template and `src/player.ts` (the mobile host: lifecycle, safe area).
+
+**Risks:** store review rules for web-view apps (Apple asks for app-like behavior, which a full-screen game has);
+Android web views that lag behind Chrome; the shell's own updates. Measure WebGPU in the Android WebView on real
+devices before starting.

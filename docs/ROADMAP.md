@@ -78,11 +78,13 @@ Plan: [design/phase-6-platform.md](design/phase-6-platform.md).
 - [ ] Docs, tutorials, templates
 - [ ] Graphics coverage: report which graphics path a game got; WebGPU compatibility mode (OpenGL ES 3.1) for older
   Android phones
+- [ ] Installable web games: a manifest, icons and an offline service worker, so a game goes on the home screen
 - [ ] Plugin / package system
 - [ ] WebGL2 fallback (decided: build it, as the `low` tier's backend behind a shared renderer interface; about one phone
   player in six or seven has no WebGPU)
 - [ ] Networking: WebSocket, WebRTC
-- [ ] Desktop export: Electron first, Tauri later
+- [ ] Native export: desktop (Electron first, Tauri later), then iOS and Android apps in a web-view shell (after the
+  WebGL2 fallback)
 
 ## Alongside: the command line and agent tools
 
