@@ -10,6 +10,11 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- Search boxes in the hierarchy and the Assets panel: type part of a name to see only the matching objects (with their
+  parents) or files. `Ctrl+F` jumps to the search, `Enter` selects every matching object, and `Esc` clears it.
+
 ## [0.16.0] - 2026-12-19
 
 ### Added
