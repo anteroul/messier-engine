@@ -10,6 +10,11 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Changed
+
+- New logo: the editor's toolbar and the browser tab show the Messier app icon, and the official logos (icon and
+  wordmark, in black and white) are in `public/brand/`.
+
 ## [0.16.0] - 2026-12-19
 
 ### Added
