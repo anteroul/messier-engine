@@ -225,16 +225,17 @@ body.resizing-rows * {
     padding-right: 6px;
   }
 }
+/* The app icon (public/brand/messier-icon-mono.svg): the M is cut out of the tile, so it shows the toolbar through. */
 .brand {
-  white-space: nowrap;
-  font-weight: 700;
-  color: var(--accent);
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  letter-spacing: 0.04em;
+  display: flex;
+  flex: none;
+  color: var(--text);
   margin-right: 6px;
+}
+.brand svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
 }
 .group {
   display: flex;
