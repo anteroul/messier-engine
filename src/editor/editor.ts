@@ -2697,6 +2697,13 @@ export class Editor {
         else this.selectAll();
         return;
       }
+      // Find: the Assets panel's search while it has the focus, the hierarchy's otherwise.
+      if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyF') {
+        e.preventDefault();
+        if (this.assets.visible && this.assets.root.contains(target)) this.assets.focusSearch();
+        else this.hierarchy.focusSearch();
+        return;
+      }
       if (mod) return;
       switch (e.code) {
         case 'KeyW': this.setMode('translate'); break;

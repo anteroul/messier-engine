@@ -4,7 +4,7 @@ import { ContextMenu, type MenuEntry } from './contextMenu';
 import { kindOf } from './project';
 import { preferences } from './preferences';
 import { Thumbnails } from './thumbnails';
-import { button, el } from './ui';
+import { button, el, matchesQuery, searchInput } from './ui';
 
 /** dataTransfer type of an asset dragged out of the Assets panel; the value is the asset id. */
 export const ASSET_MIME = 'application/x-messier-asset';
@@ -34,13 +34,16 @@ const iconSize = (value: number) => Math.round(MIN_ICON + ((MAX_ICON - MIN_ICON)
 
 /**
  * The project's imported files: assets/ of a folder project, by directory. New files appear as they're added to the
- * folder (or dropped here). Rows drag into the viewport, the hierarchy and the inspector.
+ * folder (or dropped here). Rows drag into the viewport, the hierarchy and the inspector. The search box keeps the files
+ * whose names match.
  */
 export class AssetsPanel {
   readonly root: HTMLElement;
   private readonly list: HTMLElement;
   private readonly thumbnails: Thumbnails;
   private readonly slider: HTMLInputElement;
+  private readonly search: HTMLInputElement;
+  private query = '';
   private dirty = true;
 
   constructor(private readonly editor: Editor) {
@@ -60,12 +63,16 @@ export class AssetsPanel {
       this.slider.value = String(Math.round(s.assetIconSize));
       this.applySize();
     });
+    this.search = searchInput('Search assets', (query) => {
+      this.query = query;
+      this.markDirty();
+    });
     const importBtn = button('＋ Import', () => this.editor.pickFiles(), 'btn btn-small');
     importBtn.title = 'Import files into the project';
     const close = button('✕', () => this.editor.toggleAssets(false), 'btn btn-small');
     close.title = 'Hide the assets';
     this.root = el('section', { id: 'assets-panel', class: 'assets-panel', 'aria-label': 'Assets' }, [
-      el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Assets' }), el('div', { class: 'group' }, [this.slider, importBtn, close])]),
+      el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Assets' }), el('div', { class: 'group' }, [this.search, this.slider, importBtn, close])]),
       this.list,
     ]);
     // Files dropped here are imported without being placed in the scene; an object from the hierarchy becomes a prefab.
@@ -101,6 +108,12 @@ export class AssetsPanel {
     this.dirty = true;
   }
 
+  /** Ctrl+F: puts the cursor in the search box. */
+  focusSearch(): void {
+    this.search.focus();
+    this.search.select();
+  }
+
   get visible(): boolean {
     return !this.root.hidden;
   }
@@ -127,16 +140,20 @@ export class AssetsPanel {
     this.dirty = false;
     const pm = this.editor.project;
     const assets = [...pm.assets].sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+    // Thumbnails of the files the search hides are kept, so clearing it doesn't make them again.
     this.thumbnails.retain(assets);
+    const shown = this.query ? assets.filter((a) => matchesQuery(label(a), this.query)) : assets;
     const rows: HTMLElement[] = [];
     let lastDir: string | null = null;
-    for (const a of assets) {
+    for (const a of shown) {
       const dir = a.path ? dirName(a.path) : '';
       if (dir && dir !== lastDir) rows.push(el('div', { class: 'asset-dir', text: `${dir}/` }));
       lastDir = dir;
       rows.push(this.row(a, dir ? dir.split('/').length : 0));
     }
-    if (!rows.length) {
+    if (!rows.length && assets.length) {
+      rows.push(el('p', { class: 'hint assets-empty', text: `No assets match “${this.search.value.trim()}”` }));
+    } else if (!rows.length) {
       rows.push(el('p', {
         class: 'hint assets-empty',
         text: pm.folderName
@@ -149,7 +166,7 @@ export class AssetsPanel {
 
   private row(a: Asset, depth: number): HTMLElement {
     const kind = kindOf(a);
-    const label = a.path ? fileName(a.path) : a.files[0]?.name ?? a.name;
+    const name = label(a);
     // A clip's curves are unreadable at list size: there it's the clapper, which the grid puts on the curves.
     const thumb = this.visible && (this.grid || kind !== 'animation') ? this.thumbnails.get(a) : null;
     const icon = thumb
@@ -161,13 +178,13 @@ export class AssetsPanel {
     const row = el('div', {
       class: `asset-row${this.grid ? ' asset-tile' : ''} asset-${kind}`,
       draggable: kind === 'other' ? undefined : 'true',
-      title: `${a.path ? `${ASSETS_DIR}/${a.path}` : label}\n${HINTS[kind]}`,
+      title: `${a.path ? `${ASSETS_DIR}/${a.path}` : name}\n${HINTS[kind]}`,
       'data-asset': a.id,
-    }, [el('span', { class: `asset-icon icon-${kind}` }, [icon, badge]), el('span', { class: 'asset-name', text: label })]);
+    }, [el('span', { class: `asset-icon icon-${kind}` }, [icon, badge]), el('span', { class: 'asset-name', text: name })]);
     if (!this.grid) row.style.paddingLeft = `${10 + depth * 12}px`;
     row.addEventListener('dragstart', (e) => {
       e.dataTransfer?.setData(ASSET_MIME, a.id);
-      e.dataTransfer?.setData('text/plain', label);
+      e.dataTransfer?.setData('text/plain', name);
       if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
     });
     row.addEventListener('dblclick', () => this.use(a));
@@ -235,6 +252,11 @@ function clapper(className: string): HTMLElement {
   const span = el('span', { class: className });
   span.innerHTML = CLAPPER;
   return span;
+}
+
+/** The name a row shows, and the search matches: the file's name. */
+function label(a: Asset): string {
+  return a.path ? fileName(a.path) : a.files[0]?.name ?? a.name;
 }
 
 function sortKey(a: Asset): string {

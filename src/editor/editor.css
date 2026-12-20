@@ -825,6 +825,25 @@ body.view-scripts .assets-panel {
   color: var(--muted);
   padding: 12px;
 }
+/* Search boxes: under the hierarchy's title, in the Assets panel's header. */
+.panel-search {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+input.search {
+  font-size: 12px;
+}
+.assets-panel input.search {
+  width: 180px;
+  padding: 2px 5px;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+}
+/* Ancestors shown for context around the search's matches. */
+.tree-row.search-context .tree-name {
+  opacity: 0.5;
+}
 
 /* Inspector */
 .section {

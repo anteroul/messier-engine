@@ -1366,6 +1366,43 @@ await page.screenshot({ path: `${OUT}/ui-assets-dock.png` });
 check('the assets tab shows the assets in the dock, and the timeline tab takes its place',
   dockAssets.assets && !dockAssets.timeline && dockAssets.rows > 0 && !dockSwitched.assets && dockSwitched.timeline, JSON.stringify({ dockAssets, dockSwitched }));
 
+// --- Search: Ctrl+F finds objects by name (with their ancestors), Enter selects them, Esc clears; the same for assets.
+await page.evaluate(() => document.getElementById('gpu-canvas').focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyF');
+await page.keyboard.up('Control');
+await page.keyboard.type('point light');
+await sleep(100);
+const found = await state(() => ({
+  focused: document.activeElement?.matches('#hierarchy-panel input.search'),
+  rows: [...document.querySelectorAll('#hierarchy .tree-row')].map((r) => [r.querySelector('.tree-name').textContent, r.classList.contains('search-match')]),
+}));
+await page.keyboard.press('Enter');
+await sleep(100);
+const foundSelected = await state(() => window.editor.selection.items.map((o) => o.name));
+await page.focus('#hierarchy-panel input.search');
+await page.keyboard.press('Escape');
+await sleep(100);
+const cleared = await state(() => document.querySelectorAll('#hierarchy .tree-row').length);
+check('hierarchy search shows the matches with their ancestors, Enter selects them, Esc clears',
+  found.focused && found.rows.length > 2 && found.rows.every(([name, match]) => match === /point light/i.test(name)) && found.rows.some(([, match]) => !match)
+    && foundSelected.length === found.rows.filter(([, m]) => m).length && cleared > found.rows.length, JSON.stringify({ found, foundSelected, cleared }));
+await page.evaluate(() => document.querySelector('.assets-list').focus());
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyF');
+await page.keyboard.up('Control');
+await page.keyboard.type('LANTERN');
+await sleep(100);
+const foundAssets = await state(() => ({
+  focused: document.activeElement?.matches('#assets-panel input.search'),
+  names: [...document.querySelectorAll('.asset-name')].map((e) => e.textContent),
+}));
+await page.keyboard.press('Escape');
+await sleep(100);
+const allAssets = await state(() => document.querySelectorAll('.asset-name').length);
+check('assets search keeps the files whose names match', foundAssets.focused && foundAssets.names.join() === 'lantern.glb' && allAssets > 1,
+  JSON.stringify({ foundAssets, allAssets }));
+
 // --- Resizing panels by their edges, and scrolling long ones
 const layout = () =>
   state(() => {

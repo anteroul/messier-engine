@@ -1,21 +1,41 @@
 import { AudioSource, Image2D, Mask2D, Renderer2D, Text2D, type GameObject } from '../engine';
 import { ASSET_MIME, OBJECT_MIME } from './assets';
 import { kindOf } from './project';
-import { el } from './ui';
+import { el, matchesQuery, searchInput } from './ui';
 import type { Editor } from './editor';
 
-/** Scene tree panel: selection (click, Ctrl/Cmd+click, Shift+click), collapse, drag-and-drop re-parenting. */
+/**
+ * Scene tree panel: selection (click, Ctrl/Cmd+click, Shift+click), collapse, drag-and-drop re-parenting, and a search
+ * box that shows only the objects whose names match, with their ancestors for context.
+ */
 export class HierarchyPanel {
   private dirty = true;
   private readonly collapsed = new Set<number>();
   private readonly rows = new Map<GameObject, HTMLElement>();
   private readonly rowObjects = new WeakMap<HTMLElement, GameObject>();
   private dragged: GameObject | null = null;
+  private readonly search: HTMLInputElement;
+  private query = '';
 
   constructor(
     private readonly editor: Editor,
     private readonly container: HTMLElement,
   ) {
+    this.search = searchInput('Search objects', (query) => {
+      this.query = query;
+      this.markDirty();
+    });
+    // Enter selects every match, and hands the keyboard to the tree (F focuses them, Delete deletes them…).
+    this.search.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !this.query) return;
+      e.preventDefault();
+      const matches = this.visibleOrder().filter((o) => matchesQuery(o.name, this.query));
+      if (matches.length) {
+        this.editor.selection.setMany(matches, matches[0]);
+        container.focus({ preventScroll: true });
+      }
+    });
+    container.before(el('div', { class: 'panel-search' }, [this.search]));
     // Dropping on empty space moves the object to the scene root.
     container.addEventListener('dragover', (e) => {
       if (this.dragged || e.dataTransfer?.types.includes(ASSET_MIME)) e.preventDefault();
@@ -59,6 +79,12 @@ export class HierarchyPanel {
     return [...this.rows.keys()];
   }
 
+  /** Ctrl+F: puts the cursor in the search box. */
+  focusSearch(): void {
+    this.search.focus();
+    this.search.select();
+  }
+
   markDirty(): void {
     this.dirty = true;
   }
@@ -73,19 +99,39 @@ export class HierarchyPanel {
     const scrollTop = this.container.scrollTop;
     this.rows.clear();
     const list = el('div', { class: 'tree' });
+    const query = this.query;
+    // While searching: the matches and their ancestors, expanded whatever was collapsed.
+    const shown = query ? this.matching(query) : null;
     const visit = (obj: GameObject, depth: number) => {
-      list.append(this.makeRow(obj, depth));
-      if (!this.collapsed.has(obj.id)) for (const c of obj.children) visit(c, depth + 1);
+      if (shown && !shown.has(obj)) return;
+      list.append(this.makeRow(obj, depth, shown ? matchesQuery(obj.name, query) : null));
+      if (shown || !this.collapsed.has(obj.id)) for (const c of obj.children) visit(c, depth + 1);
     };
     for (const c of this.editor.scene.root.children) visit(c, 0);
     if (this.editor.scene.root.children.length === 0) list.append(el('div', { class: 'empty', text: 'Scene is empty' }));
+    else if (shown?.size === 0) list.append(el('div', { class: 'empty', text: `No objects match “${this.search.value.trim()}”` }));
     this.container.replaceChildren(list);
     this.container.scrollTop = scrollTop;
     this.updateSelection(reveal);
   }
 
-  private makeRow(obj: GameObject, depth: number): HTMLElement {
-    const hasChildren = obj.children.length > 0;
+  /** The objects whose names match the query, and their ancestors. */
+  private matching(query: string): Set<GameObject> {
+    const shown = new Set<GameObject>();
+    const visit = (obj: GameObject): boolean => {
+      let keep = matchesQuery(obj.name, query);
+      for (const c of obj.children) if (visit(c)) keep = true;
+      if (keep) shown.add(obj);
+      return keep;
+    };
+    for (const c of this.editor.scene.root.children) visit(c);
+    return shown;
+  }
+
+  /** `match`: while searching, whether the row's own name matches (false: an ancestor shown for context). */
+  private makeRow(obj: GameObject, depth: number, match: boolean | null = null): HTMLElement {
+    // Search results show every match expanded, so there's nothing to collapse.
+    const hasChildren = obj.children.length > 0 && match === null;
     const toggle = el('span', { class: 'tree-toggle', text: hasChildren ? (this.collapsed.has(obj.id) ? '▸' : '▾') : '' });
     toggle.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -99,7 +145,8 @@ export class HierarchyPanel {
     const iconClass = obj.light ? 'icon-light' : obj.camera ? 'icon-camera' : obj.mesh ? 'icon-mesh' : is2D ? 'icon-2d' : sound ? 'icon-audio' : 'icon-empty';
     // Prefab instances: their roots and the objects that come from the prefab are tinted.
     const prefab = obj.prefab ? (obj.prefabMissing ? ' prefab-missing' : ' prefab-root') : obj.prefabNode !== null && this.editor.prefabRootOf(obj) ? ' prefab-part' : '';
-    const row = el('div', { class: `tree-row${obj.visible ? '' : ' hidden-obj'}${prefab}`, draggable: 'true', title: obj.name }, [
+    const found = match === null ? '' : match ? ' search-match' : ' search-context';
+    const row = el('div', { class: `tree-row${obj.visible ? '' : ' hidden-obj'}${prefab}${found}`, draggable: 'true', title: obj.name }, [
       toggle,
       el('span', { class: `tree-icon ${iconClass}`, text: icon }),
       el('span', { class: 'tree-name', text: obj.name }),

@@ -10,6 +10,10 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+### Added
+
+- Search boxes in the hierarchy and the Assets panel: type part of a name to see only the matching objects (with their
+  parents) or files. `Ctrl+F` jumps to the search, `Enter` selects every matching object, and `Esc` clears it.
 ### Changed
 
 - New logo: the editor's toolbar and the browser tab show the Messier app icon, and the official logos (icon and

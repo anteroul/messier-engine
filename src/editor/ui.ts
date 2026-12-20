@@ -306,3 +306,25 @@ export function button(text: string, onClick: () => void, cls = 'btn'): HTMLButt
   b.addEventListener('click', onClick);
   return b;
 }
+
+/** A filter box for a panel's names: `onChange` gets the query, lowercased; Esc clears it, or lets go when empty. */
+export function searchInput(placeholder: string, onChange: (query: string) => void): HTMLInputElement {
+  const input = el('input', { type: 'search', class: 'text search', placeholder, 'aria-label': placeholder, spellcheck: 'false' });
+  input.addEventListener('input', () => onChange(input.value.trim().toLowerCase()));
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (!input.value) input.blur();
+    else {
+      input.value = '';
+      onChange('');
+    }
+  });
+  return input;
+}
+
+/** Whether `name` contains every word of a lowercased query, in any order ("crate 2" finds "Wooden Crate 2"). */
+export function matchesQuery(name: string, query: string): boolean {
+  const lower = name.toLowerCase();
+  return query.split(/\s+/).every((word) => lower.includes(word));
+}
