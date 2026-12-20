@@ -62,12 +62,15 @@ export function lodHidden(r: MeshRenderer): boolean {
   return r._lodHiddenFrame === lodFrame;
 }
 
-/** Picks every live LODGroup's level for a view from `camera`, and hides the other levels' mesh renderers this frame. */
-export function updateLODGroups(scene: Scene, camera: Camera): void {
+/**
+ * Picks every live LODGroup's level for a view from `camera`, and hides the other levels' mesh renderers this frame.
+ * `bias` multiplies the size on screen (the quality tier's: below 1, coarser levels come nearer).
+ */
+export function updateLODGroups(scene: Scene, camera: Camera, bias = 1): void {
   lodFrame++;
   const groups = scene.query(LODGroup);
   if (!groups.length) return;
-  const scale = camera.orthographic ? 0 : 1 / Math.tan((camera.fovDeg * Math.PI) / 360);
+  const scale = camera.orthographic ? 0 : bias / Math.tan((camera.fovDeg * Math.PI) / 360);
   for (const g of groups) {
     const children = g.gameObject.children;
     const count = Math.min(g.levels.length, children.length);

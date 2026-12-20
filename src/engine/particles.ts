@@ -1,5 +1,6 @@
 import { Component } from './component';
 import type { Texture } from './material';
+import { quality } from './quality';
 import type { Vec2, Vec3, Vec4 } from './math';
 import type { Scene } from './scene';
 
@@ -182,7 +183,8 @@ export class ParticleSystem extends Component {
     let spawn = 0, burst = 0;
     if (this._playing && dt > 0) {
       const duration = Math.max(0.05, Number.isFinite(this.duration) ? this.duration : 1);
-      const rate = Math.max(0, Number.isFinite(this.rate) ? this.rate : 0);
+      // The quality tier spawns fewer particles (bursts too: see spawn()).
+      const rate = Math.max(0, Number.isFinite(this.rate) ? this.rate : 0) * quality.settings.particleScale;
       for (let left = dt; left > 0 && this._playing; ) {
         const step = Math.min(left, duration - this._cycle);
         this._carry += rate * step;
@@ -191,7 +193,7 @@ export class ParticleSystem extends Component {
         if (this._cycle >= duration - 1e-9) {
           if (this.looping) {
             this._cycle = 0;
-            burst += Math.max(0, Math.floor(this.burst));
+            burst += scaled(Math.max(0, Math.floor(this.burst)));
           } else this._playing = false;
         }
       }
@@ -226,6 +228,7 @@ export class ParticleSystem extends Component {
   }
 
   private spawn(count: number): void {
+    count = scaled(count);
     if (count <= 0) return;
     this._batches.push([this._clock, count]);
     this.queue(0, 0, count);
@@ -279,4 +282,9 @@ export function updateParticles(scene: Scene, dt: number): void {
     }
     p._advance(dt);
   }
+}
+
+/** A burst at the quality tier's particle scale: never scaled away entirely (a single spark stays one). */
+function scaled(count: number): number {
+  return count > 0 ? Math.max(1, Math.round(count * quality.settings.particleScale)) : 0;
 }

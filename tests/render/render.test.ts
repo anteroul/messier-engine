@@ -309,8 +309,11 @@ const fakeContext = {
     device = cfg.device;
     (fakeContext as any).format = cfg.format;
   },
+  // Sized like the canvas, as a browser's is (a quality tier's render scale makes it smaller).
   getCurrentTexture() {
-    current ??= device!.createTexture({ size: [W, H], format: (fakeContext as any).format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const w = canvas.width || W, h = canvas.height || H;
+    if (current && (current.width !== w || current.height !== h)) current = null;
+    current ??= device!.createTexture({ size: [w, h], format: (fakeContext as any).format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
     return current;
   },
 };
@@ -860,6 +863,22 @@ const chunk = (t: string, data: Buffer) => {
 const ihdr = Buffer.alloc(13);
 ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 6;
 writeFileSync(`${OUT}/frame.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+
+// ---- quality tiers: the same frame at medium and low (a smaller canvas, new shadow maps, fewer cascades, no bloom),
+// then back at high, where the frame is as before.
+{
+  const { quality, QUALITY_PRESETS } = engine;
+  const sizes: string[] = [];
+  renderer.device.pushErrorScope('validation');
+  for (const tier of ['medium', 'low', 'high'] as const) {
+    quality.set(tier);
+    const s = renderer.render(scene, camera, { grid: true, overlay, time: 0.5, draw2d: engine.draw2d });
+    sizes.push(`${tier} ${renderer.width}×${renderer.height} ${s.drawCalls > 10 ? 'drawn' : 'empty'}`);
+  }
+  const err = await renderer.device.popErrorScope();
+  const expected = (['medium', 'low', 'high'] as const).map((t) => `${t} ${Math.floor(W * QUALITY_PRESETS[t].renderScale)}×${Math.floor(H * QUALITY_PRESETS[t].renderScale)} drawn`);
+  check('quality tiers render at their scale, and back at high', !err && sizes.join() === expected.join(), err?.message ?? sizes.join(', '));
+}
 
 // ---- mesh pipeline variants: every variant builds; alpha-tested materials cast shadows with holes.
 // A quad with a checkerboard alpha (its GPU texture made here, as Node can't decode images) hangs over the ground

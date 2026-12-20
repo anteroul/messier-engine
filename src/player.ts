@@ -3,10 +3,10 @@
 // <script id="messier-project" type="application/octet-stream">.
 // It plays the project's scenes in order, starting with the first, through each scene's camera.
 import {
-  Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, createBasisTranscoder, input, save, sceneManager, setLayers2D,
+  Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, createBasisTranscoder, input, save, sceneManager, setLayers2D, quality,
   setTextureTranscoder, type SaveStorage,
 } from './engine';
-import { bindGamepads, bindPointer, bindTextInput, isGameTextInput } from './inputBinding';
+import { bindGamepads, bindPointer, bindTextInput, isGameTextInput, isMobileDevice } from './inputBinding';
 
 // Keys the browser would otherwise act on (scrolling, Space activating focused elements).
 const CAPTURED_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Tab']);
@@ -66,6 +66,9 @@ async function main(): Promise<void> {
   input.setActions(project.input.actions);
   audio.setBuses(project.audio.buses);
   setLayers2D(project.layers2D);
+  // The project's quality level; `auto` starts lower on a phone (and on a software adapter, which the renderer reports).
+  quality.setDevice({ mobile: isMobileDevice() });
+  quality.set(project.quality);
   // Save data stays in this browser, kept apart by the game's title: hosts like itch.io serve every upload from a new
   // path (and many games from one origin), so the title is what stays the same when a game is updated.
   let storage: SaveStorage | null = null;

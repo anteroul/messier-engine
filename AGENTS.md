@@ -539,6 +539,20 @@ Engine.step(dt)                         src/engine/engine.ts
   behind. The device only has `timestamp-query` when the adapter offers it (`profiler.gpuSupported`). The editor's
   panel (toolbar button or `F2`) turns the profiler on while it's shown. Wrap a new engine phase or an expensive
   step in a section so it shows up there.
+- **Quality tiers** (`quality.ts`, `docs/design/phase-6-platform.md`): the `quality` singleton holds a level (`auto` or
+  a tier) and the tier in use; `QUALITY_PRESETS[tier]` is what the renderer and particles read each frame
+  (`quality.settings`): render scale (multiplies the device pixel ratio in `resizeIfNeeded()`, so the canvas itself is
+  smaller and the browser scales it up), cascade and point/spot shadow map sizes (`ensureShadowMaps()` remakes them and
+  the frame bind group on a change), cascade and shadow layer caps, a light cap under `MAX_LIGHTS`, an LOD bias (on
+  `lodScale` and `updateLODGroups()`), the particle scale (on the rate and bursts in `particles.ts`, a burst never below
+  one) and bloom on or off. `high` must stay the renderer as it was without tiers (`tests/unit/quality.test.ts`), and
+  the singleton starts at `high`, so tests, thumbnails and `messier` screenshots don't change. `auto` starts from
+  `startingTier()` (the renderer reports a software adapter, hosts report phones through `isMobileDevice()` in
+  `src/inputBinding.ts`), and `quality.frame()` (from `Engine.render()`, real frame time) steps down after a 2 s window
+  under 50 fps and up after 10 s at 57+ fps, doubled per time the tier above was left; hitches over 0.25 s and the
+  second after a change aren't judged. The project's level is `Project.quality` (project.json's `quality`, written
+  only when not `auto`); the player sets it, the editor sets it (or the viewport's preview, `Editor.playQuality`) only
+  for Play and goes back to `high` at Stop.
 - **Engine vs editor:** `src/engine/**` must not import from `src/editor/**`
   and must not touch the DOM beyond the canvas passed to `Renderer`. That
   boundary is what lets `tests/render` run the engine under Node. The editor

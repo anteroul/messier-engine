@@ -976,6 +976,33 @@ export default class Score extends Script {
 - If the browser refuses to store it (storage full or blocked), values last until the page closes, with a warning
   in the console.
 
+## Quality
+
+`quality` is how much rendering work a frame may cost, so one game runs on a phone and looks its best on a desktop.
+A tier scales the renderer down without changing the scenes: `high` draws them as they're set up, `medium` and `low`
+render fewer pixels (the browser scales them up), with smaller shadow maps and fewer cascades, fewer lights, coarser
+levels of detail sooner and fewer particles, and `low` without bloom.
+
+```ts
+import { Script, quality } from 'messier';
+
+export default class Settings extends Script {
+  // From a settings menu: a tier, or 'auto' to let the game choose.
+  choose(level: 'auto' | 'high' | 'medium' | 'low'): void {
+    quality.set(level);
+  }
+}
+```
+
+- `quality.set(level)`, `quality.level` (what was asked for) and `quality.current` (the tier in use);
+  `quality.changed` is a signal fired when the tier changes. `quality.settings` holds what the tier sets.
+- A built game starts at the project's level (Build settings → Quality). The default, `auto`, starts at medium on
+  phones and tablets, low when the browser draws without the graphics card, and high otherwise. It then steps down
+  after a couple of seconds of slow frames (under 50 fps) and tries the tier above again after ten seconds at full
+  speed (longer each time that tier turned out too slow).
+- In the editor, Play runs at the project's level, or at the one picked in the quality menu at the bottom right of the
+  viewport. The editor's own view is always high.
+
 ## From code (outside the editor)
 
 ```ts

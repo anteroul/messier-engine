@@ -4,7 +4,7 @@
 // or the game camera.
 import {
   AudioSource, Camera, GameObject, audio, copyAction, input, instantiatePrefab, ScriptAsset, Script, setLayers2D, type AudioClip, type BusSettings,
-  type InputAction, type Mesh, type Texture,
+  type InputAction, type Mesh, type QualityLevel, type Texture,
 } from '../../engine';
 import type { ChangeSet } from '../../agent/changes';
 import { objectRef } from '../../agent/describe';
@@ -113,6 +113,17 @@ export class EditorAgent {
       setAudioBuses: (buses, changes) => this.setAudioBuses(buses, changes),
       layers2D: () => [...pm.project.layers2D],
       setLayers2D: (layers, changes) => this.setLayers2D(layers, changes),
+      quality: () => pm.project.quality,
+      setQuality: (level, changes) => {
+        const before = pm.project.quality;
+        const apply = (l: QualityLevel) => {
+          pm.project.quality = l;
+          this.editor.build.refresh();
+          pm.markChanged();
+        };
+        changes.custom(() => apply(level), () => apply(before));
+        apply(level);
+      },
       animation: (id, index) => pm.prefabs.animation({ asset: id, index }),
       createAnimation: async (clip) => {
         // Like the timeline's ＋ Clip, the new file isn't taken back by undo: what used it is, and an unused clip is harmless.

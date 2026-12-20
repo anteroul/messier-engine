@@ -43,6 +43,7 @@ import {
   readInputSettings,
   readAudioSettings,
   readLayers2D,
+  readQualityLevel,
   renameLayer2DInData,
   Renderer2D,
   setLayers2D,
@@ -1289,7 +1290,7 @@ export class ProjectManager {
         const raw = decode(await io.read('project.json'));
         const json: unknown = JSON.parse(raw);
         if (raw !== this.written.get('project.json') && typeof json === 'object' && json) {
-          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown }; input?: unknown; audio?: unknown; layers2D?: unknown };
+          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown }; input?: unknown; audio?: unknown; layers2D?: unknown; quality?: unknown };
           if (typeof m.name === 'string') this.project.name = m.name;
           if (m.build && typeof m.build.title === 'string') this.project.build.title = m.build.title;
           if (m.build && Array.isArray(m.build.scenes)) {
@@ -1303,6 +1304,7 @@ export class ProjectManager {
           audio.setBuses(this.project.audio.buses);
           this.project.layers2D = readLayers2D(m.layers2D, warnings);
           setLayers2D(this.project.layers2D);
+          this.project.quality = readQualityLevel(m.quality, warnings);
           this.written.set('project.json', manifestText(this.project));
         }
       } catch (err) {
