@@ -534,6 +534,11 @@ export class Scene {
    * keeps its proportions on any screen. 0: not scaled (a unit is a CSS pixel).
    */
   uiHeight = 0;
+  /**
+   * The width of that view: with it, screen-space 2D is also kept within the real view's width (the smaller of the two
+   * scales wins), so a UI laid out for a wide screen fits a portrait phone. 0: only the height scales it.
+   */
+  uiWidth = 0;
   readonly physics = new PhysicsWorld();
   private _navigation: Navigation | null = null;
   /** TypeScript behaviour scripts available to this scene's objects (shared with clones). */
@@ -587,6 +592,7 @@ export class Scene {
     s.shadowDistance = this.shadowDistance;
     s.shadowCascades = this.shadowCascades;
     s.uiHeight = this.uiHeight;
+    s.uiWidth = this.uiWidth;
     s.physics.gravity = [...this.physics.gravity];
     s.physics.iterations = this.physics.iterations;
     s.prefabs = this.prefabs;

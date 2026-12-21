@@ -55,7 +55,7 @@ export { SCENE_FORMAT, SCENE_VERSION, PREFAB_FORMAT } from './sceneFormat';
 
 const SCENE_SETTINGS = ['ambientColor', 'ambientIntensity', 'background', 'exposure', 'shadowDistance', 'shadowCascades'] as const;
 /** Saved only when set, so scenes that don't use them stay as they were. */
-const OPTIONAL_SETTINGS = ['uiHeight'] as const;
+const OPTIONAL_SETTINGS = ['uiHeight', 'uiWidth'] as const;
 const MAX_DEPTH = 256;
 
 export type BehaviourData =
@@ -573,7 +573,7 @@ export function applySceneData(scene: Scene, data: unknown, resources: SceneReso
   for (const c of [...scene.root.children]) scene.root.remove(c);
   const settings = isObject(doc.settings) ? doc.settings : {};
   assignKnown(scene, settings, SCENE_SETTINGS);
-  scene.uiHeight = 0;
+  scene.uiHeight = scene.uiWidth = 0;
   assignKnown(scene, settings, OPTIONAL_SETTINGS);
   // Scenes saved before skies existed get the default (the flat background), not the previous scene's sky.
   const sky = assignKnown(scene.sky.copyFrom(new Sky()), settings.sky, SKY_FIELDS);

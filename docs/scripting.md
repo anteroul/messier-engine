@@ -542,7 +542,8 @@ right button prompts or touch controls only on touch screens.
 
 **Sizes:** screen space is in CSS pixels from the anchor. Set the scene's **UI height** (inspector, nothing selected:
 `scene.uiHeight`) to lay the UI out for a view that tall: it's scaled to the real view, so it keeps its proportions on
-a phone or a 4K screen.
+a phone or a 4K screen. Set **UI width** too (`scene.uiWidth`) and it also stays within the view's width (the smaller
+scale wins), so a UI laid out for 1280 × 720 shrinks to fit a phone held upright instead of running off its sides.
 
 ## Scene
 
