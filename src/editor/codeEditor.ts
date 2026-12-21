@@ -1,4 +1,5 @@
 import { tokenize, type Token } from '../engine';
+import { escapeRegExp, findMatches, matchAfter, matchBefore, MAX_MATCHES, type SearchOptions, type TextMatch } from './codeSearch';
 import { el } from './ui';
 
 // A dependency-free code editor: a transparent <textarea> on top of a
@@ -10,6 +11,8 @@ const INDENT = '  ';
 const PAD_Y = 8;
 const PAD_X = 12;
 const OPEN_CLOSE: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
+/** Find highlights drawn at most; the count still goes up to `MAX_MATCHES`. */
+const MAX_HIGHLIGHTS = 2000;
 
 export interface CodeMarker {
   line: number;
@@ -38,6 +41,15 @@ export class CodeEditor {
   private charWidth = 0;
   /** Pixels per line: the CSS `--code-line`, which `setFontSize()` sets. */
   private lineHeight = 20;
+  private readonly findBar: HTMLElement;
+  private readonly findInput: HTMLInputElement;
+  private readonly findCount: HTMLElement;
+  private readonly findOptions: Required<SearchOptions> = { caseSensitive: false, wholeWord: false, regex: false };
+  private found: TextMatch[] = [];
+  /** The match the find bar selected last (-1: none); it's only current while the selection still covers it. */
+  private findIndex = -1;
+  /** Where the caret was when the find bar opened: typing a query searches onward from there. */
+  private findOrigin = 0;
 
   constructor(text = '') {
     this.textarea = el('textarea', { class: 'code-input', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', wrap: 'off', 'aria-label': 'Script source' });
@@ -48,7 +60,41 @@ export class CodeEditor {
     this.gutter = el('div', { class: 'code-gutter', 'aria-hidden': 'true' });
     const sizer = el('div', { class: 'code-sizer' }, [this.marks, el('pre', { class: 'code-highlight', 'aria-hidden': 'true' }, [this.code]), this.textarea]);
     this.scroller = el('div', { class: 'code-scroll' }, [this.gutter, sizer]);
-    this.root = el('div', { class: 'code-editor' }, [this.scroller]);
+    this.findInput = el('input', { type: 'text', class: 'text code-find-input', placeholder: 'Find', 'aria-label': 'Find in script', spellcheck: 'false' });
+    this.findCount = el('span', { class: 'code-find-count', 'aria-live': 'polite' });
+    const toggle = (label: string, title: string, key: keyof SearchOptions) => {
+      const b = findButton(label, title, () => {
+        this.findOptions[key] = !this.findOptions[key];
+        b.setAttribute('aria-pressed', String(this.findOptions[key]));
+        this.updateFind(this.textarea.selectionStart);
+        this.findInput.focus();
+      });
+      b.classList.add(`code-find-${key}`);
+      b.setAttribute('aria-pressed', 'false');
+      return b;
+    };
+    this.findBar = el('div', { class: 'code-find', role: 'search' }, [
+      this.findInput,
+      toggle('Aa', 'Match case', 'caseSensitive'),
+      toggle('ab', 'Match whole word', 'wholeWord'),
+      toggle('.*', 'Use regular expression', 'regex'),
+      this.findCount,
+      findButton('↑', 'Previous match (Shift+Enter)', () => this.findNext(-1)),
+      findButton('↓', 'Next match (Enter)', () => this.findNext(1)),
+      findButton('✕', 'Close (Esc)', () => this.closeFind()),
+    ]);
+    this.findBar.hidden = true;
+    this.findInput.addEventListener('input', () => this.updateFind(this.findOrigin));
+    this.findInput.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' && !e.isComposing) || e.key === 'F3') {
+        e.preventDefault();
+        this.findNext(e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closeFind();
+      }
+    });
+    this.root = el('div', { class: 'code-editor' }, [this.scroller, this.findBar]);
     this.textarea.value = text;
 
     this.textarea.addEventListener('input', () => {
@@ -113,10 +159,114 @@ export class CodeEditor {
     this.cursorMoved(true);
   }
 
+  /** Selects [start, end) and scrolls it into view. */
+  select(start: number, end: number): void {
+    this.focus();
+    this.textarea.setSelectionRange(start, end);
+    this.cursorMoved(true);
+  }
+
+  /** The selected text. */
+  selectedText(): string {
+    const { selectionStart: s, selectionEnd: t, value } = this.textarea;
+    return value.slice(s, t);
+  }
+
   cursor(): { line: number; column: number } {
     const before = this.textarea.value.slice(0, this.textarea.selectionStart);
     const line = before.split('\n').length;
     return { line, column: before.length - before.lastIndexOf('\n') };
+  }
+
+  // ----------------------------------------------------------------- find
+
+  get findOpen(): boolean {
+    return !this.findBar.hidden;
+  }
+
+  /** Shows the find bar (Ctrl+F), with a one-line selection as the query, and puts the cursor in it. */
+  openFind(): void {
+    const selected = this.selectedText();
+    if (selected && !selected.includes('\n')) {
+      this.findInput.value = this.findOptions.regex ? escapeRegExp(selected) : selected;
+    }
+    this.findOrigin = this.textarea.selectionStart;
+    this.findBar.hidden = false;
+    this.findInput.focus();
+    this.findInput.select();
+    this.updateFind(this.findOrigin);
+  }
+
+  /** Hides the find bar and goes back to the text, keeping the selected match selected. */
+  closeFind(): void {
+    if (!this.findOpen) return;
+    this.findBar.hidden = true;
+    this.found = [];
+    this.findIndex = -1;
+    this.renderMarks();
+    this.focus();
+    this.cursorMoved();
+  }
+
+  /** Selects the next (1) or previous (-1) match, from the selected match or else from the selection. */
+  findNext(dir: 1 | -1): void {
+    const matches = this.found;
+    if (!matches.length) return;
+    const { selectionStart: s, selectionEnd: t } = this.textarea;
+    const i = this.currentMatch();
+    if (i >= 0) this.selectMatch((i + dir + matches.length) % matches.length);
+    else this.selectMatch(dir > 0 ? matchAfter(matches, t) : matchBefore(matches, s));
+  }
+
+  /**
+   * Searches again. `from`: an offset to select the first match at or after it (a new query or option); null keeps the
+   * selection (the text changed).
+   */
+  private updateFind(from: number | null): void {
+    if (!this.findOpen) return;
+    const { matches, error } = findMatches(this.textarea.value, this.findInput.value, this.findOptions);
+    this.found = matches;
+    this.findIndex = -1;
+    this.findInput.classList.toggle('invalid', error !== null);
+    this.findInput.title = error ?? '';
+    if (from !== null && matches.length) this.selectMatch(matchAfter(matches, from));
+    else {
+      // Still on a match after an edit elsewhere: keep counting from it.
+      const { selectionStart: s, selectionEnd: t } = this.textarea;
+      this.findIndex = matches.findIndex((m) => m.start === s && m.end === t);
+      this.renderMarks();
+      this.renderFindCount(error);
+    }
+  }
+
+  private selectMatch(i: number): void {
+    const m = this.found[i];
+    this.findIndex = i;
+    // The textarea keeps its selection without the focus, so Esc or a click goes back to the match.
+    this.textarea.setSelectionRange(m.start, m.end);
+    this.cursorMoved(true);
+    this.renderMarks();
+    this.renderFindCount(null);
+  }
+
+  /** `findIndex` while the selection still covers that match (the caret may have moved since), else -1. */
+  private currentMatch(): number {
+    const m = this.found[this.findIndex];
+    const { selectionStart: s, selectionEnd: t } = this.textarea;
+    return m && m.start === s && m.end === t ? this.findIndex : -1;
+  }
+
+  private renderFindCount(error: string | null): void {
+    const n = this.found.length;
+    const total = n >= MAX_MATCHES ? `${MAX_MATCHES}+` : String(n);
+    const i = this.currentMatch();
+    let text: string;
+    if (error) text = 'Invalid pattern';
+    else if (!this.findInput.value) text = '';
+    else if (!n) text = 'No results';
+    else text = i >= 0 ? `${i + 1} of ${total}` : `${total} result${n === 1 ? '' : 's'}`;
+    this.findCount.textContent = text;
+    this.findCount.classList.toggle('none', !!error || (!!this.findInput.value && !n));
   }
 
   // ------------------------------------------------------------ rendering
@@ -125,7 +275,8 @@ export class CodeEditor {
     const text = this.textarea.value;
     this.code.innerHTML = highlight(text) + '\n';
     this.renderGutter(false);
-    this.renderMarks();
+    if (this.findOpen) this.updateFind(null);
+    else this.renderMarks();
   }
 
   private renderGutter(force: boolean): void {
@@ -142,9 +293,10 @@ export class CodeEditor {
     this.gutter.innerHTML = rows.join('');
   }
 
-  /** Error bands, squiggles and inline messages, positioned on the monospace grid. */
+  /** Find highlights, error bands, squiggles and inline messages, positioned on the monospace grid. */
   private renderMarks(): void {
     for (const n of [...this.marks.children]) if (n !== this.caretLine) n.remove();
+    if (this.found.length) this.renderFindMarks();
     if (!this.markers.length) return;
     const cw = this.measureChar();
     const lines = this.textarea.value.split('\n');
@@ -166,6 +318,34 @@ export class CodeEditor {
         this.marks.append(el('div', { class: `code-lens code-lens-${m.severity}`, style: `top:${top}px;left:${left}px`, text: m.message }));
       }
     }
+  }
+
+  /** A box behind each match (one per line it covers), the selected match's brighter. */
+  private renderFindMarks(): void {
+    const text = this.textarea.value;
+    const cw = this.measureChar();
+    const current = this.currentMatch();
+    const boxes: HTMLElement[] = [];
+    // Matches are sorted and don't overlap, so one walk down the lines serves them all.
+    let line = 0;
+    let lineStart = 0;
+    let lineEnd = endOfLine(text, 0);
+    for (let i = 0; i < Math.min(this.found.length, MAX_HIGHLIGHTS); i++) {
+      const m = this.found[i];
+      const cls = i === current ? 'code-find-match code-find-current' : 'code-find-match';
+      for (let pos = m.start; pos < m.end; pos = lineEnd + 1) {
+        while (pos > lineEnd) {
+          line++;
+          lineStart = lineEnd + 1;
+          lineEnd = endOfLine(text, lineStart);
+        }
+        const left = visualColumn(text, lineStart, pos);
+        // A match of just the line break still shows, as half a character.
+        const width = Math.max(visualColumn(text, lineStart, Math.min(m.end, lineEnd)) - left, 0.5);
+        boxes.push(el('div', { class: cls, style: `top:${PAD_Y + line * this.lineHeight}px;left:${PAD_X + left * cw}px;width:${width * cw}px` }));
+      }
+    }
+    this.marks.append(...boxes);
   }
 
   private measureChar(): number {
@@ -216,6 +396,21 @@ export class CodeEditor {
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       this.onSave?.();
+      return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF') {
+      e.preventDefault();
+      this.openFind();
+      return;
+    }
+    if (e.key === 'F3' && this.findOpen) {
+      e.preventDefault();
+      this.findNext(e.shiftKey ? -1 : 1);
+      return;
+    }
+    if (e.key === 'Escape' && this.findOpen) {
+      e.preventDefault();
+      this.closeFind();
       return;
     }
     if (mod && (e.key === '/' || e.code === 'Slash')) {
@@ -315,6 +510,27 @@ export class CodeEditor {
     ta.setSelectionRange(Math.max(start, s + firstDelta), Math.max(start, t + totalDelta));
     this.cursorMoved();
   }
+}
+
+function findButton(label: string, title: string, onClick: () => void): HTMLButtonElement {
+  const b = el('button', { type: 'button', class: 'code-find-btn', text: label, title, 'aria-label': title });
+  // Keep the focus in the query (or the text) instead of the button.
+  b.addEventListener('pointerdown', (e) => e.preventDefault());
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+/** The offset of the line break ending the line that starts at `from` (the text's length on the last line). */
+function endOfLine(text: string, from: number): number {
+  const i = text.indexOf('\n', from);
+  return i < 0 ? text.length : i;
+}
+
+/** The on-screen column of `pos` in the line starting at `lineStart`, with tabs at the CSS `tab-size`. */
+function visualColumn(text: string, lineStart: number, pos: number): number {
+  let col = 0;
+  for (let i = lineStart; i < pos; i++) col = text[i] === '\t' ? col + INDENT.length - (col % INDENT.length) : col + 1;
+  return col;
 }
 
 function escapeHtml(s: string): string {
