@@ -16,9 +16,16 @@ export const SPACES_2D: readonly Space2D[] = ['world', 'screen'];
 export type Anchor2D = 'top-left' | 'top' | 'top-right' | 'left' | 'center' | 'right' | 'bottom-left' | 'bottom' | 'bottom-right';
 export const ANCHORS_2D: readonly Anchor2D[] = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
 
-/** How much screen-space 2D is scaled in a view `viewHeight` pixels tall, for a scene's `uiHeight` (0: not at all). */
-export function uiScale(uiHeight: number, viewHeight: number): number {
-  return uiHeight > 0 && viewHeight > 0 && Number.isFinite(uiHeight) ? viewHeight / uiHeight : 1;
+/**
+ * How much screen-space 2D is scaled in a `viewWidth` × `viewHeight` view, for a scene's `uiHeight` and `uiWidth`
+ * (0: that axis doesn't limit it). With both, the smaller factor wins, so a UI laid out for that size fits on both axes
+ * (a landscape layout on a portrait phone shrinks to the phone's width). Neither: not scaled at all.
+ */
+export function uiScale(uiHeight: number, viewHeight: number, uiWidth = 0, viewWidth = 0): number {
+  const byHeight = uiHeight > 0 && viewHeight > 0 && Number.isFinite(uiHeight) ? viewHeight / uiHeight : Infinity;
+  const byWidth = uiWidth > 0 && viewWidth > 0 && Number.isFinite(uiWidth) ? viewWidth / uiWidth : Infinity;
+  const k = Math.min(byHeight, byWidth);
+  return k === Infinity ? 1 : k;
 }
 
 /** Viewport point (CSS pixels, y down) of a screen anchor. */
@@ -54,14 +61,16 @@ export abstract class Renderer2D extends Component {
 
   /**
    * The local → target matrix: the world matrix in world space; for screen space, the world matrix's XY mapped to
-   * viewport pixels from the anchor (y flipped to point down), scaled by the scene's `uiHeight`. `out` is overwritten.
+   * viewport pixels from the anchor (y flipped to point down), scaled by the scene's `uiHeight` and `uiWidth`. `out` is
+   * overwritten.
    */
   targetMatrix(viewWidth: number, viewHeight: number, out: Mat4 = new Float32Array(16)): Mat4 {
     const w = this.transform.worldMatrix;
     out.set(w);
     if (this.space === 'screen') {
       const [ax, ay] = anchorPoint(this.anchor, viewWidth, viewHeight);
-      const k = uiScale(this.attached ? (this.gameObject.scene?.uiHeight ?? 0) : 0, viewHeight);
+      const scene = this.attached ? this.gameObject.scene : null;
+      const k = uiScale(scene?.uiHeight ?? 0, viewHeight, scene?.uiWidth ?? 0, viewWidth);
       for (const c of [0, 4, 12]) {
         out[c] = w[c] * k;
         out[c + 1] = -w[c + 1] * k;

@@ -499,7 +499,7 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     tool: 'set_button',
     title: 'Button',
     description:
-      'A UI button with a label (screen space by default: CSS pixels from the anchor, +Y up, scaled by the scene uiHeight). Scripts ' +
+      'A UI button with a label (screen space by default: CSS pixels from the anchor, +Y up, scaled by the scene uiHeight and uiWidth). Scripts ' +
       "listen with button.clicked.connect(() => …); with an action it also holds that input action while pressed, so it's an on-screen " +
       'control (input.pressed(action)). Clicks on it are taken from the game. Colors are display-space RGBA 0–1.',
     saved: BUTTON_FIELDS,
@@ -863,6 +863,7 @@ export const SCENE_FIELDS: readonly FieldSpec[] = [
   f('shadowDistance', 'number', 'How far from the camera directional-light shadows reach', { min: 0.01 }),
   f('shadowCascades', 'integer', 'Shadow map cascades over that distance', { min: 1, max: 4 }),
   f('uiHeight', 'number', 'Screen-space 2D (HUD, UI) is laid out for a view this many pixels tall and scaled to the real one; 0 = unscaled', positive),
+  f('uiWidth', 'number', 'The width of that view: screen-space 2D is also kept within the real width (the smaller scale wins), so a landscape UI fits a portrait phone; 0 = only the height scales', positive),
 ];
 
 export const SKY_SPEC: readonly FieldSpec[] = [

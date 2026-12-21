@@ -2547,8 +2547,8 @@ export class Editor {
           break;
         case 'drag2d':
           if (this.dragging2D) {
-            // Screen space is y up from the anchor, in units the scene's uiHeight scales; pointer deltas are pixels, y down.
-            const k = uiScale(this.scene.uiHeight, canvas.clientHeight);
+            // Screen space is y up from the anchor, in units the scene's UI size scales; pointer deltas are pixels, y down.
+            const k = uiScale(this.scene.uiHeight, canvas.clientHeight, this.scene.uiWidth, canvas.clientWidth);
             const p = this.dragging2D.worldPosition();
             this.dragging2D.setWorldPosition([p[0] + dx / k, p[1] - dy / k, p[2]]);
           }

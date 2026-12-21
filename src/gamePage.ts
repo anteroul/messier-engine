@@ -54,7 +54,8 @@ export function gameHTML(title: string, runtime: string, project: { bytes: Uint8
 <title>${escapeHTML(title)}</title>
 <style>
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #dcdfe1; font: 15px/1.6 system-ui, sans-serif; }
-canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
+/* 100dvh: the visible height. On phones 100vh reaches under the browser's toolbars, hiding the bottom of the screen. */
+canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: none; touch-action: none; }
 #error { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; white-space: pre-line; }
 #error[hidden] { display: none; }
 #loading { position: fixed; left: 50%; top: 50%; width: min(320px, 60vw); height: 6px; transform: translate(-50%, -50%); border-radius: 3px; background: #ffffff26; overflow: hidden; }

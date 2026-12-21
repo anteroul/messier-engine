@@ -39,6 +39,7 @@ const tool = (name: string): AgentTool => SCENE_TOOLS.find((t) => t.name === nam
   // Every setting a scene can save, the ones saved only when set included.
   const full = new Scene();
   full.uiHeight = 720;
+  full.uiWidth = 1280;
   const settings = Object.keys(serializeScene(full).settings).filter((k) => !['sky', 'post', 'physics'].includes(k));
   eq('scene settings', SCENE_FIELDS.map((f) => f.key), settings);
   check('audio source fields', COMPONENTS.find((c) => c.key === 'audioSource')!.saved === AUDIO_SOURCE_FIELDS);

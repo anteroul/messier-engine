@@ -20,12 +20,20 @@ Add a line under **Unreleased** with every user-visible change.
   settings → Quality, saved in project.json); `auto`, the default, starts at medium on phones and low without a
   graphics card, then follows the frame rate. Scripts change it with `quality.set()`; Play previews any tier from the
   viewport's quality menu; agents get `get_quality` and `set_quality`.
+- *UI width* next to *UI height* (inspector, nothing selected; `scene.uiWidth`): screen-space UI is then scaled to fit
+  both the height and the width of the screen, so a layout made for a landscape screen shrinks to fit a phone in
+  portrait instead of running off its sides. `uiScale()` takes the width as two optional arguments.
 
 ### Changed
 
 - New logo: the editor's toolbar and the browser tab show the Messier app icon, and the official logos (icon and
   wordmark, in black and white) are in `public/brand/`.
 - Build settings: hints sit under their settings, and the dialog scrolls in short windows.
+
+### Fixed
+
+- Built games on phones: the game fills the visible screen, so UI anchored to the bottom is no longer hidden behind
+  the browser's toolbars.
 
 ## [0.16.0] - 2026-12-19
 

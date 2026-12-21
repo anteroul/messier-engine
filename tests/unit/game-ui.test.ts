@@ -4,6 +4,7 @@ import { input } from '@root/src/engine/input.ts';
 import { GAMEPAD_BUTTONS, type GamepadLike } from '@root/src/engine/gamepad.ts';
 import { Button, Layout2D, Slider, Toggle, VirtualStick, layoutUI, ui, updateUI, type Widget2D } from '@root/src/engine/gameUI.ts';
 import { applySceneData, serializeScene } from '@root/src/engine/serialize.ts';
+import { uiScale } from '@root/src/engine/shapes2d.ts';
 
 // The game UI: widgets taking the pointer, fingers, the keyboard and gamepads, what the game still sees of that
 // input, layouts and UI scaling. Views are 800 × 600 CSS pixels; screen space is y up from the anchor.
@@ -270,6 +271,29 @@ function setup<T extends Widget2D>(widget: T, position: [number, number] = [0, 0
   eq('the matrix scales and keeps the anchor', [m[0], m[5], m[12], m[13]], [2, -2, 400, 300]);
 }
 
+// ---- uiWidth keeps screen space within the view's width: the smaller scale wins
+{
+  eq('height only, width only, both, neither', [uiScale(720, 1440), uiScale(0, 1440, 1280, 640), uiScale(720, 1440, 1280, 640), uiScale(0, 600)], [2, 0.5, 0.5, 1]);
+  eq('a wide view keeps the height\'s scale', uiScale(720, 720, 1280, 2560), 1);
+  eq('a zero-sized view leaves it unscaled', uiScale(720, 0, 1280, 0), 1);
+  // A 1280 × 720 layout on a portrait phone (W × H = 800 × 600 stands in): scaled by the width, not the height.
+  const { scene, w } = setup(new Button({ width: 160, height: 44 }));
+  scene.uiHeight = 300;
+  scene.uiWidth = 1600;
+  const m = w.targetMatrix(W, H);
+  eq('the width limits the scale to a half', [m[0], m[5], m[12], m[13]], [0.5, -0.5, 400, 300]);
+  let clicks = 0;
+  w.clicked.connect(() => clicks++);
+  for (const x of [400 + 35, 400 + 45]) {
+    input.mouseMove(x, 300, 0, 0);
+    input.mouseButtons(1);
+    frame(scene);
+    input.mouseButtons(0);
+    frame(scene);
+  }
+  eq('160 wide at half the size: 35 px from the middle is on it, 45 isn\'t', clicks, 1);
+}
+
 // ---- the device used last
 {
   input.reset();
@@ -297,6 +321,7 @@ function setup<T extends Widget2D>(widget: T, position: [number, number] = [0, 0
   menu.add(new GameObject('S')).attachComponent(new Slider({ value: 3, max: 5, interactable: false }));
   scene.add(new GameObject('Stick')).attachComponent(new VirtualStick({ radius: 50, action: 'look' }));
   scene.uiHeight = 720;
+  scene.uiWidth = 1280;
   const data = serializeScene(scene);
   const back = new Scene();
   const warnings: string[] = [];
@@ -306,8 +331,8 @@ function setup<T extends Widget2D>(widget: T, position: [number, number] = [0, 0
   const t = back.findByName('T')!.getComponent(Toggle)!;
   const s = back.findByName('S')!.getComponent(Slider)!;
   const st = back.findByName('Stick')!.getComponent(VirtualStick)!;
-  eq('widgets, the layout and uiHeight load back', [l.direction, l.spacing, l.align, b.text, b.action, b.color, b.space, t.checked, s.value, s.interactable, st.radius, st.action, st.anchor, back.uiHeight, warnings], [
-    'row', 4, 'end', 'Go', 'jump', [1, 0, 0, 1], 'screen', true, 3, false, 50, 'look', 'bottom-left', 720, [],
+  eq('widgets, the layout and the UI size load back', [l.direction, l.spacing, l.align, b.text, b.action, b.color, b.space, t.checked, s.value, s.interactable, st.radius, st.action, st.anchor, back.uiHeight, back.uiWidth, warnings], [
+    'row', 4, 'end', 'Go', 'jump', [1, 0, 0, 1], 'screen', true, 3, false, 50, 'look', 'bottom-left', 720, 1280, [],
   ]);
   const copy = b.clone();
   copy.color[0] = 0;
