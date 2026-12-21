@@ -12,6 +12,10 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Added
 
+- Code search in the Scripts tab. `Ctrl+F` opens a find bar over the open script: every match is highlighted, the
+  count shows which one is selected, `Enter` / `Shift+Enter` (or `F3`) step through them, and it can match case, whole
+  words or a regular expression. `Ctrl+Shift+F` (from anywhere) searches the code of every script: the matching lines
+  replace the script list, and clicking one opens its script there.
 - Search boxes in the hierarchy and the Assets panel: type part of a name to see only the matching objects (with their
   parents) or files. `Ctrl+F` jumps to the search, `Enter` selects every matching object, and `Esc` clears it.
 - Quality tiers (`high`, `medium`, `low`, and `auto`) so one game runs on phones and looks its best on desktops.

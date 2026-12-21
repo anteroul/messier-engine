@@ -462,6 +462,75 @@ await sleep(600);
 ss = await scriptState();
 check('undo in code editor', ss.ok && ss.badge === '' && (await lineOf('rise = 2;')) === '  rise = 2;', ss.status);
 await page.screenshot({ path: `${OUT}/ui-scripts.png` });
+// Find in the script (Ctrl+F): matches are counted and boxed, Enter steps through them, Esc goes back to the text.
+const findState = () =>
+  state(() => {
+    const ta = document.querySelector('.code-input');
+    return {
+      open: !document.querySelector('.code-find').hidden,
+      count: document.querySelector('.code-find-count').textContent,
+      boxes: document.querySelectorAll('.code-find-match').length,
+      current: document.querySelectorAll('.code-find-current').length,
+      selected: ta.value.slice(ta.selectionStart, ta.selectionEnd),
+      at: ta.selectionStart,
+      focus: document.activeElement?.className ?? '',
+    };
+  });
+await caretAfter('extends Script {');
+await page.keyboard.down('Control');
+await page.keyboard.press('KeyF');
+await page.keyboard.up('Control');
+await page.keyboard.type('rise');
+let fs = await findState();
+const firstRise = fs.at;
+check('Ctrl+F finds in the script', fs.open && fs.focus.includes('code-find-input') && fs.count === '1 of 2' && fs.boxes === 2 && fs.current === 1 && fs.selected === 'rise', JSON.stringify(fs));
+await page.screenshot({ path: `${OUT}/ui-scripts-find.png` });
+await page.keyboard.press('Enter');
+fs = await findState();
+const stepped = fs.count === '2 of 2' && fs.at > firstRise;
+await page.keyboard.press('Enter');
+fs = await findState();
+check('Enter steps through the matches and wraps', stepped && fs.count === '1 of 2' && fs.at === firstRise, JSON.stringify(fs));
+await page.click('.code-find-wholeWord');
+await page.click('.code-find-input', { clickCount: 3 });
+await page.keyboard.type('ris');
+fs = await findState();
+check('whole word leaves out parts of words', fs.count === 'No results' && fs.boxes === 0, JSON.stringify(fs));
+await page.click('.code-find-wholeWord');
+await page.click('.code-find-regex');
+await page.click('.code-find-input', { clickCount: 3 });
+await page.keyboard.type('rise(');
+fs = await findState();
+const invalid = fs.count === 'Invalid pattern' && (await state(() => document.querySelector('.code-find-input').classList.contains('invalid')));
+await page.keyboard.press('Backspace');
+await page.click('.code-find-regex');
+fs = await findState();
+check('an invalid regular expression is reported, then searching goes on', invalid && fs.count.endsWith('of 2'), JSON.stringify(fs));
+await page.keyboard.press('Escape');
+fs = await findState();
+check('Esc closes the find bar, back in the text on the match', !fs.open && fs.boxes === 0 && fs.focus.includes('code-input') && fs.selected === 'rise', JSON.stringify(fs));
+// Search every script (Ctrl+Shift+F): matching lines replace the list; a click opens the script there.
+await page.keyboard.down('Control');
+await page.keyboard.down('Shift');
+await page.keyboard.press('KeyF');
+await page.keyboard.up('Shift');
+await page.keyboard.up('Control');
+await page.keyboard.type('TIME * this.rise');
+const searched = await state(() => ({
+  focus: document.activeElement?.classList.contains('code-search'),
+  summary: document.querySelector('.script-list .code-results-summary')?.textContent,
+  files: [...document.querySelectorAll('.code-result-file .script-row-name')].map((e) => e.textContent),
+  marks: [...document.querySelectorAll('.code-result mark')].map((e) => e.textContent),
+}));
+check('Ctrl+Shift+F searches the code of every script', searched.focus && searched.summary === '1 result in 1 script' && searched.files.join() === 'EmptyScript.ts' && searched.marks.join() === 'time * this.rise', JSON.stringify(searched));
+await page.screenshot({ path: `${OUT}/ui-scripts-search.png` });
+await page.click('.code-result');
+fs = await findState();
+check('a search result opens its script on the match', fs.focus.includes('code-input') && fs.selected === 'time * this.rise' && (await state(() => window.editor.scripts.current?.name)) === 'EmptyScript', JSON.stringify(fs));
+await page.focus('.code-search');
+await page.keyboard.press('Escape');
+const searchCleared = await state(() => ({ rows: document.querySelectorAll('.script-row').length, results: document.querySelectorAll('.code-result').length }));
+check('Esc clears the search, the script list is back', searchCleared.rows > 1 && searchCleared.results === 0, JSON.stringify(searchCleared));
 await page.keyboard.down('Control');
 await page.keyboard.press('KeyE');
 await page.keyboard.up('Control');

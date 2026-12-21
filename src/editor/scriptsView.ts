@@ -1,12 +1,17 @@
 import { Script, type GameObject, type ScriptAsset } from '../engine';
 import { CodeEditor } from './codeEditor';
+import { findMatches, matchLines, type TextMatch } from './codeSearch';
 import { addResizeHandle, widthBeside } from './resize';
 import { preferences } from './preferences';
-import { button, el } from './ui';
+import { button, el, searchInput } from './ui';
 import type { Editor } from './editor';
 
 /** Debounce between the last keystroke and the live recompile. */
 const COMPILE_DELAY_MS = 350;
+/** Lines the search across scripts lists at most. */
+const MAX_RESULT_LINES = 500;
+/** Characters of a result line shown before its first match (the list is narrow); longer lead-ins are cut. */
+const RESULT_LEAD = 8;
 
 /**
  * The Scripts tab: script list, code editor and a side panel with problems,
@@ -25,7 +30,10 @@ export class ScriptsView {
   private readonly usages: HTMLElement;
   private readonly main: HTMLElement;
   private readonly empty: HTMLElement;
+  private readonly search: HTMLInputElement;
   private compileTimer = 0;
+  /** The pending focus of a newly shown script, which a search taking the focus cancels. */
+  private focusFrame = 0;
 
   constructor(
     private readonly editor: Editor,
@@ -35,8 +43,17 @@ export class ScriptsView {
       for (const ed of this.editors.values()) ed.setFontSize(s.codeFontSize);
     });
     this.list = el('div', { class: 'panel-body script-list' });
+    // Searched as typed (untrimmed: spaces in code count) and without case; the list shows the matching lines meanwhile.
+    this.search = searchInput('Search code', () => this.renderList());
+    this.search.classList.add('code-search');
+    this.search.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      this.list.querySelector<HTMLButtonElement>('.code-result')?.click();
+    });
     const listPanel = el('aside', { class: 'panel script-list-panel' }, [
       el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Scripts' }), button('＋ New', () => this.createScript(), 'btn btn-small new-script')]),
+      el('div', { class: 'panel-search' }, [this.search]),
       this.list,
     ]);
 
@@ -121,11 +138,45 @@ export class ScriptsView {
     this.showScript(target);
   }
 
+  /** Ctrl+F: the open script's find bar (the search across scripts without one). */
+  find(): void {
+    const ed = this.current && this.editors.get(this.current);
+    if (ed) {
+      cancelAnimationFrame(this.focusFrame);
+      ed.openFind();
+    } else this.focusSearch();
+  }
+
+  /** Ctrl+Shift+F: puts the cursor in the search across scripts, with the selected code (one line of it) as the query. */
+  focusSearch(): void {
+    cancelAnimationFrame(this.focusFrame);
+    const selected = this.current ? this.editors.get(this.current)?.selectedText() : '';
+    if (selected && !selected.includes('\n') && selected.trim()) {
+      this.search.value = selected;
+      this.renderList();
+    }
+    this.search.focus();
+    this.search.select();
+  }
+
   /** Rebuilds the list and side panel (after scripts are added, removed, renamed or recompiled). */
   refresh(): void {
     const scripts = this.editor.scene.scripts.scripts;
     if (this.current && !scripts.includes(this.current)) this.showScript(scripts[0] ?? null);
     for (const [asset] of this.editors) if (!scripts.includes(asset)) this.editors.delete(asset);
+    this.renderList();
+    if (this.current) this.nameInput.value = this.current.name;
+    this.renderInfo();
+  }
+
+  /** The script list, or while searching, the matching lines of every script. */
+  private renderList(): void {
+    const scripts = this.editor.scene.scripts.scripts;
+    const query = this.searchQuery();
+    if (query) {
+      this.renderResults(scripts, query);
+      return;
+    }
     const rows = scripts.map((s) => {
       const err = s.diagnostics.length > 0;
       const r = el('div', { class: `script-row${s === this.current ? ' selected' : ''}`, title: err ? s.diagnostics[0].message : `${s.name}.ts` }, [
@@ -138,8 +189,65 @@ export class ScriptsView {
     });
     if (!scripts.length) rows.push(el('div', { class: 'empty', text: 'No scripts yet' }));
     this.list.replaceChildren(...rows);
-    if (this.current) this.nameInput.value = this.current.name;
-    this.renderInfo();
+  }
+
+  /** The search's query: as typed, or empty when that's only spaces. */
+  private searchQuery(): string {
+    const q = this.search.value;
+    return q.trim() ? q : '';
+  }
+
+  private renderResults(scripts: readonly ScriptAsset[], query: string): void {
+    const rows: HTMLElement[] = [];
+    let lines = 0;
+    let matches = 0;
+    let files = 0;
+    let truncated = false;
+    // Every match counts; only the rows stop at MAX_RESULT_LINES.
+    for (const s of scripts) {
+      // Offsets go to the code editor, whose textarea turns CRLF and CR into LF (a script saved on Windows).
+      const source = s.source.replace(/\r\n?/g, '\n');
+      const found = findMatches(source, query).matches;
+      if (!found.length) continue;
+      files++;
+      matches += found.length;
+      if (lines >= MAX_RESULT_LINES) {
+        truncated = true;
+        continue;
+      }
+      const header = el('div', { class: `code-result-file${s === this.current ? ' selected' : ''}`, title: `${s.name}.ts` }, [
+        el('span', { class: 'script-row-name', text: `${s.name}.ts` }),
+        el('span', { class: 'script-row-count', text: String(found.length) }),
+      ]);
+      header.addEventListener('click', () => this.showScript(s));
+      rows.push(header);
+      for (const line of matchLines(source, found)) {
+        if (lines >= MAX_RESULT_LINES) {
+          truncated = true;
+          break;
+        }
+        lines++;
+        const first = line.matches[0];
+        const r = el('button', { class: 'code-result', type: 'button', title: `${s.name}.ts:${line.line}  ${line.text.trim()}` }, [
+          el('span', { class: 'code-result-line', text: String(line.line) }),
+          resultText(line.text, line.offset, line.matches),
+        ]);
+        r.addEventListener('click', () => this.openAt(s, first.start, first.end));
+        rows.push(r);
+      }
+    }
+    const summary = matches
+      ? `${matches} result${matches === 1 ? '' : 's'} in ${files} script${files === 1 ? '' : 's'}${truncated ? ` (first ${MAX_RESULT_LINES} lines shown)` : ''}`
+      : `No code matches “${query.trim()}”`;
+    rows.unshift(el('div', { class: matches ? 'code-results-summary' : 'empty', text: summary }));
+    this.list.replaceChildren(...rows);
+  }
+
+  /** Opens a script with [start, end) of its source selected. */
+  private openAt(script: ScriptAsset, start: number, end: number): void {
+    if (script !== this.current) this.showScript(script);
+    cancelAnimationFrame(this.focusFrame);
+    this.editors.get(script)?.select(start, end);
   }
 
   /** Shows a script's source again after it changed outside the code editor (its file was edited on disk). */
@@ -183,6 +291,8 @@ export class ScriptsView {
       const e = ed;
       ed.onChange = (text) => {
         script.source = text;
+        // Search results hold offsets into the source, so they follow every edit.
+        if (this.searchQuery()) this.renderList();
         this.setStatus('Editing…', 'pending');
         clearTimeout(this.compileTimer);
         this.compileTimer = window.setTimeout(() => this.compileNow(), COMPILE_DELAY_MS);
@@ -198,7 +308,8 @@ export class ScriptsView {
     this.nameInput.value = script.name;
     this.applyDiagnostics();
     this.refresh();
-    requestAnimationFrame(() => ed!.focus());
+    cancelAnimationFrame(this.focusFrame);
+    this.focusFrame = requestAnimationFrame(() => ed!.focus());
   }
 
   private applyDiagnostics(): void {
@@ -271,6 +382,23 @@ export class ScriptsView {
   }
 }
 
+/** A result's line: from a little before its first match, with every match marked. */
+function resultText(text: string, offset: number, matches: TextMatch[]): HTMLElement {
+  const out = el('span', { class: 'code-result-text' });
+  const lead = text.length - text.trimStart().length;
+  let pos = Math.max(lead, matches[0].start - offset - RESULT_LEAD);
+  if (pos > lead) out.append('…');
+  for (const m of matches) {
+    const start = m.start - offset;
+    // A match running past the line break is marked up to it.
+    const end = Math.min(m.end - offset, text.length);
+    out.append(text.slice(pos, start), el('mark', { text: text.slice(start, end) }));
+    pos = end;
+  }
+  out.append(text.slice(pos));
+  return out;
+}
+
 function reference(): HTMLElement {
   const item = (code: string, text: string) => el('div', { class: 'ref-item' }, [el('code', { text: code }), el('span', { text })]);
   return el('div', { class: 'script-reference' }, [
@@ -286,6 +414,6 @@ function reference(): HTMLElement {
     item('this.find(name)', 'Another object in the scene by name.'),
     item("input.isDown('KeyW', 'ArrowUp')", 'Keyboard (import input). Also pressed()/released() for one frame, axis(\'horizontal\' | \'vertical\') for WASD/arrows → -1…1. Esc stops Play.'),
     item("input.pressed('MouseLeft')", 'Mouse buttons are codes too: MouseLeft/Right/Middle/Back/Forward. Also mousePosition, mouseDelta, scroll (y > 0 up) per frame, mouseRay() for raycastScene(), lockPointer() for mouse look.'),
-    el('p', { class: 'hint', text: 'Types are checked by syntax only: annotations are erased, not type-checked. Enums, namespaces, decorators and parameter properties aren’t supported. Ctrl+S compiles now, Ctrl+/ toggles comments, Tab / Shift+Tab indents.' }),
+    el('p', { class: 'hint', text: 'Types are checked by syntax only: annotations are erased, not type-checked. Enums, namespaces, decorators and parameter properties aren’t supported. Ctrl+S compiles now, Ctrl+/ toggles comments, Tab / Shift+Tab indents, Ctrl+F finds in the script, Ctrl+Shift+F searches every script.' }),
   ]);
 }

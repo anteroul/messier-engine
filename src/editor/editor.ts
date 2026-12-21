@@ -2657,6 +2657,19 @@ export class Editor {
         this.assistant.toggle();
         return;
       }
+      // Search every script, from anywhere (the code editor too).
+      if (mod && e.shiftKey && !e.altKey && e.code === 'KeyF') {
+        e.preventDefault();
+        this.setView('scripts');
+        this.scripts.focusSearch();
+        return;
+      }
+      // Find in the open script, unless the code editor already opened its find bar.
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyF' && this.view === 'scripts' && !e.defaultPrevented) {
+        e.preventDefault();
+        this.scripts.find();
+        return;
+      }
       const target = e.target as HTMLElement;
       // The game's own text box (a text field in Play) still goes to the game.
       if (target.closest('input, select, textarea') && !isGameTextInput(target)) return;

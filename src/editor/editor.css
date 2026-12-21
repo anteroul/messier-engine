@@ -45,6 +45,8 @@
   --code-gutter: #4b5054;
   --code-gutter-border: #1e1f21;
   --code-selection: #22d3ee40;
+  --find-match: #f5b9424d;
+  --find-current: #f59e0b99;
   --tk-kw: #c792ea;
   --tk-lit: #ff9f6b;
   --tk-str: #a5d68a;
@@ -105,6 +107,8 @@
   --code-gutter: #9aa0a6;
   --code-gutter-border: #e5e7ea;
   --code-selection: #0891b233;
+  --find-match: #f59e0b40;
+  --find-current: #f59e0b8c;
   --tk-kw: #8250df;
   --tk-lit: #b35900;
   --tk-str: #2a7d1e;
@@ -1701,8 +1705,65 @@ input.script-name {
   margin: 0;
 }
 
+/* Search across scripts: while it has a query, the matching lines replace the script list. */
+.code-results-summary {
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.code-result-file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 2px;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+}
+.code-result-file:hover {
+  background: var(--hover);
+}
+.code-result-file.selected {
+  border-left-color: var(--accent);
+}
+.code-result {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 10px 2px 14px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: 12px / 1.6 ui-monospace, monospace;
+}
+.code-result:hover,
+.code-result:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+.code-result-line {
+  flex: none;
+  min-width: 3ch;
+  text-align: right;
+  color: var(--muted);
+}
+.code-result-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.code-result mark {
+  background: var(--find-match);
+  color: inherit;
+  border-radius: 2px;
+}
+
 /* ---------------- Code editor ---------------- */
 .code-editor {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -1838,6 +1899,80 @@ input.script-name {
 }
 .code-lens-warning {
   color: var(--warn);
+}
+/* Find bar (Ctrl+F): over the code's top right corner; its matches are boxes in the marks layer, under the text. */
+.code-find {
+  position: absolute;
+  top: 6px;
+  right: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 32px);
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+}
+.code-find[hidden] {
+  display: none;
+}
+.code-find input.code-find-input {
+  flex: 0 1 200px;
+  min-width: 60px;
+  margin-right: 2px;
+  font: 12px ui-monospace, monospace;
+}
+.code-find input.code-find-input.invalid {
+  border-color: var(--error-text);
+}
+.code-find-btn {
+  flex: none;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: 12px ui-monospace, monospace;
+  cursor: pointer;
+}
+.code-find-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.code-find-btn[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+.code-find-wholeWord {
+  text-decoration: underline;
+}
+.code-find-count {
+  flex: none;
+  min-width: 70px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  white-space: nowrap;
+}
+.code-find-count.none {
+  color: var(--error-text);
+}
+.code-find-match {
+  position: absolute;
+  height: var(--code-line);
+  background: var(--find-match);
+  border-radius: 2px;
+}
+.code-find-current {
+  background: var(--find-current);
+  outline: 1px solid var(--accent);
 }
 .tk-kw {
   color: var(--tk-kw);
