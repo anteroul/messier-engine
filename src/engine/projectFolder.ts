@@ -1,4 +1,4 @@
-import { Project, ProjectResources, type Asset, type ProjectScene } from './project';
+import { Project, ProjectResources, readReportUrl, type Asset, type ProjectScene } from './project';
 import { tagAssetResources, upgradeSceneData, type SceneData } from './serialize';
 import { isAnimFile } from './animFile';
 import { isTerrainFile } from './terrain';
@@ -192,6 +192,9 @@ export async function loadProjectFolder(io: FolderIO): Promise<LoadedFolder> {
     if (typeof manifest.build.title === 'string') project.build.title = manifest.build.title;
     if (manifest.build.physics === 'always') project.build.physics = 'always';
     if (manifest.build.split === true) project.build.split = true;
+    const reportUrl = readReportUrl(manifest.build.reportUrl);
+    if (reportUrl) project.build.reportUrl = reportUrl;
+    else if (manifest.build.reportUrl) warnings.push('project.json: build.reportUrl is not an http(s) address; ignored');
     if (manifest.build.compressTextures === true || manifest.build.compressTextures === 'always') project.build.compressTextures = manifest.build.compressTextures;
     for (const e of Array.isArray(manifest.build.scenes) ? manifest.build.scenes : []) {
       if (isObject(e) && typeof e.id === 'string') project.build.scenes.push({ id: e.id, enabled: e.enabled !== false });
@@ -307,6 +310,7 @@ export async function writeProjectFolder(io: FolderIO, project: Project): Promis
     scenes: project.build.scenes.filter((e) => sceneIds.has(e.id)).map((e) => ({ id: sceneIds.get(e.id)!, enabled: e.enabled })),
     ...(project.build.physics ? { physics: project.build.physics } : {}),
     ...(project.build.split ? { split: true as const } : {}),
+    ...(project.build.reportUrl ? { reportUrl: project.build.reportUrl } : {}),
     ...(project.build.compressTextures ? { compressTextures: project.build.compressTextures } : {}),
   };
   out.scripts = project.scripts.map((s) => ({ ...s }));

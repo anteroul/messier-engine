@@ -87,6 +87,22 @@ export interface BuildSettings {
    * inside the page: a faster start on a web host, but the page then can't be opened from the disk. Saved only when on.
    */
   split?: true;
+  /**
+   * An http(s) address the game tells, once per visit, which graphics path it got (src/gamePage.ts), so its author can
+   * count the players it doesn't run for. Without one nothing is sent. Saved only when set.
+   */
+  reportUrl?: string;
+}
+
+/** A report address as saved and typed: a normalized absolute http(s) URL, or undefined for anything else. */
+export function readReportUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 interface AssetEntry {
@@ -379,6 +395,8 @@ export class Project {
       if (typeof json.build.title === 'string') p.build.title = json.build.title;
       if (json.build.physics === 'always') p.build.physics = 'always';
       if (json.build.split === true) p.build.split = true;
+      const reportUrl = readReportUrl(json.build.reportUrl);
+      if (reportUrl) p.build.reportUrl = reportUrl;
       if (json.build.compressTextures === true || json.build.compressTextures === 'always') p.build.compressTextures = json.build.compressTextures;
       for (const e of Array.isArray(json.build.scenes) ? json.build.scenes : []) {
         if (isObject(e) && typeof e.id === 'string') p.build.scenes.push({ id: e.id, enabled: e.enabled !== false });

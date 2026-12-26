@@ -39,7 +39,7 @@ export async function buildGame(
   const mode = project.build.compressTextures === 'always' ? 'always' : 'smaller';
   const compression = project.build.compressTextures ? await compressTextures(subset, subset.scenes, await encoder(), undefined, mode) : undefined;
   const packed = subset.encodeSplit(project.build.split ? streamsSeparately : () => false);
-  const html = gameHTML(title, await runtime(physics), await compressProject(packed.project), assetsUseKTX2(subset.assets) ? await basis() : undefined);
+  const html = gameHTML(title, await runtime(physics), await compressProject(packed.project), assetsUseKTX2(subset.assets) ? await basis() : undefined, project.build.reportUrl);
   const files = packed.files.map((f) => ({ name: f.path, data: f.bytes }));
   const warnings: string[] = [];
   const broken = scripts.scripts.filter((s) => s.compileError);

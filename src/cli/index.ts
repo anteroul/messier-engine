@@ -9,6 +9,7 @@ export { projectTools } from './projectTools';
 export { runScene, type RunOptions, type RunReport } from './run';
 export { screenshot, decodeBitmap } from './screenshot';
 export { buildGame, zipGame, gameFileName } from './build';
+export { readReportUrl } from '../engine/project';
 export { newProject, agentsGuide, templateScene, SCENE_TEMPLATES } from './newProject';
 export { encodePNG, decodePNG } from './png';
 export { basisFactory, createBasisTranscoder, setTextureTranscoder } from '../engine/textureTranscoder';

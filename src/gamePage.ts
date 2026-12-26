@@ -2,6 +2,7 @@
 // messier-player-lite.js for games without physics, see scripts/player-plugin.mjs) inlined and the project's built
 // scenes, scripts and assets embedded as a .messier file, deflated (compressProject) and in base64. It opens straight
 // from the file system. Shared by the editor's Build dialog and `messier build`; no DOM.
+import { BROWSER_HINT } from './engine/graphics';
 import type { Project } from './engine/project';
 
 /** The game's title: the build title, or the project name. */
@@ -34,9 +35,10 @@ export interface BasisFiles {
 /**
  * The exported page. `runtime` is a classic script; `project` an encoded .messier project, as compressProject() gives
  * it (its encoding goes on the data element, for the player to undo). With `basis` (a project with KTX2 textures), the
- * transcoder is inlined too: its script defines `BASIS`, its WebAssembly is in base64.
+ * transcoder is inlined too: its script defines `BASIS`, its WebAssembly is in base64. `reportUrl` is where the page
+ * reports its graphics path (startupScript()).
  */
-export function gameHTML(title: string, runtime: string, project: { bytes: Uint8Array; encoding: 'deflate-raw' | null }, basis?: BasisFiles): string {
+export function gameHTML(title: string, runtime: string, project: { bytes: Uint8Array; encoding: 'deflate-raw' | null }, basis?: BasisFiles, reportUrl?: string): string {
   // Inline scripts end at the first `</script`, wherever it is. In JS source, `<\/` means the same as `</`.
   const inline = (code: string) => code.replace(/<\/(script)/gi, '<\\/$1');
   const script = inline(runtime);
@@ -71,11 +73,45 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: n
 <div id="loading" role="progressbar" aria-label="Loading" hidden><div></div></div>
 <div id="error" hidden></div>
 <div id="notice" role="status" hidden><span></span><button type="button" aria-label="Close">×</button></div>
+<script>${startupScript(reportUrl)}</script>
 <script id="messier-project" type="application/octet-stream"${project.encoding ? ` data-encoding="${project.encoding}"` : ''}>${bytesToBase64(project.bytes)}</script>
 ${transcoder}<script>${script}</script>
 </body>
 </html>
 `;
+}
+
+/**
+ * Runs before the runtime, in plain old JavaScript: browsers without WebGPU are often too old to parse the runtime or to
+ * inflate the project, and these are the ones to tell the player about, and to count. It shows the message and leaves
+ * `messierReport(graphics, reason, gpu)` for the runtime (src/player.ts) to report the other outcomes with. A report is
+ * a POST of JSON as text/plain, which needs no CORS set up on the server; without a `reportUrl` nothing is sent.
+ */
+function startupScript(reportUrl?: string): string {
+  return `(function () {
+  var url = ${JSON.stringify(reportUrl ?? '').replace(/</g, '\\u003c')};
+  window.messierReport = function (graphics, reason, gpu) {
+    if (!url || !window.fetch) return;
+    var report = { game: document.title, graphics: graphics };
+    if (reason) report.reason = reason;
+    if (gpu) report.gpu = gpu;
+    fetch(url, { method: 'POST', mode: 'no-cors', credentials: 'omit', keepalive: true, body: JSON.stringify(report) }).catch(function () {});
+  };
+  if (navigator.gpu) return;
+  var insecure = window.isSecureContext === false;
+  var box = document.getElementById('error');
+  var h = document.createElement('h2');
+  var p = document.createElement('p');
+  h.textContent = 'WebGPU unavailable';
+  p.textContent = insecure
+    ? 'Browsers only allow WebGPU on pages served over HTTPS (or from localhost).'
+    : 'WebGPU is not available in this browser.\\n${BROWSER_HINT}';
+  box.appendChild(h);
+  box.appendChild(p);
+  box.hidden = false;
+  console.error(h.textContent + ': ' + p.textContent);
+  window.messierReport('none', insecure ? 'insecure' : 'no-webgpu');
+})();`;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

@@ -1004,6 +1004,25 @@ export default class Settings extends Script {
 - In the editor, Play runs at the project's level, or at the one picked in the quality menu at the bottom right of the
   viewport. The editor's own view is always high.
 
+## Graphics
+
+`graphics` says what the game draws with: `graphics.backend` is `'webgpu'`, `'software'` (WebGPU drawing on the CPU, many
+times slower) or `'none'` (a headless `messier run`), and `graphics.gpu` what the GPU calls itself, as much as the
+browser tells (often an architecture such as `rdna-2`, or nothing).
+
+```ts
+import { Script, graphics } from 'messier';
+
+export default class SlowWarning extends Script {
+  start(): void {
+    this.object.visible = graphics.backend === 'software';
+  }
+}
+```
+
+A browser that can't draw the game at all never runs its scripts. To count those players too, set a *Graphics report*
+address in the build settings: the game's page then posts there, once per visit, what it got.
+
 ## From code (outside the editor)
 
 ```ts

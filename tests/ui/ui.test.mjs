@@ -2446,6 +2446,16 @@ await page.select('.build-compress', 'off');
 check('…and turns off again', await state(() => window.editor.project.project.build.compressTextures === undefined));
 await page.select('.build-quality', 'low');
 check('Quality: the level the game starts at, saved with the project', await state(() => window.editor.project.project.manifest().quality === 'low'));
+const setReport = (url) => page.$eval('.build-report', (e, v) => {
+  e.value = v;
+  e.dispatchEvent(new Event('change'));
+  return e.value;
+}, url);
+const reportField = [await setReport('https://stats.example/messier'), await setReport('not an address'), await state(() => window.editor.project.project.manifest().build.reportUrl)];
+check('Graphics report: an address is saved with the project, anything else refused', reportField.every((u) => u === 'https://stats.example/messier'), JSON.stringify(reportField));
+await page.screenshot({ path: `${OUT}/ui-build-dialog-report.png` });
+await setReport('');
+check('…and empty turns it off', await state(() => !('reportUrl' in window.editor.project.project.manifest().build)));
 await page.keyboard.press('Escape');
 check('build settings are saved with the project', (await state(() => window.editor.project.project.manifest().build.scenes.map((s) => s.enabled).join())) === 'true,true,true,true,true,true,false');
 // Play runs at the game's quality (low: half the resolution) or the one picked to preview; the editor's view stays high.
@@ -2786,6 +2796,49 @@ if (entries['index.html']) {
     check('a game built without physics plays from file:// (compressed project, no Rapier)', built.status === 0 && /without physics/.test(built.stdout) && run.playing && run.draws > 0 && liteErrors.length === 0,
       JSON.stringify({ out: built.stdout.trim() || built.stderr.trim(), run, liteErrors }));
     await litePage.close();
+
+    // The graphics report (--report-url): a game posts the path it got, and one in a browser without WebGPU (its
+    // globals gone too) shows why and posts that, without running the runtime.
+    {
+      const { createServer } = await import('node:http');
+      const reports = [];
+      const sink = createServer((req, res) => {
+        let body = '';
+        req.on('data', (d) => (body += d));
+        req.on('end', () => {
+          reports.push({ method: req.method, type: req.headers['content-type'], body });
+          res.writeHead(204).end();
+        });
+      });
+      await new Promise((r) => sink.listen(0, '127.0.0.1', r));
+      const reportBuilt = spawnSync(process.execPath, [`${repo}/scripts/messier.mjs`, 'build', `${repo}/examples/MaterialLab`, '--report-url', `http://127.0.0.1:${sink.address().port}/r`, '--out', `${OUT}/game-report/index.html`], { cwd: repo, encoding: 'utf8' });
+      const visit = async (withGPU) => {
+        reports.length = 0;
+        const p = await browser.newPage();
+        const pageErrors = [];
+        p.on('pageerror', (e) => pageErrors.push(e.message));
+        if (!withGPU) {
+          await p.evaluateOnNewDocument(() => {
+            Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined, configurable: true });
+            for (const k of Object.getOwnPropertyNames(window)) if (/^GPU/.test(k)) delete window[k];
+          });
+        }
+        await p.goto(`file://${OUT}/game-report/index.html`);
+        for (let i = 0; i < 100 && !reports.length; i++) await sleep(100);
+        await sleep(500);
+        const seen = await p.evaluate(() => ({ error: document.getElementById('error').hidden ? '' : document.getElementById('error').textContent, backend: window.engine?.renderer.backend }));
+        if (!withGPU) await p.screenshot({ path: `${OUT}/ui-game-no-webgpu.png` });
+        await p.close();
+        return { ...seen, pageErrors, count: reports.length, type: reports[0]?.type, report: JSON.parse(reports[0]?.body || '{}') };
+      };
+      const ok = await visit(true);
+      check('a game with a report address posts the graphics path it got, once', reportBuilt.status === 0 && ok.count === 1 && /^text\/plain/.test(ok.type) && !!ok.report.game
+        && ['webgpu', 'software'].includes(ok.report.graphics) && ok.report.graphics === ok.backend && !ok.report.reason && ok.error === '', JSON.stringify({ ok, err: reportBuilt.stderr }));
+      const none = await visit(false);
+      check('…and in a browser without WebGPU, says so and posts why', none.count === 1 && none.report.graphics === 'none' && none.report.reason === 'no-webgpu'
+        && /WebGPU unavailable/.test(none.error) && none.pageErrors.length === 0, JSON.stringify(none));
+      sink.close();
+    }
 
     // A split build (--split): served over HTTP it fetches its asset files as its scenes need them; opened from the
     // disk, it says it must be served.

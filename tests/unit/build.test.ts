@@ -1,10 +1,12 @@
 import { crc32 as zlibCrc32, inflateRawSync } from 'node:zlib';
 import { check, eq } from './harness';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
-import { Project, ProjectResources } from '@root/src/engine/project.ts';
+import { Project, ProjectResources, readReportUrl } from '@root/src/engine/project.ts';
 import { serializeScene } from '@root/src/engine/serialize.ts';
 import { SceneManager } from '@root/src/engine/sceneManager.ts';
 import type { Engine } from '@root/src/engine/engine.ts';
+import { gameHTML } from '@root/src/gamePage.ts';
+import { MemoryFolder, loadProjectFolder, writeProjectFolder } from '@root/src/engine/projectFolder.ts';
 import { createZip, crc32 } from '@root/src/zip.ts';
 
 function sceneData(...names: string[]) {
@@ -43,6 +45,22 @@ function project(): Project {
   eq('projects without build settings get defaults', old.build, { title: '', scenes: [] });
   const bad = Project.fromManifest({ ...p.manifest(), build: { title: 3, scenes: [{ id: 'a', enabled: 'no' }, 'x', { enabled: false }] } }, () => null);
   eq('mistyped build settings are ignored', bad.build, { title: '', scenes: [{ id: 'a', enabled: true }] });
+}
+
+// ---- the graphics report's address: kept with the project, http(s) only, and in the page
+{
+  eq('report addresses are absolute http(s) URLs', [' https://a.example/r?k=1 ', 'http://localhost:8080', 'javascript:alert(1)', '/report', '', 3].map(readReportUrl),
+    ['https://a.example/r?k=1', 'http://localhost:8080/', undefined, undefined, undefined, undefined]);
+  const p = project();
+  check('no address, no key', !('reportUrl' in p.manifest().build));
+  p.build.reportUrl = 'https://a.example/r';
+  eq('it survives encode/decode', Project.decode(p.encode()).build.reportUrl, 'https://a.example/r');
+  const io = new MemoryFolder();
+  await writeProjectFolder(io, p);
+  eq('and a project folder', (await loadProjectFolder(io)).project.build.reportUrl, 'https://a.example/r');
+  const page = gameHTML('G', '', { bytes: new Uint8Array(), encoding: null }, undefined, 'https://a.example/</script>');
+  check('the page carries it, unable to end the script', page.includes('var url = "https://a.example/\\u003c/script>"'));
+  check('a page without one has no address', gameHTML('G', '', { bytes: new Uint8Array(), encoding: null }).includes('var url = "";'));
 }
 
 // ---- subset: what a built game ships
