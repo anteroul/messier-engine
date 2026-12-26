@@ -1,6 +1,6 @@
 # Phase 6: Platform
 
-**Status:** in progress: step 1 (mobile quality tiers) built. Roadmap: Phase 6 (mobile quality tiers; docs,
+**Status:** in progress: step 1 (mobile quality tiers) and step 3's reporting built. Roadmap: Phase 6 (mobile quality tiers; docs,
 tutorials, templates; graphics coverage and WebGPU compatibility mode; installable web games; plugin / package
 system; WebGL2 fallback; networking; native export for desktop and mobile).
 
@@ -138,6 +138,11 @@ environment cubes; the render test on the OpenGL ES backend; a real Android devi
 
 **Risks:** compatibility devices are the slowest phones there are, so the `low` tier must be tuned on one. Driver
 bugs on old OpenGL ES stacks; the render test catches only Dawn's.
+
+**Status:** reporting built: `graphics.ts` (`graphics.backend` for scripts, `renderer.backend`, `GraphicsError` with a
+reason), the page's startup script (`startupScript()` in `gamePage.ts`) and the report address (Build Settings,
+`messier build --report-url`). The page checks for WebGPU before the runtime, in old-style JavaScript, because the
+browsers without it are often too old to parse the runtime or inflate the project. Left: compatibility mode.
 
 ## 4. Installable web games
 

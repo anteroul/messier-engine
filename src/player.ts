@@ -3,15 +3,20 @@
 // <script id="messier-project" type="application/octet-stream">.
 // It plays the project's scenes in order, starting with the first, through each scene's camera.
 import {
-  Engine, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, createBasisTranscoder, input, save, sceneManager, setLayers2D, quality,
-  setTextureTranscoder, type SaveStorage,
+  BROWSER_HINT, Engine, GraphicsError, Project, ProjectResources, adapterName, ScriptAsset, ScriptLibrary, audio, createBasisTranscoder, input, save, sceneManager, setLayers2D, quality,
+  setTextureTranscoder, type GraphicsBackend, type GraphicsFailure, type SaveStorage,
 } from './engine';
 import { bindGamepads, bindPointer, bindTextInput, isGameTextInput, isMobileDevice } from './inputBinding';
 
 // Keys the browser would otherwise act on (scrolling, Space activating focused elements).
 const CAPTURED_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Tab']);
 
+/** Tells the author's report address which graphics path the game got, if they set one (startupScript() in gamePage.ts). */
+declare const messierReport: (graphics: GraphicsBackend | 'none', reason?: GraphicsFailure, gpu?: string) => void;
+
 async function main(): Promise<void> {
+  // The page has already said so, and reported it.
+  if (!navigator.gpu) return;
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   // Games with KTX2 textures carry Basis Universal's transcoder: its script defined BASIS, its WebAssembly is inline.
   const basis = document.getElementById('messier-basis');
@@ -47,12 +52,13 @@ async function main(): Promise<void> {
   try {
     engine = await Engine.create(canvas);
   } catch (err) {
-    fail(
-      'WebGPU unavailable',
-      `${(err as Error).message}\nUse a recent Chromium-based browser (Chrome / Edge 113+), Safari 26+ or Firefox 141+.`,
-    );
+    if (err instanceof GraphicsError) {
+      fail('WebGPU unavailable', `${err.message}\n${BROWSER_HINT}`);
+      messierReport('none', err.reason);
+    } else fail('The game could not start', (err as Error).message);
     return;
   }
+  messierReport(engine.renderer.backend, undefined, adapterName(engine.renderer.adapter));
   engine.showGrid = false;
   engine.useSceneCamera = true;
   if (engine.renderer.softwareAdapter) {

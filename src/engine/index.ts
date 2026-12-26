@@ -54,6 +54,7 @@ export * from './raycast';
 export * from './renderer';
 export { adapterName, type AdapterDescription } from './gpuAdapter';
 export * from './profiler';
+export * from './graphics';
 export * from './quality';
 export * from './culling';
 export * from './clusters';

@@ -76,7 +76,8 @@ Plan: [design/phase-6-platform.md](design/phase-6-platform.md).
 
 - [x] Mobile quality tiers: `low`, `medium`, `high` and `auto`
 - [ ] Docs, tutorials, templates
-- [ ] Graphics coverage: report which graphics path a game got; WebGPU compatibility mode (OpenGL ES 3.1) for older
+- [x] Graphics reporting: which graphics path a game got, for scripts and an optional report address
+- [ ] Graphics coverage: WebGPU compatibility mode (OpenGL ES 3.1) for older
   Android phones
 - [ ] Installable web games: a manifest, icons and an offline service worker, so a game goes on the home screen
 - [ ] Plugin / package system

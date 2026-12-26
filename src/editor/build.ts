@@ -1,4 +1,4 @@
-import { assetsUseKTX2, basisFactory, isQualityLevel, projectUsesPhysics, streamsSeparately, type Project, type ProjectScene } from '../engine';
+import { assetsUseKTX2, basisFactory, isQualityLevel, projectUsesPhysics, readReportUrl, streamsSeparately, type Project, type ProjectScene } from '../engine';
 import { compressTextures, createBasisEncoder, type TextureEncoder } from '../textureCompression';
 import type { Editor } from './editor';
 import { compressProject, gameHTML, gameTitle, hasCamera, type BasisFiles } from '../gamePage';
@@ -20,6 +20,7 @@ export class BuildDialog {
   private readonly compressSelect: HTMLSelectElement;
   private readonly splitSelect: HTMLSelectElement;
   private readonly qualitySelect: HTMLSelectElement;
+  private readonly reportInput: HTMLInputElement;
   private readonly buildButton: HTMLButtonElement;
   private readonly status: HTMLElement;
   private dragged: string | null = null;
@@ -166,7 +167,28 @@ export class BuildDialog {
     qualityHint.textContent = 'Auto starts lower on phones and steps down (or back up) with the frame rate; scripts can change it with quality.set()';
     qualityRow.append(qualityLabel, this.qualitySelect, qualityHint);
 
-    card.append(header, listTitle, this.list, hint, titleRow, physicsRow, compressRow, splitRow, qualityRow, footer);
+    // Graphics report: where the game says which graphics path it got; nothing is sent without an address.
+    const reportRow = el('label', 'build-field');
+    const reportLabel = el('span');
+    reportLabel.textContent = 'Graphics report';
+    this.reportInput = el('input', 'text build-report');
+    this.reportInput.type = 'url';
+    this.reportInput.placeholder = 'Off (https://…)';
+    this.reportInput.spellcheck = false;
+    this.reportInput.addEventListener('change', () => {
+      const p = this.project;
+      const url = readReportUrl(this.reportInput.value);
+      if (url) p.build.reportUrl = url;
+      else if (!this.reportInput.value.trim()) delete p.build.reportUrl;
+      else this.editor.notify('The graphics report needs an address starting with https:// (or http://)', 'error');
+      this.reportInput.value = p.build.reportUrl ?? '';
+      this.editor.project.markChanged();
+    });
+    const reportHint = el('span', 'build-physics-hint');
+    reportHint.textContent = 'The game posts which graphics it got (WebGPU, software or none) to this address, once per visit';
+    reportRow.append(reportLabel, this.reportInput, reportHint);
+
+    card.append(header, listTitle, this.list, hint, titleRow, physicsRow, compressRow, splitRow, qualityRow, reportRow, footer);
     this.root.append(card);
   }
 
@@ -199,6 +221,7 @@ export class BuildDialog {
     this.compressSelect.value = p.build.compressTextures === 'always' ? 'always' : p.build.compressTextures ? 'smaller' : 'off';
     this.splitSelect.value = p.build.split ? 'split' : 'inline';
     this.qualitySelect.value = p.quality;
+    this.reportInput.value = p.build.reportUrl ?? '';
     this.physicsHint.textContent = projectUsesPhysics(p) ? 'included' : 'left out (4.4 MB smaller): nothing uses it';
     const entries = p.buildList();
     let index = 0;
@@ -320,7 +343,7 @@ export class BuildDialog {
         if (failed.length) warnings.push(`textures left uncompressed: ${failed.map((x) => `${x.name} (${x.reason})`).join(', ')}`);
       }
       const packed = subset.encodeSplit(project.build.split ? streamsSeparately : () => false);
-      const html = gameHTML(title, runtime, await compressProject(packed.project), assetsUseKTX2(subset.assets) ? await basisFiles() : undefined);
+      const html = gameHTML(title, runtime, await compressProject(packed.project), assetsUseKTX2(subset.assets) ? await basisFiles() : undefined, project.build.reportUrl);
       const zip = await createZip([{ name: 'index.html', data: html }, ...packed.files.map((f) => ({ name: f.path, data: f.bytes }))]);
       if (packed.files.length) compressed += `, ${packed.files.length} asset file${packed.files.length > 1 ? 's' : ''} beside the page`;
       const file = `${fileSafe(title)}.zip`;

@@ -44,6 +44,7 @@ import {
   readAudioSettings,
   readLayers2D,
   readQualityLevel,
+  readReportUrl,
   renameLayer2DInData,
   Renderer2D,
   setLayers2D,
@@ -1290,9 +1291,12 @@ export class ProjectManager {
         const raw = decode(await io.read('project.json'));
         const json: unknown = JSON.parse(raw);
         if (raw !== this.written.get('project.json') && typeof json === 'object' && json) {
-          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown }; input?: unknown; audio?: unknown; layers2D?: unknown; quality?: unknown };
+          const m = json as { name?: unknown; build?: { title?: unknown; scenes?: unknown; reportUrl?: unknown }; input?: unknown; audio?: unknown; layers2D?: unknown; quality?: unknown };
           if (typeof m.name === 'string') this.project.name = m.name;
           if (m.build && typeof m.build.title === 'string') this.project.build.title = m.build.title;
+          const reportUrl = readReportUrl(m.build?.reportUrl);
+          if (reportUrl) this.project.build.reportUrl = reportUrl;
+          else delete this.project.build.reportUrl;
           if (m.build && Array.isArray(m.build.scenes)) {
             this.project.build.scenes = m.build.scenes
               .filter((e): e is { id: string; enabled?: boolean } => typeof e?.id === 'string')

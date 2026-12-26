@@ -27,6 +27,10 @@ Add a line under **Unreleased** with every user-visible change.
 - *UI width* next to *UI height* (inspector, nothing selected; `scene.uiWidth`): screen-space UI is then scaled to fit
   both the height and the width of the screen, so a layout made for a landscape screen shrinks to fit a phone in
   portrait instead of running off its sides. `uiScale()` takes the width as two optional arguments.
+- Graphics reporting. Scripts read what the game draws with from `graphics.backend` (`webgpu`, `software` or `none`) and
+  `graphics.gpu`. With a *Graphics report* address in the build settings (or `messier build --report-url`), a built game
+  posts there once per visit which graphics it got, or why it got none, so you can count the players it doesn't run for.
+  Without an address nothing is sent.
 
 ### Changed
 
@@ -36,6 +40,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Fixed
 
+- Built games in old browsers without WebGPU say so, instead of staying blank or claiming the game is damaged; pages
+  not served over HTTPS say that's why.
 - Built games on phones: the game fills the visible screen, so UI anchored to the bottom is no longer hidden behind
   the browser's toolbars.
 

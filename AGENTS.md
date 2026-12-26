@@ -387,6 +387,11 @@ Engine.step(dt)                         src/engine/engine.ts
   connects to its filter. A bus change applies to its own nodes only (`applyBus`), so a fade elsewhere (scheduled on
   the audio clock) carries on; solo and `setBuses()` (the project's `audio.buses` from project.json, applied on load
   like input actions) apply to all.
+- **Graphics path** (`graphics.ts`, `startupScript()` in `src/gamePage.ts`): the renderer sets `renderer.backend` and the
+  `graphics` singleton scripts read, and `Renderer.create()` throws a `GraphicsError` with a reason when it can't draw.
+  A built page runs `startupScript()` before the runtime, in ES5 on purpose (browsers without WebGPU may not parse the
+  runtime): it shows the missing-WebGPU message and defines `messierReport()`, which the player calls for the other
+  outcomes. It posts only to the project's `build.reportUrl`; without one nothing is ever sent.
 - **Input** (`input.ts`, `gamepad.ts`, `inputActions.ts`): the `input` singleton holds keyboard state by
   `KeyboardEvent.code`, and mouse buttons (`Mouse*`) and gamepad controls (`Gamepad*`) as codes in the same sets. The
   engine never listens to the DOM. The editor forwards keydown/keyup in `bindKeyboard()`; the mouse and touches go

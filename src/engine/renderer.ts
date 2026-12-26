@@ -37,7 +37,8 @@ import { profiler } from './profiler';
 import { MAX_LOCAL_SHADOW_LAYERS, MAX_SHADOW_CASCADES, assignLocalShadows, computeCascades, type LocalShadowLight } from './shadows';
 import { frustumPlanes, selectLights } from './culling';
 import { EnvironmentMaps, type EnvironmentHandles } from './environment';
-import { describeAdapter, isSoftwareAdapter, type AdapterDescription } from './gpuAdapter';
+import { adapterName, describeAdapter, isSoftwareAdapter, type AdapterDescription } from './gpuAdapter';
+import { graphics, GraphicsError, type GraphicsBackend } from './graphics';
 import { quality } from './quality';
 import { MeshPipelines, allMeshVariantKeys, meshVariantKey, type MeshPass, type MeshVariantKey } from './pipelines';
 import type { Antialiasing, PostProcessing } from './postProcessing';
@@ -188,6 +189,8 @@ export class Renderer {
    * tell the user, since nothing else would (Chrome on Linux without Vulkan does this).
    */
   readonly softwareAdapter: boolean;
+  /** The graphics path in use; scripts read it as `graphics.backend`. */
+  readonly backend: GraphicsBackend;
   /** What KTX2 textures are transcoded into: the best compressed format this device samples (rgba8 without any). */
   readonly compressedFormat: CompressedFormat;
   readonly format: GPUTextureFormat;
@@ -354,15 +357,20 @@ export class Renderer {
 
   static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
     if (!('gpu' in navigator) || !navigator.gpu) {
-      throw new Error('WebGPU is not available in this browser.');
+      if (globalThis.isSecureContext === false) throw new GraphicsError('insecure', 'WebGPU needs a page served over HTTPS (or from localhost).');
+      throw new GraphicsError('no-webgpu', 'WebGPU is not available in this browser.');
     }
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-    if (!adapter) throw new Error('No suitable WebGPU adapter was found.');
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+    if (!adapter) throw new GraphicsError('no-adapter', 'No suitable WebGPU adapter was found.');
     // Optional: lets the profiler time passes on the GPU, and KTX2 textures stay compressed on it.
     // `indirect-first-instance`: GPU culling's indirect draws each start at their own region (meshCulling.ts).
     const requiredFeatures = (['timestamp-query', 'indirect-first-instance', ...COMPRESSION_FEATURES] as GPUFeatureName[]).filter((f) => adapter.features.has(f));
-    const device = await adapter.requestDevice({ requiredFeatures });
-    return new Renderer(canvas, device, describeAdapter(adapter));
+    try {
+      const device = await adapter.requestDevice({ requiredFeatures });
+      return new Renderer(canvas, device, describeAdapter(adapter));
+    } catch (err) {
+      throw new GraphicsError('no-device', (err as Error).message);
+    }
   }
 
   private constructor(canvas: HTMLCanvasElement, device: GPUDevice, adapter: AdapterDescription) {
@@ -370,6 +378,8 @@ export class Renderer {
     this.device = device;
     this.adapter = adapter;
     this.softwareAdapter = isSoftwareAdapter(adapter);
+    this.backend = this.softwareAdapter ? 'software' : 'webgpu';
+    graphics._use(this.backend, adapterName(adapter));
     // `auto` quality starts low on a software adapter.
     quality.setDevice({ software: this.softwareAdapter });
     this.compressedFormat = device.features.has('texture-compression-bc') ? 'bc7' : device.features.has('texture-compression-astc') ? 'astc' : device.features.has('texture-compression-etc2') ? 'etc2' : 'rgba8';
