@@ -36,6 +36,8 @@ relevant ones.
      changes.
    - `test:ui` (puppeteer + headless Chromium) checks editor interactions and
      fails on any console error or warning. Screenshots go to `tests/.out/ui-*.png`.
+     `node ui/run.mjs <name>` runs one file (`ui`, `assistant`, `bridge`); run them side by side by giving each its own
+     `UI_TEST_PORT` and `MOCK_LLM_PORT`.
 4. If you changed npm dependencies in the root `package.json`, also run
    `nix run nixpkgs#prefetch-npm-deps -- package-lock.json`, put the result in
    `npmDepsHash` in `flake.nix`, then run `nix build path:.`. The `tests/`
@@ -979,10 +981,31 @@ an open editor: `scripts/bridge-server.mjs` serves HTTP on 127.0.0.1 and announc
 scene there and the rest to the session, after a `flush`; `src/editor/bridge.ts` finds the file, connects
 (`EventSource` for calls, `fetch` for replies and state) and runs calls through an `EditorAgent` of its own, so they
 are undo steps. Messages are in `src/agent/bridgeProtocol.ts` (bump `BRIDGE_PROTOCOL` when either side would misread
-the other); `tests/unit/bridge.test.ts` covers routing and the server, `test:ui` connects the real editor. The editor's assistant is `src/editor/assistant/`: provider adapters (raw `fetch` + SSE;
+the other); `tests/unit/bridge.test.ts` covers routing and the server, `test:ui` connects the real editor. The
+bridge's editor-only tools are defined in `src/agent/editorTools.ts` and run in `src/editor/bridgeTools.ts`; scripted
+input for them and for `messier run` is `src/cli/scriptedInput.ts`. An editor is also paired by hand with a code
+(`pair_editor`, `src/editor/bridgeDialog.ts`); the server then runs file tools on a copy of the editor's project.
+
+The assistant's model side is `src/agent/llm/` (no DOM, shared with the evals): provider adapters (raw `fetch` + SSE;
 keep the conversation append-only and send each provider's replies back unchanged, thinking signatures and all),
-`editorHost.ts` (one undo step per tool call, no changes during Play), `panel.ts`. `tests/unit/assistant.test.ts` covers
-the wire formats; `test:ui` drives the panel against `tests/ui/mockLLM.mjs`.
+`conversation.ts` (the loop), `compact.ts` (summarizes when the context fills up), `prices.ts` (list prices: update them
+with the providers'), `images.ts` (image models). Its editor side is `src/editor/assistant/`: `editorHost.ts` (one undo
+step per tool call, no changes during Play), `panel.ts`, `chats.ts` (kept in IndexedDB, `src/editor/historyDB.ts`, with
+the snapshots of `src/editor/snapshots.ts`), `budget.ts`, `imageTool.ts`, `voice.ts`. `src/editor/playtest/` runs
+`run_scene` and `check_project` in a Web Worker with an engine of its own, so a run can't touch the editor's scene or
+hang it. `tests/unit/assistant.test.ts` covers the wire formats; `tests/ui/assistant.test.mjs` drives the panel against
+`tests/ui/mockLLM.mjs`, and `tests/ui/bridge.test.mjs` the bridge.
+
+**Project trust.** Scripts run in the editor's page and can read its storage (API keys, other projects), so
+`ProjectManager.load()` takes whether the project is trusted: made here, or a folder the user said yes to (kept by
+handle). Otherwise `ScriptLibrary.held` stops every compile until the user agrees. Any new way to open a project or to
+run its scripts must respect it. It's a question, not a sandbox: a trusted project's scripts can still read everything.
+
+**Change or add an eval.** `evals/tasks.ts` has the tasks, each with a fixture and a reference solution as tool calls;
+`tests/unit/evals.test.ts` checks that the reference passes and the untouched fixture doesn't. Graders judge outcomes,
+mostly by playing the scene, not how the model got there. `npm run eval -- --model <id>` runs them against a real model
+(it costs money; keys come from the environment), `--model reference` without one. Don't tune tools or prompts against
+the tasks tagged `holdout`.
 
 **Make an edit undoable.** Push a `Command` with `undo`/`redo` closures to
 `editor.history` *after* applying the change. For transform edits, use

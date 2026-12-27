@@ -75,6 +75,14 @@ export class OrbitControls {
     this.goalDistance = clamp(radius * 2.8, 1, 200);
   }
 
+  /** Ends a smooth move at its goal. */
+  settle(): void {
+    if (this.goalTarget) this.camera.target = this.goalTarget;
+    if (this.goalDistance !== null) this.distance = this.goalDistance;
+    this.goalTarget = this.goalDistance = null;
+    this.apply();
+  }
+
   update(dt: number): void {
     if (!this.goalTarget && this.goalDistance === null) return;
     const k = 1 - Math.exp(-dt * 12);

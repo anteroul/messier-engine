@@ -4,16 +4,21 @@
 import { el } from '../ui';
 import type { Editor } from '../editor';
 import type { Command } from '../history';
-import { Conversation, type Listener } from './agent';
+import { Conversation, type Listener } from '../../agent/llm/conversation';
 import {
   exchangeOpenRouterCode, loadAccounts, loadSettings, maskKey, removeAccount, saveAccount, saveSettings, startOpenRouterSignIn, verifyAccount,
   waitForOAuthReply, type Account, type AssistantSettings,
 } from './accounts';
+import { addSpending, overLimit, spentThisMonth } from './budget';
+import { chatTitle, deleteChat, listChats, newChatId, saveChat, type ChatRecord } from './chats';
 import { EditorAgent } from './editorHost';
-import { EFFORTS, LLMError, type Effort, type ImagePart, type ModelInfo, type ToolCall, type ToolResult, type Usage } from './llm';
+import { VoiceInput } from './voice';
+import { costOf, listedPrice, money } from '../../agent/llm/prices';
+import { canMakeImages } from '../../agent/llm/images';
+import { EFFORTS, LLMError, type Effort, type ImagePart, type ModelInfo, type ToolCall, type ToolResult, type Usage } from '../../agent/llm/llm';
 import { renderMarkdown } from './markdown';
-import { SYSTEM_PROMPT } from './prompt';
-import { adapterFor, provider, PROVIDERS, type ProviderId } from './providers';
+import { SYSTEM_PROMPT } from '../../agent/llm/prompt';
+import { adapterFor, provider, PROVIDERS, type ProviderId } from '../../agent/llm/providers';
 
 type Screen = 'chat' | 'signin' | 'account';
 
@@ -52,6 +57,11 @@ export class AssistantPanel {
   private signingIn: AbortController | null = null;
   private screen: Screen = 'chat';
   private attachView = false;
+  /** The conversation's place among the saved ones. */
+  private chatId = newChatId();
+  private chatCost = 0;
+  /** A snapshot of the project was taken since this conversation was started or opened. */
+  private snapshotTaken = false;
 
   // The chat: built once, kept while other screens show.
   private readonly chat: HTMLElement;
@@ -61,6 +71,8 @@ export class AssistantPanel {
   private readonly modelSelect: HTMLSelectElement;
   private readonly effortSelect: HTMLSelectElement;
   private readonly attach: HTMLButtonElement;
+  private readonly mic: HTMLButtonElement;
+  private readonly voice: VoiceInput;
 
   constructor(private readonly editor: Editor) {
     this.agent = new EditorAgent(editor);
@@ -107,7 +119,17 @@ export class AssistantPanel {
       this.attachView = !this.attachView;
       this.updateComposer();
     });
-    const row = el('div', { class: 'assistant-composer-row' }, [this.attach, this.modelSelect, this.effortSelect, el('span', { class: 'spacer' }), this.send]);
+    this.mic = el('button', {
+      class: 'btn btn-small assistant-mic', type: 'button', text: '🎤', 'aria-label': 'Dictate', 'aria-pressed': 'false',
+      title: "Dictate the message. Your browser turns speech into text, usually on its maker's servers",
+    });
+    this.mic.hidden = !VoiceInput.supported;
+    this.voice = new VoiceInput(this.input, () => this.updateComposer(), (message) => {
+      this.log.append(el('div', { class: 'msg msg-notice', text: message }));
+      this.scroll(true);
+    });
+    this.mic.addEventListener('click', () => this.voice.toggle());
+    const row = el('div', { class: 'assistant-composer-row' }, [this.attach, this.mic, this.modelSelect, this.effortSelect, el('span', { class: 'spacer' }), this.send]);
     this.chat = el('div', { class: 'assistant-chat' }, [this.log, el('div', { class: 'assistant-composer' }, [this.input, row])]);
     this.greet();
   }
@@ -123,11 +145,14 @@ export class AssistantPanel {
   setVisible(on: boolean): void {
     if (on === this.visible) return;
     this.root.hidden = !on;
+    if (!on) this.voice.cancel();
     document.body.classList.toggle('assistant-open', on);
     if (on) {
       if (!this.account()) this.go('signin');
       else this.go(this.screen);
       if (this.screen === 'chat') this.input.focus();
+      // The project may have been opened since the list was made.
+      if (this.conversation.empty && !this.running) this.greet();
     }
     this.editor.assistantToggled();
   }
@@ -215,6 +240,9 @@ export class AssistantPanel {
     this.effortSelect.value = efforts.includes(this.settings.effort as Effort) ? this.settings.effort : 'default';
     this.effortSelect.disabled = this.running !== null;
     this.attach.hidden = !!model && !model.vision;
+    this.mic.classList.toggle('active', this.voice.listening);
+    this.mic.setAttribute('aria-pressed', String(this.voice.listening));
+    this.mic.disabled = this.running !== null;
     this.attach.classList.toggle('active', this.attachView);
     this.attach.setAttribute('aria-pressed', String(this.attachView));
     this.send.textContent = this.running ? 'Stop' : 'Send';
@@ -227,28 +255,137 @@ export class AssistantPanel {
   reset(): void {
     if (this.running) return;
     this.conversation = new Conversation(SYSTEM_PROMPT);
-    this.log.replaceChildren();
+    this.chatId = newChatId();
+    this.chatCost = 0;
+    this.snapshotTaken = false;
     this.greet();
     this.updateChip();
     this.input.focus();
   }
 
+  /** What an empty chat shows: what the assistant does, and the project's earlier chats. */
   private greet(): void {
-    this.log.append(
+    const earlier = el('div', { class: 'assistant-chats' });
+    void this.listEarlier(earlier);
+    this.log.replaceChildren(
       el('div', { class: 'assistant-empty' }, [
         el('p', { text: 'Tell the assistant what to build or change in this scene: objects, lights, materials, physics, scripts.' }),
-        el('p', { class: 'hint', text: 'Every change appears at once and is one undo step (Ctrl+Z). It asks before deleting anything.' }),
+        el('p', { class: 'hint', text: 'Every change appears at once and is one undo step (Ctrl+Z). It asks before deleting anything, and keeps a snapshot of the project from before each chat (☰ → Snapshots…).' }),
+        earlier,
       ]),
     );
   }
 
+  private async listEarlier(into: HTMLElement): Promise<void> {
+    let chats: ChatRecord[];
+    try {
+      chats = await listChats(this.editor.project.key);
+    } catch {
+      return; // No storage: no earlier chats.
+    }
+    if (!chats.length) return;
+    into.replaceChildren(
+      el('h4', { text: 'Earlier chats' }),
+      ...chats.slice(0, 10).map((c) => {
+        const open = el('button', { class: 'assistant-chat-open', type: 'button', title: c.title }, [
+          el('span', { text: c.title }),
+          el('time', { text: new Date(c.time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }),
+        ]);
+        open.addEventListener('click', () => this.openChat(c));
+        const drop = el('button', { class: 'btn btn-small', type: 'button', title: 'Delete this chat', 'aria-label': `Delete the chat "${c.title}"`, text: '×' });
+        const line = el('div', { class: 'assistant-chat-row' }, [open, drop]);
+        drop.addEventListener('click', () => void deleteChat(c.id).then(() => line.remove(), (err: Error) => this.problem(err)));
+        return line;
+      }),
+    );
+  }
+
+  /** Shows a saved chat and goes on with it. */
+  private openChat(chat: ChatRecord): void {
+    if (this.running) return;
+    this.conversation = new Conversation(SYSTEM_PROMPT, chat.messages, chat.tokens);
+    this.chatId = chat.id;
+    this.chatCost = chat.cost;
+    this.snapshotTaken = false;
+    this.log.replaceChildren();
+    for (const m of chat.messages) {
+      if (m.role === 'user') {
+        this.log.append(el('div', { class: 'msg msg-user' }, [el('div', { class: 'msg-text', text: m.text })]));
+      } else if (m.role === 'assistant') {
+        if (m.text) this.log.append(el('div', { class: 'msg msg-assistant' }, [el('div', { class: 'msg-text' }, [renderMarkdown(m.text)])]));
+      } else {
+        for (const r of m.results) {
+          const call = chat.messages.flatMap((x) => (x.role === 'assistant' ? x.toolCalls : [])).find((c) => c.id === r.callId);
+          this.log.append(
+            el('details', { class: `msg msg-tool ${r.isError ? 'failed' : 'done'}` }, [
+              el('summary', {}, [
+                el('span', { class: 'tool-icon', text: '⚙' }),
+                el('span', { class: 'tool-label', text: call ? describeCall(call) : r.name }),
+                el('span', { class: 'tool-status', text: r.isError ? '✕' : '✓' }),
+              ]),
+              el('div', { class: 'tool-body' }, [el('pre', { class: 'tool-result', text: pretty(r.text) })]),
+            ]),
+          );
+        }
+      }
+    }
+    this.log.append(el('div', { class: 'msg msg-notice', text: 'An earlier chat. The project may have changed since.' }));
+    this.scroll(true);
+    this.updateChip();
+    this.input.focus();
+  }
+
+  private async keepChat(project: string): Promise<void> {
+    const c = this.conversation;
+    if (c.empty) return;
+    await saveChat({ id: this.chatId, project, title: chatTitle(c.messages), time: Date.now(), messages: c.messages, tokens: c.tokens, cost: this.chatCost });
+  }
+
+  /** One copy of the project from before a chat's first change. The chat goes on without when it can't be kept. */
+  private async takeSnapshot(): Promise<void> {
+    if (this.snapshotTaken) return;
+    this.snapshotTaken = true;
+    try {
+      await this.editor.project.snapshot('Before an assistant chat');
+    } catch (err) {
+      this.log.append(el('div', { class: 'msg msg-notice', text: `No snapshot of the project could be kept (${(err as Error).message}), so only undo takes this chat's changes back.` }));
+    }
+  }
+
+  /** What a request cost, in dollars; null when the model has no known price. */
+  private costOf(u: Usage, id: string): number | null {
+    const p = this.settings.provider;
+    const list = (p && this.models[p]) || [];
+    const chosen = this.model();
+    for (const m of [list.find((x) => x.id === id) ?? { id }, ...(chosen ? [chosen] : [])]) {
+      const own = this.settings.prices[`${p}/${m.id}`];
+      const cost = costOf(u, own ? { id: m.id, price: { ...own, cacheRead: own.input } } : m);
+      if (cost !== null) return cost;
+    }
+    return null;
+  }
+
   // ---- chat
+
+  private spend(usage: Spent, cost: number | null): void {
+    if (cost === null) return;
+    usage.cost = (usage.cost ?? 0) + cost;
+    this.chatCost += cost;
+    addSpending(cost);
+  }
+
+  /** The account pictures are made with: the one in use, or another signed-in one whose service has an image model. */
+  private imageAccount(): Account | null {
+    const all = [this.account(), ...Object.values(this.accounts)];
+    return all.find((a): a is Account => !!a && canMakeImages(a.provider)) ?? null;
+  }
 
   private async submit(): Promise<void> {
     const text = this.input.value.trim();
     const account = this.account();
     if (!text || this.running) return;
     if (!account) return this.go('signin');
+    this.voice.cancel();
     this.log.querySelector('.assistant-empty')?.remove();
     const controller = new AbortController();
     this.running = controller;
@@ -258,8 +395,10 @@ export class AssistantPanel {
     this.scroll(true);
     this.updateComposer();
     const before = this.agent.commands.length;
-    const usage = { input: 0, output: 0, cacheRead: 0, model: '' };
+    const usage: Spent = { input: 0, output: 0, cacheRead: 0, model: '', cost: null };
+    const project = this.editor.project.key;
     try {
+      await this.takeSnapshot();
       const models = await this.ensureModels();
       const model = this.model() ?? models[0];
       const images: ImagePart[] = [];
@@ -270,7 +409,9 @@ export class AssistantPanel {
         // One message at a time: pictures cost tokens on every request after this one too.
         this.attachView = false;
       }
-      const tools = this.agent.tools(model.vision);
+      const allow = () => overLimit(this.settings.limits, usage.cost ?? 0, spentThisMonth());
+      const painter = this.imageAccount();
+      const tools = this.agent.tools(model.vision, painter && { account: painter, allow, paid: (cost) => this.spend(usage, cost) });
       await this.conversation.send({
         adapter: adapterFor(account.provider, account.key, account.baseUrl),
         model,
@@ -281,11 +422,13 @@ export class AssistantPanel {
         runner: this.agent.runner(tools, this.settings.confirmDeletes),
         listener: this.listener(usage),
         signal: controller.signal,
+        allow,
       });
     } catch (err) {
       this.problem(err as Error);
     } finally {
       this.running = null;
+      void this.keepChat(project).catch(() => undefined);
       this.footer(this.agent.commands.slice(before), usage);
       this.updateComposer();
       if (this.visible && this.screen === 'chat') this.input.focus();
@@ -293,7 +436,7 @@ export class AssistantPanel {
   }
 
   /** Updates the log as the conversation goes. */
-  private listener(usage: Usage & { model: string }): Listener {
+  private listener(usage: Spent): Listener {
     let reply: ReplyView | null = null;
     const tools: ToolView[] = [];
     let frame = 0;
@@ -395,6 +538,7 @@ export class AssistantPanel {
         usage.output += u.output;
         usage.cacheRead += u.cacheRead;
         usage.model = model;
+        this.spend(usage, this.costOf(u, model));
       },
     };
   }
@@ -442,11 +586,11 @@ export class AssistantPanel {
   }
 
   /** Under a finished exchange: the tokens it used, and undoing what it changed. */
-  private footer(commands: Command[], usage: Usage & { model: string }): void {
+  private footer(commands: Command[], usage: Spent): void {
     const parts: HTMLElement[] = [];
     if (usage.input || usage.output) {
       const model = this.models[this.settings.provider!]?.find((m) => m.id === usage.model)?.name ?? usage.model;
-      parts.push(el('span', { class: 'msg-usage', text: `${model ? `${model} · ` : ''}${count(usage.input)} in${usage.cacheRead ? ` (${count(usage.cacheRead)} cached)` : ''} · ${count(usage.output)} out` }));
+      parts.push(el('span', { class: 'msg-usage', text: `${model ? `${model} · ` : ''}${count(usage.input)} in${usage.cacheRead ? ` (${count(usage.cacheRead)} cached)` : ''} · ${count(usage.output)} out${usage.cost !== null ? ` · ~${money(usage.cost)}` : ''}`, title: 'Tokens, and an estimate of the cost from list prices: the provider\'s bill is what counts' }));
     }
     if (commands.length) {
       const undo = el('button', { class: 'btn btn-small', type: 'button', text: `↶ Undo ${commands.length} change${commands.length > 1 ? 's' : ''}` });
@@ -662,7 +806,10 @@ export class AssistantPanel {
       model.disabled = !list.length;
     };
     fill();
-    model.addEventListener('change', () => this.setModel(model.value));
+    model.addEventListener('change', () => {
+      this.setModel(model.value);
+      this.go('account');
+    });
     if (!this.models[a.provider]) {
       this.ensureModels()
         .then(fill)
@@ -676,6 +823,7 @@ export class AssistantPanel {
       this.settings.confirmDeletes = confirmDeletes.checked;
       saveSettings(this.settings);
     });
+    const spending = this.buildSpending(a.provider);
     const others = PROVIDERS.filter((q) => q.id !== a.provider && this.accounts[q.id]).map((q) => {
       const use = el('button', { class: 'btn btn-small', type: 'button', text: `Use ${q.label}` });
       use.addEventListener('click', () => {
@@ -693,11 +841,56 @@ export class AssistantPanel {
       el('div', { class: 'assistant-form-actions' }, [signOut, another]),
       el('label', { class: 'assistant-field' }, [el('span', { text: 'Model' }), model]),
       el('label', { class: 'assistant-check' }, [confirmDeletes, el('span', { text: 'Ask before deleting objects or scripts' })]),
+      spending,
       others.length ? el('div', { class: 'assistant-form-actions' }, [el('span', { class: 'hint', text: 'Also signed in:' }), ...others]) : null,
       el('div', { class: 'assistant-form-actions' }, [back]),
     ]);
   }
+
+  /** This month's cost, the limits on it, and the model's price when nobody knows it. */
+  private buildSpending(id: ProviderId): HTMLElement {
+    const dollars = (value: number, label: string, set: (v: number) => void) => {
+      const input = el('input', { class: 'text', type: 'number', min: 0, step: 'any', placeholder: 'No limit', 'aria-label': label });
+      if (value > 0) input.value = String(value);
+      input.addEventListener('change', () => {
+        set(Math.max(0, Number(input.value) || 0));
+        saveSettings(this.settings);
+      });
+      return input;
+    };
+    const { limits, prices } = this.settings;
+    const box = el('div', { class: 'assistant-spending' }, [
+      el('h4', { text: 'Spending' }),
+      el('p', { class: 'hint', text: `About ${money(spentThisMonth())} this month, from list prices, in this browser. Requests stop once a limit is reached; the last one may go a little over. For a hard limit, set one with the provider.` }),
+      el('label', { class: 'assistant-field' }, [el('span', { text: 'Limit per month ($)' }), dollars(limits.month, 'Limit per month in dollars', (v) => (limits.month = v))]),
+      el('label', { class: 'assistant-field' }, [el('span', { text: 'Limit per message ($)' }), dollars(limits.message, 'Limit per message in dollars', (v) => (limits.message = v))]),
+    ]);
+    const m = this.model();
+    if (m && !m.price && !listedPrice(m.id)) {
+      const key = `${id}/${m.id}`;
+      const own = prices[key] ?? { input: 0, output: 0 };
+      const set = (part: 'input' | 'output') => (v: number) => {
+        own[part] = v;
+        if (own.input || own.output) prices[key] = own;
+        else delete prices[key];
+      };
+      const price = (part: 'input' | 'output', label: string) => {
+        const input = dollars(own[part], label, set(part));
+        input.placeholder = 'Unknown';
+        return el('label', { class: 'assistant-field' }, [el('span', { text: label }), input]);
+      };
+      box.append(
+        el('p', { class: 'hint', text: `The price of ${m.name} isn't known, so its cost isn't counted and the limits don't hold for it. Fill it in if it costs something:` }),
+        price('input', '$ per million tokens in'),
+        price('output', '$ per million tokens out'),
+      );
+    }
+    return box;
+  }
 }
+
+/** A reply's tokens and cost so far. */
+type Spent = Usage & { model: string; cost: number | null };
 
 /** A tool call in a few words: `set_material · Cube`. */
 function describeCall(call: ToolCall): string {

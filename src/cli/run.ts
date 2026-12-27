@@ -6,8 +6,6 @@ import type { Engine } from '../engine/engine';
 import { input } from '../engine/input';
 import { audio } from '../engine/audio';
 import { setLayers2D } from '../engine/layers2D';
-import { GAMEPAD_BUTTONS, GAMEPAD_STICK_DIRECTIONS, type GamepadLike } from '../engine/gamepad';
-import { isControlCode } from '../engine/inputActions';
 import { quat, type Vec3 } from '../engine/math';
 import { initPhysics } from '../engine/physics';
 import type { ProjectResources, ProjectScene } from '../engine/project';
@@ -23,30 +21,10 @@ import { clearTweens, updateTweens } from '../engine/tween';
 import { updateNavigation } from '../engine/navigation';
 import { MemoryStorage, save } from '../engine/saveData';
 import { findObject, objectRef, round } from '../agent/describe';
-import { array, integer, number, object, string, tuple, type ObjectSchema } from '../agent/schema';
+import { ScriptedInput, inputStepsSchema, type InputStep } from './scriptedInput';
+import { array, integer, number, string, type ObjectSchema } from '../agent/schema';
 
-/**
- * Input at one moment of a run. Keys are KeyboardEvent.code names (KeyW, Space, ArrowLeft…), MouseLeft/Right/Middle,
- * and gamepad controls (GamepadSouth…; a stick direction such as GamepadLeftStickUp pushes the stick all the way), which
- * a stand-in gamepad presses.
- */
-export interface InputStep {
-  /** When, in frames from the start (0 = before the first frame)… */
-  frame?: number;
-  /** …or in seconds. */
-  time?: number;
-  /** Keys and buttons pressed (held until released). */
-  down?: string[];
-  up?: string[];
-  /** Pointer position in viewport pixels and movement since the last frame. */
-  mouse?: { x?: number; y?: number; dx?: number; dy?: number; wheel?: number };
-  /** Gamepad sticks, `[x, y]` each -1…1 with y up, held until changed. */
-  sticks?: { left?: [number, number]; right?: [number, number] };
-  /** Gamepad triggers, 0…1, held until changed. */
-  triggers?: { left?: number; right?: number };
-  /** Fingers touching down, moving and lifting (viewport pixels). */
-  touches?: { id: number; x?: number; y?: number; phase: 'start' | 'move' | 'end' }[];
-}
+export type { InputStep } from './scriptedInput';
 
 export interface RunOptions {
   /** How long to play (default 3 s), or a number of frames. */
@@ -59,6 +37,8 @@ export interface RunOptions {
   watch?: string[];
   /** Seeds Math.random (default 1). */
   seed?: number;
+  /** Called after every frame with the scene that is playing: for graders that need more than the end. */
+  onFrame?(scene: Scene, time: number): void;
   /** Most console lines to keep (default 200). */
   maxLog?: number;
   /** Save data the game finds when it starts (`save.get()`); the report has what it holds at the end. */
@@ -94,36 +74,11 @@ export interface RunSource {
 export const RUN_INPUT: Record<string, ObjectSchema['properties'][string]> = {
   seconds: number('How long to play, in seconds (default 3, at most 600)', 0, 600),
   frames: integer('Or how many frames to play (at 60 fps)', 0, 36000),
-  input: array(
-    object({
-      frame: integer('When: frames from the start', 0),
-      time: number('Or when: seconds from the start', 0),
-      down: array(
-        string(),
-        'Keys and buttons pressed and held: KeyboardEvent.code names (KeyW, Space, ArrowLeft…), MouseLeft, MouseRight, and gamepad ' +
-          'controls (GamepadSouth, GamepadStart, GamepadDpadUp…; GamepadLeftStickUp and the like push a stick all the way)',
-      ),
-      up: array(string(), 'Keys and buttons released'),
-      mouse: object(
-        { x: number('CSS pixels from the left of a 1280 × 720 view'), y: number('From the top'), dx: number('Movement since the last frame'), dy: number(), wheel: number('Wheel notches') },
-        [],
-        'The pointer (screen-space UI takes clicks on its widgets)',
-      ),
-      sticks: object({ left: tuple(2, 'Left stick [x, y], y up', -1, 1), right: tuple(2, 'Right stick [x, y], y up', -1, 1) }, [], 'Gamepad sticks, held until changed'),
-      triggers: object({ left: number('0…1', 0, 1), right: number('0…1', 0, 1) }, [], 'Gamepad triggers, held until changed'),
-      touches: array(
-        object({ id: integer('Which finger'), x: number('CSS pixels from the left of a 1280 × 720 view'), y: number('From the top'), phase: string('', ['start', 'move', 'end']) }, ['id', 'phase']),
-        'Fingers on a touch screen',
-      ),
-    }),
-    'Scripted input, by frame or time',
-  ),
+  input: inputStepsSchema('a 1280 × 720 view', 'Scripted input, by frame or time'),
   watch: array(string(), 'Objects to report on at the end (paths or #ids); default: the top-level objects'),
   seed: integer('Seed for Math.random (default 1)'),
   save: string('Save data the game starts with, as a JSON object of keys and values (save.get in scripts); the report has it at the end'),
 };
-
-const MOUSE_BITS: Record<string, number> = { MouseLeft: 1, MouseRight: 2, MouseMiddle: 4, MouseBack: 8, MouseForward: 16 };
 
 /** The view a run's input positions and screen-space UI are measured in (CSS pixels). */
 export const RUN_VIEW: readonly [number, number] = [1280, 720];
@@ -146,7 +101,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
 
   // Console output, script errors and Math.random belong to the run while it lasts.
   const saved = { log: console.log, info: console.info, debug: console.debug, warn: console.warn, error: console.error, random: Math.random };
-  const savedPads = input.gamepadSource;
+  const scripted = new ScriptedInput();
   const record = (level: RunReport['log'][number]['level']) => (...args: unknown[]) => {
     if (report.log.length < maxLog) report.log.push({ time: now(), level, message: args.map(format).join(' ') });
     else report.logDropped = (report.logDropped ?? 0) + 1;
@@ -218,41 +173,10 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     input.setView(null, RUN_VIEW[0], RUN_VIEW[1]);
     scene.physics.reset(scene);
     scene.setRunning(true);
-    const pad = scriptedGamepad();
-    let mouseBits = 0;
     let next = 0;
-    const unknown = new Set<string>();
     for (let f = 0; f < frames; f++) {
       for (; next < steps.length && steps[next].at <= f; next++) {
-        const s = steps[next];
-        for (const [codes, down] of [[s.down, true], [s.up, false]] as const) {
-          for (const code of codes ?? []) {
-            if (code in MOUSE_BITS) input.mouseButtons((mouseBits = down ? mouseBits | MOUSE_BITS[code] : mouseBits & ~MOUSE_BITS[code]));
-            else if (pad.control(code, down)) input.gamepadSource = pad.source;
-            else {
-              if (!isControlCode(code)) unknown.add(code);
-              if (down) input.keyDown(code);
-              else input.keyUp(code);
-            }
-          }
-        }
-        if (s.mouse) {
-          const [x, y] = input.mousePosition;
-          input.mouseMove(s.mouse.x ?? x, s.mouse.y ?? y, s.mouse.dx ?? 0, s.mouse.dy ?? 0);
-          if (s.mouse.wheel) input.mouseWheel(0, -s.mouse.wheel * 100);
-        }
-        if (s.sticks || s.triggers) {
-          pad.analog(s.sticks, s.triggers);
-          input.gamepadSource = pad.source;
-        }
-        for (const t of s.touches ?? []) {
-          if (t.phase === 'end') input.touchEnd(t.id);
-          else if (t.phase === 'start') input.touchStart(t.id, t.x ?? 0, t.y ?? 0);
-          else {
-            const at = input.touches.find((p) => p.id === t.id)?.position ?? [0, 0];
-            input.touchMove(t.id, t.x ?? at[0], t.y ?? at[1]);
-          }
-        }
+        scripted.apply(steps[next]);
       }
       input.beginFrame();
       const active = stage.scene;
@@ -275,6 +199,7 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
       active.updateMatrices();
       active.processDestroyed();
       report.frames++;
+      opts.onFrame?.(active, report.frames * dt);
       // A scene a script asked for replaces this one before the next frame (loading may need to decode assets).
       for (let waited = 0; sceneManager.isLoading && waited < 600; waited++) await new Promise((r) => setTimeout(r, 5));
     }
@@ -283,14 +208,14 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
     report.objects = watched(scene, opts.watch, start);
     const kept = save.all();
     if (Object.keys(kept).length) report.save = kept;
-    if (unknown.size) warnings.push(`unknown key codes in the input, pressed anyway: ${[...unknown].join(', ')} (see KeyboardEvent.code)`);
+    if (scripted.unknown.size) warnings.push(scripted.unknownNote());
   } catch (err) {
     // Whatever was playing stops (and lets go of its physics world) before the error goes up.
     scene?.setRunning(false);
     throw err;
   } finally {
     sceneManager.detach();
-    input.gamepadSource = savedPads;
+    scripted.release();
     input.reset();
     ui.reset();
     clearTweens();
@@ -304,51 +229,8 @@ export async function runScene(source: RunSource, entry: ProjectScene, opts: Run
   return { report, scene: scene! };
 }
 
-/** The gamepad scripted input presses: connected (to `input`) once a step uses it, in the standard layout. */
-function scriptedGamepad() {
-  const buttons = GAMEPAD_BUTTONS.map(() => ({ value: 0, pressed: false }));
-  const axes = [0, 0, 0, 0];
-  const pad: GamepadLike = { id: 'Scripted gamepad (messier run)', index: 0, connected: true, mapping: 'standard', buttons, axes };
-  const setButton = (i: number, value: number) => {
-    buttons[i].value = value;
-    buttons[i].pressed = value >= 0.5;
-  };
-  return {
-    source: () => [pad],
-    /** Presses or lets go of a button or a stick direction; false for codes that aren't the gamepad's. */
-    control(code: string, down: boolean): boolean {
-      const b = (GAMEPAD_BUTTONS as readonly string[]).indexOf(code);
-      if (b >= 0) {
-        setButton(b, down ? 1 : 0);
-        return true;
-      }
-      const d = (GAMEPAD_STICK_DIRECTIONS as readonly string[]).indexOf(code);
-      if (d < 0) return false;
-      // Up, down, left, right of the left stick, then the right one; the Gamepad API's y points down.
-      const axis = (d >> 2) * 2 + ((d & 3) < 2 ? 1 : 0);
-      const sign = (d & 3) === 0 || (d & 3) === 2 ? -1 : 1;
-      if (down) axes[axis] = sign;
-      else if (Math.sign(axes[axis]) === sign) axes[axis] = 0;
-      return true;
-    },
-    analog(sticks: InputStep['sticks'], triggers: InputStep['triggers']): void {
-      const stick = (s: [number, number] | undefined, at: number) => {
-        if (!Array.isArray(s)) return;
-        axes[at] = clamp(Number(s[0]) || 0, -1, 1);
-        axes[at + 1] = -clamp(Number(s[1]) || 0, -1, 1);
-      };
-      stick(sticks?.left, 0);
-      stick(sticks?.right, 2);
-      if (typeof triggers?.left === 'number') setButton(6, clamp(triggers.left, 0, 1));
-      if (typeof triggers?.right === 'number') setButton(7, clamp(triggers.right, 0, 1));
-    },
-  };
-}
-
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-
 /** Where the watched objects (default: the top-level ones) are now, and where they started. */
-function watched(scene: Scene, refs: string[] | undefined, start: Map<GameObject, Vec3>): Record<string, unknown>[] {
+export function watched(scene: Scene, refs: string[] | undefined, start: ReadonlyMap<GameObject, Vec3> = new Map()): Record<string, unknown>[] {
   const describe = (o: GameObject): Record<string, unknown> => {
     const d: Record<string, unknown> = { ref: objectRef(o), position: o.transform.position.map(round), rotation: quat.toEulerDeg(o.transform.rotation).map(round) };
     const from = start.get(o);
@@ -368,7 +250,8 @@ function watched(scene: Scene, refs: string[] | undefined, start: Map<GameObject
   return scene.root.children.slice(0, 50).map(describe);
 }
 
-function format(v: unknown): string {
+/** A console argument or a thrown value as a line of text. */
+export function format(v: unknown): string {
   if (typeof v === 'string') return v;
   if (v instanceof Error) return `${v.name}: ${v.message}`;
   try {

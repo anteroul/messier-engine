@@ -13,13 +13,16 @@ const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 
-const INSTRUCTIONS =
+/** What MCP clients are told about the server. */
+export const INSTRUCTIONS =
   'Tools for a Messier game project folder. Start with get_project and get_scene. Scene tools work on one scene: pass its name as ' +
   '`scene` (default: the start scene); a change is saved to the scene file right away. Objects are addressed by path from the top ' +
   "level ('Player/Body'; 'Cube[1]' is the second sibling named Cube) or by '#id' from get_scene. Units are meters with +Y up, " +
   'rotations Euler degrees (XYZ); lights and cameras face their local -Z axis. Material, light and sky colors are linear RGB(A), ' +
   '2D colors display-space RGBA. Scripts are TypeScript classes extending Script (write_script); test them with run_scene. Files ' +
-  'changed outside (by you or the editor) are read again before the next call.';
+  'changed outside (by you or the editor) are read again before the next call. When a Messier editor is attached, scene tools run in it, ' +
+  'on what the user sees, and get_editor_state, open_scene, select, frame, set_view, play, send_input and get_play_state drive it; each ' +
+  'result starts with where it ran ([editor] or [files]).';
 
 export interface McpServerInfo {
   name: string;

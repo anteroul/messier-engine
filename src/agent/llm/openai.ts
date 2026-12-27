@@ -14,6 +14,8 @@ export interface OpenAIOptions {
   streamUsage?: boolean;
   /** Lists models from OpenRouter's catalog (with capabilities) and checks the key separately. */
   openRouter?: boolean;
+  /** Lists models from xAI's catalog, which says what each one sees and costs. */
+  xai?: boolean;
 }
 
 /** Model ids that aren't chat models (embeddings, speech, images, moderation…), left out of the list. */
@@ -38,6 +40,7 @@ export class OpenAIAdapter implements Adapter {
       // The catalog is public, so the key is checked on its own.
       await http(`${this.baseUrl}/key`, { headers: this.headers(), signal, service });
     }
+    if (this.options.xai) return this.xaiModels(signal);
     const res = await http(`${this.baseUrl}/models`, { headers: this.headers(), signal, service });
     const json = (await res.json()) as { data?: Record<string, unknown>[] };
     const out: ModelInfo[] = [];
@@ -55,10 +58,30 @@ export class OpenAIAdapter implements Adapter {
           thinking: params.includes('reasoning'),
           ...(typeof m.context_length === 'number' ? { contextWindow: m.context_length } : {}),
           ...(typeof top.max_completion_tokens === 'number' ? { maxOutput: top.max_completion_tokens } : {}),
+          ...openRouterPrice(m.pricing),
         });
       } else if (!NOT_CHAT.test(m.id)) {
         out.push({ id: m.id, name: m.id, vision: !this.isLocal() });
       }
+    }
+    return out;
+  }
+
+  private async xaiModels(signal?: AbortSignal): Promise<ModelInfo[]> {
+    const res = await http(`${this.baseUrl}/language-models`, { headers: this.headers(), signal, service: this.options.service });
+    const json = (await res.json()) as { models?: Record<string, unknown>[] };
+    const out: ModelInfo[] = [];
+    for (const m of json.models ?? []) {
+      if (typeof m.id !== 'string') continue;
+      const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
+      if (m.output_modalities !== undefined && !list(m.output_modalities).includes('text')) continue;
+      out.push({
+        id: m.id,
+        name: m.id,
+        vision: list(m.input_modalities).includes('image'),
+        ...(typeof m.context_length === 'number' ? { contextWindow: m.context_length } : {}),
+        ...xaiPrice(m),
+      });
     }
     return out;
   }
@@ -79,6 +102,46 @@ export class OpenAIAdapter implements Adapter {
     const res = await http(`${this.baseUrl}/chat/completions`, { headers: this.headers(), body, signal: req.signal, service: this.options.service });
     return readTurn(res, req, this.options.service);
   }
+}
+
+/** OpenRouter's prices: strings, in dollars per token. */
+function openRouterPrice(v: unknown): Pick<ModelInfo, 'price'> {
+  const p = (v ?? {}) as Record<string, unknown>;
+  const rate = (x: unknown) => (x === undefined || x === null || x === '' ? NaN : Number(x) * 1e6);
+  const input = rate(p.prompt);
+  const output = rate(p.completion);
+  // A negative price stands for "it depends" (OpenRouter's auto router).
+  if (!(input >= 0 && output >= 0)) return {};
+  const read = rate(p.input_cache_read);
+  const write = rate(p.input_cache_write);
+  return { price: { input, output, cacheRead: read >= 0 ? read : input, ...(write >= 0 ? { cacheWrite: write } : {}) } };
+}
+
+/** xAI's prices: whole US cents per 100 million tokens; the long-context ones are 0 when they're the same. */
+function xaiPrice(m: Record<string, unknown>): Pick<ModelInfo, 'price'> {
+  const rate = (key: string) => (typeof m[key] === 'number' ? (m[key] as number) / 10_000 : NaN);
+  const input = rate('prompt_text_token_price');
+  const output = rate('completion_text_token_price');
+  if (!(input >= 0 && output >= 0)) return {};
+  const cacheRead = rate('cached_prompt_text_token_price') || input;
+  const over = Number(m.long_context_threshold) || 0;
+  return {
+    price: {
+      input,
+      output,
+      cacheRead,
+      ...(over
+        ? {
+            long: {
+              over: over - 1, // "at or above"
+              input: rate('prompt_text_token_price_long_context') || input,
+              output: rate('completion_text_token_price_long_context') || output,
+              cacheRead: rate('cached_prompt_text_token_price_long_context') || cacheRead,
+            },
+          }
+        : {}),
+    },
+  };
 }
 
 /** The conversation as Chat Completions messages. */

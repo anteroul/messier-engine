@@ -95,6 +95,10 @@ export class ScriptAsset {
    */
   compile(): boolean {
     const lib = this.library;
+    if (lib?.held) {
+      this.diagnostics = [{ kind: 'compile', message: SCRIPTS_HELD, line: 0, column: 0 }];
+      return false;
+    }
     this.compiledSource = this.source;
     this.diagnostics = [];
     lib?._compiling.push(this);
@@ -248,8 +252,16 @@ function getFunctionLineOffset(): number {
 }
 
 /** The scene's script assets. */
+/** What a script's diagnostics say while its library is held. */
+export const SCRIPTS_HELD = "This project's scripts are off until the user trusts it";
+
 export class ScriptLibrary {
   readonly scripts: ScriptAsset[] = [];
+  /**
+   * While true nothing compiles, so no script's code runs: components stay placeholders that keep their parameters.
+   * The editor holds the scripts of a project the user hasn't said they trust.
+   */
+  held = false;
   /** Scripts being compiled, outermost first: an import of one of them is circular. */
   readonly _compiling: ScriptAsset[] = [];
   /** Called when a running script throws (the behaviour is paused until the script changes). */

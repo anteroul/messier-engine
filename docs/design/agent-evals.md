@@ -1,6 +1,18 @@
 # Agent evals
 
-**Status:** proposal, nothing built. Roadmap: "Alongside: the command line and agent tools".
+**Status:** steps 1–5 built (`evals/`, `scripts/eval.mjs`, `tests/unit/evals.test.ts`), not yet run against a paid
+model. Roadmap: "Alongside: the command line and agent tools". What came out differently:
+
+- The tasks are in one file (`evals/tasks.ts`), and a fixture is a list of tool calls that builds the project, not a
+  project folder, so fixtures can't fall behind the formats.
+- Grading context: `evals/lib.ts` (`Grader`: `check` counts for passing, `bonus` for the score only). `run.ts` got an
+  `onFrame` hook instead of a trace.
+- Each trial runs in a process of its own, since playing a scene takes over the engine's singletons.
+- `--model reference` replays the reference solutions, to try the runner without a key. `--max-cost` (default $5) stops
+  a run; there's no cap on output tokens.
+- Changed files are kept whole beside the transcript, not as a diff.
+
+The text below is the proposal as it was.
 
 The assistant, the MCP server and `messier` CLI agents all operate the engine through the same tools (`src/agent/`).
 Nothing measures how well a model does it. A tool redesign, a prompt edit or a new model is judged by trying a few

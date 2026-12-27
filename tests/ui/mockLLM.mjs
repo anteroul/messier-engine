@@ -45,6 +45,10 @@ export async function startMockLLM(port) {
 
     // ---- OpenAI-compatible (local servers, and OpenRouter's API below)
     if (p === '/v1/models') return json(200, { object: 'list', data: [{ id: 'mock-model', object: 'model' }, { id: 'mock-embedding', object: 'model' }] });
+    if (p === '/v1/images/generations') {
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      return json(200, { data: [{ b64_json: png }], output_format: 'png', usage: { output_tokens: 1000 } });
+    }
     if (p === '/v1/chat/completions' || p === '/openrouter/api/v1/chat/completions') {
       openAIReply(body, events());
       return res.end();
@@ -119,6 +123,16 @@ function openAIReply(body, send) {
   } else if (ask.includes('red sphere')) {
     chunk({ role: 'assistant', content: 'Adding a **red sphere**.' });
     call('create_object', { name: 'AI Sphere', mesh: 'sphere', color: [1, 0, 0, 1], position: [0, 1, 6] });
+  } else if (ask.includes('try it out')) {
+    call('write_script', { name: 'AIRunner', source: "import { Script } from 'messier';\nexport default class AIRunner extends Script {\n  start() { localStorageProbe(); }\n  update(dt: number) { this.object.transform.position[0] += dt; }\n}\nfunction localStorageProbe() { console.log(typeof localStorage, typeof document); }\n" });
+  } else if (ask.includes('attach it')) {
+    call('add_behaviour', { object: 'Torus', behaviour: 'AIRunner' });
+  } else if (ask.includes('play it')) {
+    call('run_scene', { seconds: 1, watch: ['Torus'] });
+  } else if (ask.includes('paint bricks')) {
+    call('generate_image', { name: 'Bricks', prompt: 'old red bricks', use: 'texture' });
+  } else if (ask.includes('check it')) {
+    call('check_project', {});
   } else if (ask.includes('delete')) {
     call('delete_objects', { objects: ['AI Sphere'] });
   } else {

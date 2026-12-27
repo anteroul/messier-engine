@@ -2383,6 +2383,11 @@ const opened = await state(async () => {
 check('an old single-file project opens', opened.folder === null && opened.name === 'Demo' && opened.scenes === 7 && opened.x === 7.25 &&
   Math.abs(opened.beep - 0.1) < 0.01 && opened.sky === 'image:sunset', JSON.stringify(opened));
 
+// A file can come from anyone, so its scripts wait for a yes.
+const heldFile = await state(() => window.editor.project.held && window.engine.scene.scripts.scripts.every((s) => !s.ctor));
+await page.click('.trust-project');
+check("an opened file's scripts wait until the project is trusted", heldFile && (await state(() => !window.editor.project.held && window.engine.scene.scripts.scripts.every((s) => s.ctor))));
+
 // --- Build: the Build Settings dialog picks and orders scenes; the .zip holds a page that plays them
 // Downloads are captured instead of saved (set up again here: the reload above cleared it).
 await state(() => {

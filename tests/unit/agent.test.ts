@@ -1,5 +1,3 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { check, eq, near } from './harness';
 import { GameObject, Scene } from '@root/src/engine/scene.ts';
@@ -23,9 +21,8 @@ import { newProject, templateScene } from '@root/src/cli/newProject.ts';
 import { decodePNG, encodePNG } from '@root/src/cli/png.ts';
 
 // The agent tools (src/agent/), the project session and MCP server they run in for coding agents (src/cli/), headless
-// runs, and the `messier` command line around them.
+// runs. The `messier` command line around them is in agent-cli.test.ts.
 
-const root = process.env.PROJECT_ROOT!;
 const tool = (name: string): AgentTool => SCENE_TOOLS.find((t) => t.name === name)!;
 
 // ---- component metadata stays in step with what scenes save
@@ -547,66 +544,6 @@ export default class Guard extends Script {
   // Adam7 on a 2 × 2 RGB image: pass 1 holds (0,0), pass 6 (1,0), pass 7 row 1 (0,1) and (1,1).
   const inter = await decodePNG(png(2, 2, 8, 2, [[1, 2, 3], [4, 5, 6], [7, 8, 9, 10, 11, 12]], [], 1));
   eq('interlaced', [...inter.data], [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]);
-}
-
-// ---- the command line: new, tool, run, mcp over stdio
-{
-  const dir = `${root}/tests/.out/agent-project`;
-  rmSync(dir, { recursive: true, force: true });
-  const cli = (...args: string[]) => spawnSync(process.execPath, [`${root}/scripts/messier.mjs`, ...args], { cwd: root, encoding: 'utf8' });
-  const made = cli('new', dir, '--name', 'Made', '--template', 'empty');
-  check('messier new', made.status === 0 && existsSync(`${dir}/scenes/Main.messier`) && existsSync(`${dir}/AGENTS.md`) && existsSync(`${dir}/.messier/messier.d.ts`), made.stderr);
-  eq('a new project is clean', cli('check', dir).status, 0);
-  eq('messier new refuses a folder with files', cli('new', dir).status, 2);
-  const created = cli('tool', dir, 'create_object', JSON.stringify({ name: 'Crate', mesh: 'cube', position: [0, 3, 0] }));
-  check('messier tool runs a tool and saves', created.status === 0 && readFileSync(`${dir}/scenes/Main.messier`, 'utf8').includes('"Crate"'), created.stderr + created.stdout);
-  eq('messier tool fails on a bad call', cli('tool', dir, 'set_transform', '{"object": "Nope"}').status, 1);
-  cli('tool', dir, 'set_rigid_body', '{"object": "Crate"}');
-  const run = cli('run', dir, '--seconds', '1', '--watch', 'Crate', '--json');
-  const report = JSON.parse(run.stdout || '{}');
-  check('messier run: a crate with nothing under it falls', run.status === 0 && report.objects?.[0]?.position[1] < 0, run.stderr + run.stdout);
-  eq('messier run: bad usage', cli('run', dir, '--seconds', 'soon').status, 2);
-  const listed = cli('tool', dir, '--list');
-  check('messier tool --list', listed.status === 0 && listed.stdout.includes('run_scene (read-only)'));
-
-  // MCP over stdio, as a coding agent's client talks to it.
-  const child = spawn(process.execPath, [`${root}/scripts/messier.mjs`, 'mcp', dir], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
-  const replies = new Map<number, Record<string, unknown>>();
-  let buffer = '';
-  let stray = '';
-  const arrived = new Promise<void>((done) => {
-    child.stdout.on('data', (d: Buffer) => {
-      buffer += d.toString();
-      for (let i; (i = buffer.indexOf('\n')) >= 0; ) {
-        const line = buffer.slice(0, i);
-        buffer = buffer.slice(i + 1);
-        try {
-          const msg = JSON.parse(line);
-          replies.set(msg.id, msg);
-        } catch {
-          stray += line;
-        }
-        if (replies.size === 3) done();
-      }
-    });
-  });
-  const send = (msg: unknown) => child.stdin.write(`${JSON.stringify(msg)}\n`);
-  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
-  send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-  send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'run_scene', arguments: { seconds: 0.5, watch: ['Crate'] } } });
-  const timeout = new Promise<void>((done) => setTimeout(done, 60000));
-  await Promise.race([arrived, timeout]);
-  child.stdin.end();
-  const exited = await new Promise<number | null>((done) => child.on('exit', done));
-  const init = replies.get(1)?.result as { protocolVersion: string } | undefined;
-  const tools = (replies.get(2)?.result as { tools: unknown[] } | undefined)?.tools ?? [];
-  const ran = replies.get(3)?.result as { content: { text: string }[]; isError: boolean } | undefined;
-  check('mcp: initialize over stdio', init?.protocolVersion === '2025-06-18');
-  check('mcp: tools/list over stdio', tools.length > 30, String(tools.length));
-  check('mcp: tools/call over stdio', ran?.isError === false && JSON.parse(ran.content[0].text).objects[0].ref === 'Crate', JSON.stringify(ran));
-  eq('mcp: nothing but JSON-RPC on stdout', stray, '');
-  eq('mcp: exits when stdin closes', exited, 0);
 }
 
 // The starter scene is what `messier new` writes: a camera that sees the cube.

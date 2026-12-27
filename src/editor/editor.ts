@@ -119,7 +119,9 @@ import { InputDialog } from './inputDialog';
 import { MixerDialog } from './mixerDialog';
 import { LayersDialog } from './layersDialog';
 import { AssistantPanel } from './assistant/panel';
+import { SnapshotsDialog } from './snapshotsDialog';
 import { EditorBridge } from './bridge';
+import { BridgeDialog } from './bridgeDialog';
 
 type PointerMode = 'none' | 'click' | 'orbit' | 'pan' | 'gizmo' | 'drag2d' | 'fly' | 'paint';
 
@@ -208,10 +210,12 @@ export class Editor {
   readonly profiler = new ProfilerPanel();
   /** The dope sheet under the viewport (T). */
   readonly timeline: TimelinePanel;
+  readonly snapshotsDialog: SnapshotsDialog;
   /** The AI assistant's side panel (Ctrl+I). */
   readonly assistant: AssistantPanel;
   /** The connection to `messier mcp` for the open project folder, when one is running. */
   readonly bridge: EditorBridge;
+  readonly bridgeDialog: BridgeDialog;
   /** What's selected (hierarchy, inspector and viewport share it). */
   readonly selection = new Selection();
   /** Hierarchy editing (create, cut/copy/paste, duplicate, delete, visibility) on the selection. */
@@ -309,7 +313,9 @@ export class Editor {
     this.inputDialog = new InputDialog(this);
     this.mixerDialog = new MixerDialog(this);
     this.layersDialog = new LayersDialog(this);
-    document.body.append(this.build.root, this.inputDialog.root, this.mixerDialog.root, this.layersDialog.root, this.preferencesDialog.root);
+    this.snapshotsDialog = new SnapshotsDialog(this);
+    this.bridgeDialog = new BridgeDialog(this);
+    document.body.append(this.build.root, this.inputDialog.root, this.mixerDialog.root, this.layersDialog.root, this.snapshotsDialog.root, this.bridgeDialog.root, this.preferencesDialog.root);
     this.engine.showGrid = preferences.get().showGrid;
     audio.muted = preferences.get().muted; // before the toolbar exists
     this.applyPreferences(preferences.get());
@@ -1355,12 +1361,23 @@ export class Editor {
   }
 
   /** Replaces every script with a project's (objects using the old ones are about to be replaced too). */
-  loadScripts(sources: ScriptSource[]): void {
+  loadScripts(sources: ScriptSource[], held = false): void {
     const lib = this.scene.scripts;
+    lib.held = held;
     for (const s of [...lib.scripts]) lib.remove(s);
     for (const { name, source } of sources) lib.add(new ScriptAsset(name, source));
     lib.compileAll();
     this.scripts.refresh();
+    this.updateToolbar();
+  }
+
+  /** Lets a held project's scripts run: everything attached turns into its real class. */
+  releaseScripts(): void {
+    const lib = this.scene.scripts;
+    lib.held = false;
+    lib.compileAll();
+    this.scripts.refresh();
+    this.inspector.refresh();
     this.updateToolbar();
   }
 
@@ -1393,6 +1410,11 @@ export class Editor {
   /** Opens the file chooser used for Import (and Open without the File System Access API). */
   pickFiles(): void {
     this.ui.importInput.click();
+  }
+
+  /** Whether the user is in the middle of something with the pointer: a drag, a turn of the camera, a brush stroke. */
+  get gestureActive(): boolean {
+    return this.pointerMode !== 'none';
   }
 
   focusSelected(): void {
@@ -1999,6 +2021,7 @@ export class Editor {
 
   startPlay(): void {
     if (this.engine.playing) return;
+    if (this.project.held) return this.project.askTrust();
     this.endActiveGesture();
     // Play copies the scene: as saved, not as the timeline poses it.
     this.timeline.stopPreview();
@@ -2646,7 +2669,7 @@ export class Editor {
         return;
       }
       // The dialogs are modal: no scene shortcuts behind them.
-      const dialogs = [this.build, this.inputDialog, this.mixerDialog, this.layersDialog, this.preferencesDialog];
+      const dialogs = [this.build, this.inputDialog, this.mixerDialog, this.layersDialog, this.snapshotsDialog, this.bridgeDialog, this.preferencesDialog];
       if (dialogs.some((d) => d.isOpen)) {
         if (e.code === 'Escape') for (const d of dialogs) d.close();
         return;
@@ -2818,6 +2841,8 @@ export class Editor {
       'input-settings': () => this.inputDialog.open(),
       'mixer-settings': () => this.mixerDialog.open(),
       'layers-settings': () => this.layersDialog.open(),
+      snapshots: () => this.snapshotsDialog.open(),
+      'connect-agent': () => this.bridgeDialog.open(),
       'clear-save': () => {
         const n = save.keys().length;
         save.clear();

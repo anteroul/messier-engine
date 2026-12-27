@@ -95,6 +95,15 @@ here fill gaps as they turn up, next to whichever phase is under way.
 - [x] Animation through the tools: create and edit `.anim` clips (channels and keyframes, labels, events), add clips
   to an Animator and remove them, and screenshot a pose at a time in a clip, so clips agents make show up and edit in
   the Timeline like any other
+- [x] The assistant plays and checks what it makes, keeps its chats, copes with full context windows, shows costs and
+  holds to spending limits, takes voice input, generates images, and signs in to xAI
+- [x] A snapshot of the project before each assistant session
+- [x] Ask before running the scripts of a project from elsewhere, which share the page with the assistant's API keys
+- [x] The editor bridge's editor control, Play and pairing by hand (`docs/design/editor-bridge.md`)
+- [x] Agent evals with a runner, reports and comparisons (`docs/design/agent-evals.md`)
+- [ ] Generated 3D models: no provider the assistant signs in to makes them, so this needs another service or a
+  generator of our own
+- [ ] Optional: the editor's manual edits go through the same commands as the agent tools
 
 ## Rough timing (solo)
 

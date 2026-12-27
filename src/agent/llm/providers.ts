@@ -4,7 +4,7 @@ import { GeminiAdapter } from './gemini';
 import { newestFirst, type Adapter, type ModelInfo } from './llm';
 import { OpenAIAdapter } from './openai';
 
-export type ProviderId = 'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'compatible';
+export type ProviderId = 'anthropic' | 'openai' | 'gemini' | 'xai' | 'openrouter' | 'compatible';
 
 export interface Provider {
   id: ProviderId;
@@ -41,8 +41,7 @@ export const PROVIDERS: readonly Provider[] = [
     auth: 'key',
     keyUrl: 'https://platform.claude.com/settings/keys',
     keyPlaceholder: 'sk-ant-…',
-    // Claude Opus 5.5 first; then the newest Opus, then Sonnet.
-    pickModel: (models) => models.find((m) => m.id === 'claude-opus-5-5') ?? prefer(/^claude-opus-[\d-]+$/, /^claude-sonnet-[\d-]+$/)(models),
+    pickModel: prefer(/^claude-opus-[\d-]+$/, /^claude-sonnet-[\d-]+$/),
   },
   {
     id: 'openai',
@@ -52,7 +51,8 @@ export const PROVIDERS: readonly Provider[] = [
     auth: 'key',
     keyUrl: 'https://platform.openai.com/api-keys',
     keyPlaceholder: 'sk-…',
-    pickModel: prefer(/^gpt-\d+(\.\d+)?$/, /^gpt-\d+(\.\d+)?-mini$/, /^gpt-/),
+    // Sol is the mid-priced line of the newer generations; the older ones were plain numbers.
+    pickModel: prefer(/^gpt-\d+(\.\d+)?-sol$/, /^gpt-\d+(\.\d+)?$/, /^gpt-\d+(\.\d+)?-mini$/, /^gpt-/),
   },
   {
     id: 'gemini',
@@ -62,7 +62,17 @@ export const PROVIDERS: readonly Provider[] = [
     auth: 'key',
     keyUrl: 'https://aistudio.google.com/apikey',
     keyPlaceholder: 'AIza…',
-    pickModel: prefer(/^gemini-[\d.]+-pro$/, /^gemini-[\d.]+-flash$/, /^gemini-/),
+    pickModel: prefer(/^gemini-[\d.]+-neon$/, /^gemini-[\d.]+-pro$/, /^gemini-[\d.]+-flash$/, /^gemini-/),
+  },
+  {
+    id: 'xai',
+    label: 'xAI',
+    blurb: 'Grok models, with an API key from the xAI Console',
+    baseUrl: 'https://api.x.ai/v1',
+    auth: 'key',
+    keyUrl: 'https://console.x.ai',
+    keyPlaceholder: 'xai-…',
+    pickModel: prefer(/^grok-\d+(\.\d+)?$/, /^grok-\d/),
   },
   {
     id: 'openrouter',
@@ -98,6 +108,8 @@ export function adapterFor(id: ProviderId, key: string, baseUrl?: string): Adapt
       return new GeminiAdapter(key, base);
     case 'openai':
       return new OpenAIAdapter(key, base, { service: 'OpenAI', streamUsage: true });
+    case 'xai':
+      return new OpenAIAdapter(key, base, { service: 'xAI', streamUsage: true, xai: true });
     case 'openrouter':
       return new OpenAIAdapter(key, base, {
         service: 'OpenRouter',

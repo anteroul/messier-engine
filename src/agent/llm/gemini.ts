@@ -1,7 +1,7 @@
 // Google's Gemini API (generateContent, streamed as server-sent events with ?alt=sse). Replies are kept part by part
 // as they came, because newer models attach thought signatures to parts and must get them back in their original
 // part: streamed text is joined only where neither piece carries a signature.
-import { toGeminiSchema } from '../../agent/schema';
+import { toGeminiSchema } from '../schema';
 import { http, LLMError, newestFirst, parseEvent, readSSE, type Adapter, type ChatMessage, type ChatRequest, type ModelInfo, type StopReason, type ToolCall, type Turn } from './llm';
 
 type Part = Record<string, unknown>;

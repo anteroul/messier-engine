@@ -3,7 +3,7 @@
 // kept exactly as it came (thinking blocks and their signatures included) and sent back unchanged, so the model keeps
 // its reasoning across tool calls; the conversation is only ever appended to.
 import {
-  http, LLMError, parseArguments, parseEvent, readSSE, type Adapter, type ChatMessage, type ChatRequest, type ModelInfo, type StopReason, type ToolCall, type Turn,
+  http, LLMError, parseArguments, parseEvent, readSSE, type Adapter, type ChatMessage, type ChatRequest, type ModelInfo, type StopReason, type ToolCall, type Turn, type Usage,
 } from './llm';
 
 const VERSION = '2023-06-01';
@@ -13,7 +13,9 @@ const MAX_OUTPUT = 64000;
  * Models that take server-side fallbacks: a request their safety classifiers decline is retried on the model Anthropic
  * recommends for that case, in the same call.
  */
-const FALLBACK_MODELS = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
+const FALLBACK_MODELS = new Set([
+  'claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-6', 'claude-sonnet-5-5',
+]);
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 /** Models that summarized their thinking without being asked (and predate `display`). */
 const SUMMARIZED_BY_DEFAULT = /^claude-(opus|sonnet)-4-6/;
@@ -146,7 +148,7 @@ async function readTurn(res: Response, req: ChatRequest): Promise<Turn> {
   let model = req.model.id;
   let stop = '';
   let stopDetail = '';
-  const usage = { input: 0, output: 0, cacheRead: 0 };
+  const usage: Usage = { input: 0, output: 0, cacheRead: 0 };
   for await (const ev of readSSE(res, req.signal)) {
     if (ev.event === 'ping') continue;
     const d = parseEvent(ev.data, 'Anthropic');
@@ -160,6 +162,7 @@ async function readTurn(res: Response, req: ChatRequest): Promise<Turn> {
         const u = (msg.usage ?? {}) as Record<string, number>;
         usage.input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
         usage.cacheRead = u.cache_read_input_tokens ?? 0;
+        if (u.cache_creation_input_tokens) usage.cacheWrite = u.cache_creation_input_tokens;
         usage.output = u.output_tokens ?? 0;
         break;
       }
