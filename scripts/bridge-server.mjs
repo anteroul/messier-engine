@@ -8,18 +8,20 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const BRIDGE_FILE = '.messier/bridge.json';
-const PROTOCOL = 1;
+const PROTOCOL = 2;
 const MAX_BODY = 32 * 1024 * 1024;
+/** A whole project with its assets. */
+const MAX_SNAPSHOT = 1024 * 1024 * 1024;
 /** Keeps the event stream from looking idle to proxies and the browser. */
 const PING_MS = 15_000;
 
 /**
- * Starts the bridge for `dir`. `log` reports attaches and detaches (stderr: stdout carries the MCP protocol).
+ * Starts the bridge for `dir` (null: no folder, so editors only pair by hand). `log` reports attaches and detaches (stderr: stdout carries the MCP protocol).
  * Returns { link, port, token, close }.
  */
 export async function startBridge({ dir, version, log = () => {} }) {
-  const token = randomBytes(16).toString('hex');
-  const file = join(dir, BRIDGE_FILE);
+  let token = randomBytes(16).toString('hex');
+  const file = dir === null ? null : join(dir, BRIDGE_FILE);
   /** The open event stream: { res, tab, ping }. */
   let stream = null;
   /** The attached editor's state (only once its stream is open). */
@@ -33,6 +35,14 @@ export async function startBridge({ dir, version, log = () => {} }) {
       p.reject(new Error(reason));
       pending.delete(id);
     }
+  };
+  const settle = (id, output, error) => {
+    const p = pending.get(id);
+    if (!p) return;
+    pending.delete(id);
+    clearTimeout(p.timer);
+    if (typeof error === 'string') p.reject(new Error(error));
+    else p.resolve(output);
   };
   const send = (message) => stream?.res.write(`data: ${JSON.stringify(message)}\n\n`);
   const detach = (reason) => {
@@ -73,6 +83,15 @@ export async function startBridge({ dir, version, log = () => {} }) {
       return;
     }
     if (req.method !== 'POST') return void res.writeHead(404).end();
+    if (url.pathname === '/snapshot') {
+      readBody(req, MAX_SNAPSHOT)
+        .then((data) => {
+          settle(Number(url.searchParams.get('id')), { text: '', data: new Uint8Array(data), hash: url.searchParams.get('hash') ?? '' });
+          res.writeHead(204).end();
+        })
+        .catch(() => res.writeHead(400).end());
+      return;
+    }
     readJSON(req)
       .then((body) => {
         if (url.pathname === '/state') {
@@ -88,13 +107,7 @@ export async function startBridge({ dir, version, log = () => {} }) {
           return res.writeHead(204).end();
         }
         if (url.pathname === '/reply') {
-          const p = pending.get(body?.id);
-          if (p) {
-            pending.delete(body.id);
-            clearTimeout(p.timer);
-            if (typeof body.error === 'string') p.reject(new Error(body.error));
-            else p.resolve(body.output);
-          }
+          settle(body?.id, body?.output, body?.error);
           return res.writeHead(204).end();
         }
         if (url.pathname === '/bye') {
@@ -114,9 +127,14 @@ export async function startBridge({ dir, version, log = () => {} }) {
   });
   const { port } = server.address();
 
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ port, token, protocol: PROTOCOL, version, pid: process.pid }, null, 2)}\n`);
+  const announce = () => {
+    if (!file) return;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ port, token, protocol: PROTOCOL, version, pid: process.pid }, null, 2)}\n`);
+  };
+  announce();
   const removeFile = () => {
+    if (!file) return;
     // Only ours: another server may have announced itself since.
     try {
       if (JSON.parse(readFileSync(file, 'utf8')).token === token) unlinkSync(file);
@@ -128,6 +146,19 @@ export async function startBridge({ dir, version, log = () => {} }) {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit(128));
 
   const link = {
+    /** The code to pair an editor by hand (readPairingCode in src/agent/bridgeProtocol.ts); `fresh` makes a new one. */
+    pair(fresh) {
+      if (fresh) {
+        token = randomBytes(16).toString('hex');
+        if (stream) {
+          send({ type: 'bye', reason: 'the pairing code was replaced' });
+          stream.res.end();
+          detach('the pairing code was replaced');
+        }
+        announce();
+      }
+      return `messier-bridge:${port}:${token}`;
+    },
     get editor() {
       return editor;
     },
@@ -162,24 +193,22 @@ function sameToken(given, token) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function readJSON(req) {
+async function readJSON(req) {
+  return JSON.parse((await readBody(req, MAX_BODY)).toString('utf8') || 'null');
+}
+
+function readBody(req, max) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) {
+      if (size > max) {
         reject(new Error('too large'));
         req.destroy();
       } else chunks.push(c);
     });
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null'));
-      } catch (err) {
-        reject(err);
-      }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }

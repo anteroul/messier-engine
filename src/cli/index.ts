@@ -3,7 +3,7 @@
 export { checkProject, formatReport, readOnly, type CheckReport, type Diagnostic } from './check';
 export { ProjectSession } from './session';
 export { McpServer, MCP_VERSIONS, clientName } from './mcp';
-export { ToolRouter, EDITOR_TIMEOUT_MS, inOpenScene, type EditorLink, type ToolTarget } from './bridge';
+export { ToolRouter, EDITOR_TIMEOUT_MS, bridgeTools, type EditorLink, type ToolTarget } from './bridge';
 export { BRIDGE_FILE, BRIDGE_PROTOCOL } from '../agent/bridgeProtocol';
 export { projectTools } from './projectTools';
 export { runScene, type RunOptions, type RunReport } from './run';
@@ -15,4 +15,4 @@ export { encodePNG, decodePNG } from './png';
 export { basisFactory, createBasisTranscoder, setTextureTranscoder } from '../engine/textureTranscoder';
 export { createBasisEncoder } from '../textureCompression';
 export { runTool } from '../agent/tools';
-export { TSCONFIG_TEXT, TYPES_PATH, writeProjectFolder, writeTypeFiles } from '../engine/projectFolder';
+export { TSCONFIG_TEXT, TYPES_PATH, writeProjectFolder, writeTypeFiles, MemoryFolder } from '../engine/projectFolder';

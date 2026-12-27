@@ -1,7 +1,8 @@
-// Starts a Vite dev server for the app, runs ui.test.mjs against it with
-// headless Chromium, then shuts the server down.
+// Starts a Vite dev server for the app, runs the *.test.mjs files here against it with headless Chromium, then shuts
+// the server down. `node ui/run.mjs assistant` runs one file; with ports of their own (UI_TEST_PORT, MOCK_LLM_PORT)
+// two runs can go side by side.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +24,12 @@ function findChromium() {
   return null;
 }
 
+const only = process.argv[2];
+const files = readdirSync(here).filter((f) => f.endsWith('.test.mjs') && (!only || f === `${only}.test.mjs`)).sort();
+if (!files.length) {
+  console.error(`No UI test file ${only}.test.mjs`);
+  process.exit(1);
+}
 const chromium = findChromium();
 if (!chromium) {
   console.error('No Chromium found. Set MESSIER_CHROMIUM or use `nix develop .#tests`.');
@@ -47,11 +54,15 @@ try {
     if (Date.now() > deadline) throw new Error('Vite dev server did not start');
     await new Promise((r) => setTimeout(r, 250));
   }
-  const res = spawnSync(process.execPath, [resolve(here, 'ui.test.mjs')], {
-    stdio: 'inherit',
-    env: { ...process.env, APP_URL: url, OUT_DIR: out, CHROMIUM: chromium },
-  });
-  status = res.status ?? 1;
+  status = 0;
+  for (const file of files) {
+    console.log(`\n# ${file}`);
+    const res = spawnSync(process.execPath, [resolve(here, file)], {
+      stdio: 'inherit',
+      env: { ...process.env, APP_URL: url, OUT_DIR: out, CHROMIUM: chromium },
+    });
+    status ||= res.status ?? 1;
+  }
 } finally {
   vite.kill();
 }

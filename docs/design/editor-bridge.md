@@ -1,7 +1,9 @@
 # Editor bridge for the MCP server
 
 **Status:** steps 1 (per-scene undo histories) and 2 (the bridge with automatic pairing, scene tools in the editor,
-`flush`, the status chip) done; steps 3–5 not started. Decided: scene tools on another scene switch the editor to it, there are tools that
+`flush`, the status chip), 3 (scene switching and the editor tools), 4 (Play and input) and 5 (pairing by hand) done.
+The tools' definitions are in `src/agent/editorTools.ts`, what they do in `src/editor/bridgeTools.ts`, and a pairing code
+lasts as long as the tab (`sessionStorage`). Decided: scene tools on another scene switch the editor to it, there are tools that
 drive the editor (editor-only), an editor can be paired by hand, and the bridge only listens on `127.0.0.1`. Roadmap: "Alongside: the command line and agent tools".
 
 `messier mcp` works on a project folder's files. An editor with the same folder open picks the changes up about a

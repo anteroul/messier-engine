@@ -2,8 +2,9 @@
 // checked by listing the account's models before it's kept. Keys stay in this browser: in localStorage when the user
 // asks to stay signed in, otherwise in sessionStorage (gone when the tab closes). OpenRouter also has a real sign-in
 // (OAuth with PKCE), which hands back a key for this app without copying one.
-import { adapterFor, provider, PROVIDERS, type ProviderId } from './providers';
-import { LLMError, fetchImpl, type Effort, type ModelInfo } from './llm';
+import { adapterFor, provider, PROVIDERS, type ProviderId } from '../../agent/llm/providers';
+import { LLMError, fetchImpl, type Effort, type ModelInfo } from '../../agent/llm/llm';
+import type { SpendingLimits } from './budget';
 
 export interface Account {
   provider: ProviderId;
@@ -22,11 +23,15 @@ export interface AssistantSettings {
   effort: Effort | 'default';
   /** Ask before deleting objects or scripts. */
   confirmDeletes: boolean;
+  /** Spending limits, in dollars (budget.ts). */
+  limits: SpendingLimits;
+  /** Prices the user gave for models without a known one, per million tokens, by `<provider>/<model>`. */
+  prices: Record<string, { input: number; output: number }>;
 }
 
 const ACCOUNTS_KEY = 'messier.assistant.accounts';
 const SETTINGS_KEY = 'messier.assistant';
-const DEFAULT_SETTINGS: AssistantSettings = { provider: null, models: {}, effort: 'default', confirmDeletes: true };
+const DEFAULT_SETTINGS: AssistantSettings = { provider: null, models: {}, effort: 'default', confirmDeletes: true, limits: { message: 0, month: 0 }, prices: {} };
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -100,7 +105,7 @@ export function removeAccount(id: ProviderId): void {
 
 export function loadSettings(): AssistantSettings {
   const raw = readJSON(storage('local'), SETTINGS_KEY);
-  const s: AssistantSettings = { ...DEFAULT_SETTINGS, models: {} };
+  const s: AssistantSettings = { ...DEFAULT_SETTINGS, models: {}, limits: { message: 0, month: 0 }, prices: {} };
   if (!raw || typeof raw !== 'object') return s;
   const r = raw as Record<string, unknown>;
   if (isProvider(r.provider)) s.provider = r.provider;
@@ -109,6 +114,16 @@ export function loadSettings(): AssistantSettings {
   }
   if (r.effort === 'low' || r.effort === 'medium' || r.effort === 'high') s.effort = r.effort;
   if (typeof r.confirmDeletes === 'boolean') s.confirmDeletes = r.confirmDeletes;
+  const amount = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  if (r.limits && typeof r.limits === 'object') {
+    const l = r.limits as Record<string, unknown>;
+    s.limits = { message: amount(l.message), month: amount(l.month) };
+  }
+  if (r.prices && typeof r.prices === 'object') {
+    for (const [k, v] of Object.entries(r.prices as Record<string, Record<string, unknown> | null>)) {
+      if (v && typeof v === 'object') s.prices[k] = { input: amount(v.input), output: amount(v.output) };
+    }
+  }
   return s;
 }
 

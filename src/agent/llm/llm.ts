@@ -1,7 +1,8 @@
 // What the assistant's providers have in common: a conversation in a provider-neutral form, one streamed request (a
 // "turn") at a time, and the errors that can come back. The adapters (anthropic.ts, openai.ts, gemini.ts) translate.
 // Nothing here touches the DOM, so tests run it under Node with a fake fetch.
-import type { ObjectSchema } from '../../agent/schema';
+import type { ObjectSchema } from '../schema';
+import type { Price } from './prices';
 
 export type ProviderKind = 'anthropic' | 'openai' | 'gemini';
 
@@ -20,6 +21,8 @@ export interface ModelInfo {
   thinking?: boolean;
   /** Effort levels the model takes (Anthropic). */
   efforts?: Effort[];
+  /** What it costs, when the provider's model list says (else see prices.ts). */
+  price?: Price;
 }
 
 export interface ImagePart {
@@ -93,9 +96,12 @@ export interface Turn {
 }
 
 export interface Usage {
+  /** All input tokens, the cached ones included. */
   input: number;
   output: number;
   cacheRead: number;
+  /** Input written to the provider's cache, where that's billed apart (Anthropic). */
+  cacheWrite?: number;
 }
 
 export interface Adapter {

@@ -31,6 +31,25 @@ Add a line under **Unreleased** with every user-visible change.
   `graphics.gpu`. With a *Graphics report* address in the build settings (or `messier build --report-url`), a built game
   posts there once per visit which graphics it got, or why it got none, so you can count the players it doesn't run for.
   Without an address nothing is sent.
+- The assistant tries out what it makes: it plays a copy of a scene in the background with scripted input (`run_scene`)
+  and checks the whole project (`check_project`), then fixes what they report.
+- Grok: the assistant signs in to xAI with an API key.
+- The assistant's chats are kept in the browser per project and can be picked up again, and long ones are summarized
+  when they near the model's context limit instead of failing.
+- Snapshots (☰ → *Snapshots…*): a copy of the whole project is kept in the browser before each assistant session, or
+  when you ask, and can be restored, in a project folder too.
+- What the assistant costs: each reply shows its price where it's known, with limits per message and per month in its
+  account screen.
+- Pictures from the assistant: with an OpenAI, Gemini or xAI key it can generate textures, sprites and other images
+  (`generate_image`), kept as assets of the project.
+- 🎤 in the assistant takes a message by voice, in browsers with speech recognition.
+- Agents drive the open editor through `messier mcp`: open scenes, select, frame, set the view, play, stop, send input
+  and see how Play is going. An editor whose project isn't in the server's folder is paired with a code (☰ → *Connect to
+  an Agent…*), and `messier mcp --editor` runs without a folder.
+- The editor asks whether you trust a project from elsewhere before running its scripts, since scripts run in the
+  editor's page and could read what it keeps in the browser. Until then the project opens with its scripts off. It asks
+  once per folder.
+- Agent evals (`npm run eval`): 21 tasks that measure how well a model builds with the engine's tools.
 
 ### Changed
 

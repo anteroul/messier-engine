@@ -4,14 +4,13 @@
 // project lives in src/cli/ (engine-only), and this file supplies the Node parts: arguments, the folder on disk, the
 // TypeScript checker, WebGPU (Dawn) for screenshots, the game runtime for builds, and stdio for the MCP server.
 // Exit codes: 0 fine, 1 problems found (or a tool failed), 2 bad usage or not a project.
-import ts from 'typescript';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { Script } from 'node:vm';
 import { importTS, root } from './example-project.mjs';
+import { locateSyntaxError, typeChecker } from './script-checks.mjs';
 import { buildMessierTypes } from './messier-types.mjs';
 
 const USAGE = `Usage: messier <command> [folder] [options]   (folder: the project folder, default the current directory)
@@ -50,11 +49,13 @@ const USAGE = `Usage: messier <command> [folder] [options]   (folder: the projec
           Runs one of the MCP server's tools on the project, e.g.
             messier tool . set_transform '{"object": "Cube", "position": [0, 2, 0]}'
           Scene tools take "scene" (default: the start scene) and save the scene they change.
-  mcp [folder] [--no-bridge]
+  mcp [folder] [--no-bridge | --editor]
           Serves the project to coding agents over the Model Context Protocol (JSON-RPC on stdin/stdout), e.g. for
           Claude Code: claude mcp add messier -- node ${join(root, 'scripts/messier.mjs')} mcp /path/to/project
           An editor with the folder open connects to it (through .messier/bridge.json) and runs the scene tools on
-          its open scene, as undo steps; --no-bridge works on the files only.`;
+          its open scene, as undo steps; --no-bridge works on the files only. An editor with another project (or one
+          kept in the browser) pairs by a code, which the pair_editor tool gives: ☰ → Connect to an Agent…. --editor
+          serves only what such an editor has open, with no folder.`;
 
 const COMMANDS = {
   new: { flags: ['--name', '--template'], switches: [], positional: [1, 1] },
@@ -64,7 +65,7 @@ const COMMANDS = {
   screenshot: { flags: ['--scene', '--out', '--width', '--height', '--seconds', '--input'], switches: [], positional: [0, 1] },
   build: { flags: ['--out', '--physics', '--report-url'], switches: ['--compress-textures', '--compress-textures-always', '--split'], positional: [0, 1] },
   tool: { flags: [], switches: ['--list'], positional: [0, 3] },
-  mcp: { flags: [], switches: ['--no-bridge'], positional: [0, 1] },
+  mcp: { flags: [], switches: ['--no-bridge', '--editor'], positional: [0, 1] },
 };
 
 const [command, ...argv] = process.argv.slice(2);
@@ -93,6 +94,7 @@ globalThis.OfflineAudioContext ??= class {
   }
 };
 const cli = await importTS(`export * from './src/cli/index.ts';`);
+const typecheck = typeChecker(cli);
 /** Basis Universal's transcoder and its license (public/basis/), for games with KTX2 textures. */
 function basisFiles() {
   const dir = join(root, 'public/basis');
@@ -255,7 +257,7 @@ async function tool() {
     if (args.length === 1 || (args.length === 2 && looksLikeJSON(args[1]))) [folder, name, input] = ['.', args[0], args[1]];
   }
   const session = await openSession(folder);
-  const tools = session.tools(projectExtras(session, resolve(folder ?? '.')));
+  const tools = session.tools(projectExtras(session, () => nodeFolder(resolve(folder ?? '.'))));
   if (flags['--list']) {
     for (const t of tools) console.log(`${t.name}${t.mutates ? '' : ' (read-only)'}: ${t.description}`);
     return 0;
@@ -280,23 +282,32 @@ async function tool() {
 }
 
 async function mcp() {
-  const dir = folderArg();
-  const session = new cli.ProjectSession(nodeFolder(dir, true), { typecheck, locateSyntaxError });
+  const editorOnly = !!flags['--editor'];
+  if (editorOnly && (flags['--no-bridge'] || args.length)) usage('mcp --editor takes no folder and needs the bridge');
+  const dir = editorOnly ? null : folderArg();
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const openProject = (io) => {
+    const session = new cli.ProjectSession(io, { typecheck, locateSyntaxError });
+    return { session, tools: session.tools(projectExtras(session, () => io)) };
+  };
+  // Without a folder, an empty one stands in: only for what the tools are called and take.
+  const own = openProject(dir ? nodeFolder(dir, true) : new cli.MemoryFolder());
   let link = null;
   if (!flags['--no-bridge']) {
     const { startBridge } = await import('./bridge-server.mjs');
     try {
       const bridge = await startBridge({ dir, version: pkg.version, log: (m) => console.error(`messier mcp: ${m}`) });
       link = bridge.link;
-      console.error(`messier mcp: an editor with ${dir} open can connect (port ${bridge.port})`);
+      if (dir) console.error(`messier mcp: an editor with ${dir} open can connect (port ${bridge.port})`);
+      console.error(`messier mcp: to connect another editor, paste this in ☰ → Connect to an Agent…: ${link.pair(false)}`);
     } catch (err) {
+      if (editorOnly) fail(`can't start the editor bridge (${err?.message ?? err})`);
       console.error(`messier mcp: no editor bridge (${err?.message ?? err}); working on the files only`);
     }
   }
-  const router = new cli.ToolRouter(session, link);
-  const server = new cli.McpServer(router, session.tools(projectExtras(session, dir)), { name: 'messier', version: pkg.version });
-  console.error(`messier mcp: serving ${dir} (Messier ${pkg.version}) on stdio`);
+  const router = new cli.ToolRouter(dir ? own.session : null, link, openProject);
+  const server = new cli.McpServer(router, link ? cli.bridgeTools(own.tools) : own.tools, { name: 'messier', version: pkg.version });
+  console.error(`messier mcp: serving ${dir ?? 'the connected editor'} (Messier ${pkg.version}) on stdio`);
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Set();
   for await (const line of lines) {
@@ -403,10 +414,10 @@ function runSource(session) {
 }
 
 /** The project-level tools (get_project, check_project, run_scene…) with their Node parts. */
-function projectExtras(session, dir) {
+function projectExtras(session, folder) {
   const runtimes = new Map();
   return cli.projectTools(session, {
-    check: () => cli.checkProject(nodeFolder(dir), { typecheck, locateSyntaxError }),
+    check: () => cli.checkProject(folder(), { typecheck, locateSyntaxError }),
     basis: async () => basisFiles(),
     encoder: basisEncoder,
     runtime: async (physics) => {
@@ -490,64 +501,6 @@ function ensureGPU() {
     gpuReady = null;
     throw err;
   }));
-}
-
-/**
- * Type-checks the scripts as a project's tsconfig.json does in a code editor, against freshly built script types,
- * in memory: nothing is written to the folder.
- */
-function typecheck(scripts) {
-  const base = '/project/';
-  const files = new Map([...scripts].map(([path, source]) => [base + path, source]));
-  files.set(base + cli.TYPES_PATH, buildMessierTypes(root));
-  const { options, errors } = ts.convertCompilerOptionsFromJson(JSON.parse(cli.TSCONFIG_TEXT).compilerOptions, base);
-  if (errors.length) throw new Error(ts.flattenDiagnosticMessageText(errors[0].messageText, '\n'));
-  const host = ts.createCompilerHost(options);
-  const getSourceFile = host.getSourceFile;
-  host.getSourceFile = (name, version, ...more) => {
-    const text = files.get(name);
-    return text !== undefined ? ts.createSourceFile(name, text, version) : getSourceFile(name, version, ...more);
-  };
-  const fileExists = host.fileExists;
-  host.fileExists = (name) => files.has(name) || fileExists(name);
-  const readFile = host.readFile;
-  host.readFile = (name) => files.get(name) ?? readFile(name);
-  // Module resolution only looks in directories that exist, so scripts can import each other ('./Name').
-  const directoryExists = host.directoryExists?.bind(host);
-  host.directoryExists = (dir) => [...files.keys()].some((f) => f.startsWith(dir.endsWith('/') ? dir : `${dir}/`)) || !!directoryExists?.(dir);
-  host.getCurrentDirectory = () => base;
-  const program = ts.createProgram([...files.keys()], options, host);
-  return ts.getPreEmitDiagnostics(program).flatMap((d) => {
-    if (d.category !== ts.DiagnosticCategory.Error && d.category !== ts.DiagnosticCategory.Warning) return [];
-    const out = {
-      severity: d.category === ts.DiagnosticCategory.Error ? 'error' : 'warning',
-      source: 'types',
-      message: `${ts.flattenDiagnosticMessageText(d.messageText, '\n')} (TS${d.code})`,
-    };
-    if (d.file && d.start !== undefined && d.file.fileName.startsWith(base)) {
-      const { line, character } = d.file.getLineAndCharacterOfPosition(d.start);
-      Object.assign(out, { file: d.file.fileName.slice(base.length), line: line + 1, column: character + 1 });
-    }
-    return [out];
-  });
-}
-
-/**
- * Finds a syntax error's position, which the engine's Function() leaves out: V8 puts it in the stack of a vm.Script
- * compile (`file:line`, then the line and a caret under the column). Wrapped like the editor's locator.
- */
-function locateSyntaxError(code) {
-  const WRAP = '(function(){';
-  try {
-    new Script(`${WRAP}${code}\n})`, { filename: 'script' });
-    return null;
-  } catch (err) {
-    const [at, , caret] = String(err.stack).split('\n');
-    const line = Number(/^script:(\d+)$/.exec(at)?.[1]);
-    if (!line) return null;
-    const column = (caret?.indexOf('^') ?? -1) + 1 - (line === 1 ? WRAP.length : 0);
-    return { line, column: Math.max(1, column) };
-  }
 }
 
 /** A project folder on disk. Read-only unless `writable` (check never writes; it loads through an overlay anyway). */

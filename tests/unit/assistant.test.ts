@@ -1,10 +1,14 @@
 import { check, eq } from './harness';
-import { LLMError, readSSE, setFetch, type ChatMessage, type ModelInfo, type StreamEvent, type Turn } from '@root/src/editor/assistant/llm.ts';
-import { AnthropicAdapter, echoContent, modelInfo, toMessages as anthropicMessages } from '@root/src/editor/assistant/anthropic.ts';
-import { OpenAIAdapter, toMessages as openaiMessages } from '@root/src/editor/assistant/openai.ts';
-import { GeminiAdapter, toContents } from '@root/src/editor/assistant/gemini.ts';
-import { Conversation, type Listener, type ToolRunner } from '@root/src/editor/assistant/agent.ts';
-import { adapterFor, provider } from '@root/src/editor/assistant/providers.ts';
+import { LLMError, readSSE, setFetch, type ChatMessage, type ModelInfo, type StreamEvent, type Turn } from '@root/src/agent/llm/llm.ts';
+import { AnthropicAdapter, echoContent, modelInfo, toMessages as anthropicMessages } from '@root/src/agent/llm/anthropic.ts';
+import { OpenAIAdapter, toMessages as openaiMessages } from '@root/src/agent/llm/openai.ts';
+import { GeminiAdapter, toContents } from '@root/src/agent/llm/gemini.ts';
+import { Conversation, type Listener, type ToolRunner } from '@root/src/agent/llm/conversation.ts';
+import { adapterFor, provider } from '@root/src/agent/llm/providers.ts';
+import { costOf, listedPrice, money } from '@root/src/agent/llm/prices.ts';
+import { makeImage } from '@root/src/agent/llm/images.ts';
+import { transcript } from '@root/src/agent/llm/compact.ts';
+import { addSpending, overLimit, spentThisMonth } from '@root/src/editor/assistant/budget.ts';
 import { codeChallenge, maskKey } from '@root/src/editor/assistant/accounts.ts';
 import { object, string } from '@root/src/agent/schema.ts';
 import type { AgentTool } from '@root/src/agent/tools.ts';
@@ -237,6 +241,61 @@ const request = (model: ModelInfo, messages: ChatMessage[], extra: Record<string
   check('OpenRouter: app attribution header', sent[0].headers['X-Title'] === 'Messier');
 }
 
+// ---- xAI: its own model list (what each sees and costs), then plain Chat Completions
+{
+  replies.push(() => new Response(JSON.stringify({ models: [
+    { id: 'grok-4.7', input_modalities: ['text', 'image'], output_modalities: ['text'], prompt_text_token_price: 20000, cached_prompt_text_token_price: 5000, completion_text_token_price: 60000,
+      long_context_threshold: 200000, prompt_text_token_price_long_context: 40000, cached_prompt_text_token_price_long_context: 10000, completion_text_token_price_long_context: 120000 },
+    { id: 'grok-plain', input_modalities: ['text'], output_modalities: ['text'], prompt_text_token_price: 10000, cached_prompt_text_token_price: 0, completion_text_token_price: 20000, long_context_threshold: 0 },
+    { id: 'grok-imagine-image', input_modalities: ['text'], output_modalities: ['image'] },
+  ] }), { status: 200 }));
+  sent.length = 0;
+  const models = await adapterFor('xai', 'xai-abc').models();
+  eq('xAI: chat models with their eyes and prices', [sent[0].url, sent[0].headers.authorization, models.map((m) => [m.id, m.vision])], [
+    'https://api.x.ai/v1/language-models', 'Bearer xai-abc', [['grok-4.7', true], ['grok-plain', false]],
+  ]);
+  eq('xAI: prices per million tokens', models.map((m) => m.price), [
+    { input: 2, output: 6, cacheRead: 0.5, long: { over: 199999, input: 4, output: 12, cacheRead: 1 } },
+    { input: 1, output: 2, cacheRead: 1 },
+  ]);
+}
+
+// ---- pictures: each service's request, and the picture found in its reply
+{
+  const png = 'iVBORw0KGgo=';
+  const reply = (body: unknown) => replies.push(() => new Response(JSON.stringify(body), { status: 200 }));
+  sent.length = 0;
+  reply({ data: [{ b64_json: png }], usage: { output_tokens: 2000 } });
+  const a = await makeImage({ provider: 'openai', key: 'k' }, { prompt: 'a gem', shape: 'wide', transparent: true });
+  const body = (i: number) => (typeof sent[i].body === 'string' ? JSON.parse(sent[i].body as string) : sent[i].body) as Record<string, any>;
+  check('OpenAI: size, background and cost', sent[0].url.endsWith('/v1/images/generations') && body(0).size === '1536x1024' && body(0).background === 'transparent' && a.mediaType === 'image/png' && Math.abs(a.cost! - 0.06) < 1e-9, JSON.stringify(body(0)));
+  reply({ steps: [{ type: 'model_output', content: [{ type: 'text', text: 'Here' }, { type: 'image', mime_type: 'image/png', data: png }] }] });
+  const g = await makeImage({ provider: 'gemini', key: 'k' }, { prompt: 'a gem', shape: 'square', transparent: false });
+  check('Gemini: the picture among the steps, no header browsers are refused', g.bytes.length === 8 && body(1).response_format.aspect_ratio === '1:1' && !('api-revision' in sent[1].headers), JSON.stringify(sent[1].headers));
+  reply({ data: [{ b64_json: '/9j/4AAQ' }] });
+  const x = await makeImage({ provider: 'xai', key: 'k' }, { prompt: 'a gem', shape: 'tall', transparent: true });
+  check('xAI: a JPEG is seen as one, and a plain background asked for', x.mediaType === 'image/jpeg' && x.cost === 0.04 && body(2).response_format === 'b64_json' && body(2).prompt.includes('plain white background'), JSON.stringify(body(2)));
+  reply({ data: [] });
+  const none = await makeImage({ provider: 'xai', key: 'k' }, { prompt: 'x', shape: 'tall', transparent: false }).then(() => '', (e: Error) => e.message);
+  check('a reply without a picture is an error', none.includes('no picture'), none);
+}
+
+// ---- costs and limits
+{
+  const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-9;
+  check('cached input is billed at its own rates', near(costOf({ input: 1_000_000, output: 100_000, cacheRead: 600_000, cacheWrite: 200_000 }, { id: 'claude-opus-5-6' }), 0.2 * 4 + 0.6 * 0.2 + 0.2 * 5 + 0.1 * 20));
+  check('a long request costs the long rates throughout', near(costOf({ input: 200_000, output: 0, cacheRead: 0 }, { id: 'claude-haiku-5-5' }), 0.1));
+  check('dated versions have the price of their model; unknown ones none', listedPrice('claude-opus-4-5-20251101')?.input === 5 && costOf({ input: 1, output: 1, cacheRead: 0 }, { id: 'mystery' }) === null);
+  eq('money', [money(0), money(0.00001), money(0.0042), money(12.4)], ['$0.00', '<$0.0001', '$0.0042', '$12.40']);
+  const kept = new Map<string, string>();
+  const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+  const dec = new Date(2026, 11, 27);
+  addSpending(0.5, dec, store);
+  addSpending(0.25, dec, store);
+  eq('spending adds up by month', [spentThisMonth(dec, store), spentThisMonth(new Date(2027, 0, 1), store)], [0.75, 0]);
+  check('limits: none, per message, per month', overLimit({ message: 0, month: 0 }, 9, 99) === null && /per message/.test(overLimit({ message: 1, month: 0 }, 1, 1) ?? '') && /month/.test(overLimit({ message: 0, month: 5 }, 0, 5) ?? ''));
+}
+
 // ---- Gemini: parts kept with their signatures, joined text, function calls, contents back
 {
   const gem: ModelInfo = { id: 'gemini-9-pro', name: 'Gemini 9 Pro', vision: true, thinking: true };
@@ -412,6 +471,39 @@ const request = (model: ModelInfo, messages: ChatMessage[], extra: Record<string
   ]);
   check('an auth error ends it', failed === 'error' && log.includes('error: bad key'));
 
+  // Near the context window the conversation goes on from a summary; so it does when a provider says it's too long.
+  const small: ModelInfo = { ...model, contextWindow: 1000 };
+  const c8 = new Conversation('S');
+  const seen: { system: string; first: string; n: number }[] = [];
+  const steps: (() => Partial<Turn>)[] = [];
+  const adapter = {
+    kind: 'anthropic', models: async () => [],
+    chat: async (req: { system: string; messages: ChatMessage[] }) => {
+      const m = req.messages[0];
+      seen.push({ system: req.system, first: m.role === 'user' ? m.text : '', n: req.messages.length });
+      return { text: '', thinking: '', toolCalls: [], stop: 'end', raw: null, model: 'm', usage: { input: 1, output: 1, cacheRead: 0 }, ...steps.shift()!() } as Turn;
+    },
+  } as never;
+  const say = (text: string, m = small, allow?: () => string | null) => c8.send({ adapter, model: m, text, runner, listener, signal: new AbortController().signal, allow });
+  steps.push(() => ({ text: 'one', usage: { input: 850, output: 10, cacheRead: 0 } }));
+  await say('make a maze');
+  steps.push(() => ({ text: 'They want a maze.' }), () => ({ text: 'two' }));
+  const compacted = await say('now add coins');
+  check('a full conversation is summed up before the next message', compacted === 'done' && seen[1].system !== 'S' && seen[1].first.includes('make a maze') && seen[2].first.includes('They want a maze.') &&
+    c8.messages.map((x) => x.role).join() === 'user,assistant,user,assistant' && c8.messages[2].role === 'user' && c8.messages[2].text === 'now add coins', JSON.stringify(seen));
+  seen.length = 0;
+  steps.push(
+    () => { throw new LLMError('the server refused the request (HTTP 400): maximum context length is 1000 tokens', 'request', 400); },
+    () => ({ text: 'A maze with coins.' }),
+    () => ({ text: 'three' }),
+  );
+  const recovered = await say('and a door', model);
+  check('a request that is too long is summed up and sent again', recovered === 'done' && seen.length === 3 && seen[2].n === 1 && seen[2].first.includes('A maze with coins.') && seen[2].first.includes('and a door'), JSON.stringify(seen));
+  const n = c8.messages.length;
+  check('a spending limit stops it before anything is sent', (await say('more', model, () => 'too dear')) === 'limit' && c8.messages.length === n && log.includes('notice: too dear'));
+  const cut = transcript([{ role: 'user', text: 'first' }, ...Array.from({ length: 50 }, (_, i): ChatMessage => ({ role: 'user', text: `m${i} ${'x'.repeat(90)}` }))], 1000);
+  check('a transcript keeps the first message and the newest ones', cut.length < 1200 && cut.includes('first') && cut.includes('m49') && !cut.includes('m10 ') && /messages left out/.test(cut));
+
   // Stopping mid-round: the remaining calls get results, so the history stays one providers accept.
   ran.length = 0;
   const stop = new AbortController();
@@ -433,8 +525,10 @@ const request = (model: ModelInfo, messages: ChatMessage[], extra: Record<string
   eq('PKCE S256 (RFC 7636 appendix B)', await codeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'), 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
   eq('keys are masked', [maskKey('sk-ant-api03-abcdefghijkl1234'), maskKey('AIzaSyA0123456789abcd'), maskKey('short')], ['sk-ant-…1234', 'AIzaSy…abcd', '…']);
   const m = (...ids: string[]): ModelInfo[] => ids.map((id) => ({ id, name: id, vision: true }));
-  eq('Anthropic starts with Claude Opus 5.5', provider('anthropic').pickModel(m('claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'))?.id, 'claude-opus-5-5');
-  eq('else the newest Opus', provider('anthropic').pickModel(m('claude-opus-4-8', 'claude-opus-5', 'claude-sonnet-5-5'))?.id, 'claude-opus-5');
-  eq('OpenAI starts with the newest plain GPT', provider('openai').pickModel(m('gpt-4.1', 'gpt-5.2-mini', 'gpt-5.2', 'o3', 'gpt-5'))?.id, 'gpt-5.2');
-  eq('Gemini starts with the newest Pro', provider('gemini').pickModel(m('gemini-2.5-flash', 'gemini-3.1-pro', 'gemini-2.5-pro'))?.id, 'gemini-3.1-pro');
+  eq('Anthropic starts with the newest Opus', provider('anthropic').pickModel(m('claude-haiku-5-5', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-opus-5', 'claude-sonnet-5-6'))?.id, 'claude-opus-5-6');
+  eq('OpenAI starts with the newest Sol', provider('openai').pickModel(m('gpt-6.3-astra', 'gpt-6-sol', 'gpt-6.2-sol', 'gpt-5.2'))?.id, 'gpt-6.2-sol');
+  eq('xAI starts with the newest Grok', provider('xai').pickModel(m('grok-4.3', 'grok-4.7', 'grok-4.20-0309-reasoning', 'grok-4.6'))?.id, 'grok-4.7');
+  eq('Gemini starts with Neon', provider('gemini').pickModel(m('gemini-4-carbon', 'gemini-4-neon', 'gemini-3.8-flash'))?.id, 'gemini-4-neon');
+  eq('else with the newest plain GPT', provider('openai').pickModel(m('gpt-4.1', 'gpt-5.2-mini', 'gpt-5.2', 'o3', 'gpt-5'))?.id, 'gpt-5.2');
+  eq('else with the newest Pro', provider('gemini').pickModel(m('gemini-2.5-flash', 'gemini-3.1-pro', 'gemini-2.5-pro'))?.id, 'gemini-3.1-pro');
 }

@@ -24,6 +24,7 @@
     "generate:lanternfall-glb": "node scripts/generate-lanternfall-glb.mjs",
     "generate:lanternfall": "node scripts/generate-lanternfall.mjs",
     "messier": "node scripts/messier.mjs",
+    "eval": "node scripts/eval.mjs",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {

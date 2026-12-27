@@ -80,6 +80,7 @@ import { canPickFolders, filesFolder, folderPermission, handleFolder, pickFolder
 import { FolderSync, type FolderChanges } from './folderSync';
 import type { CapturedInstance } from './editor';
 import type { History } from './history';
+import { listSnapshots, loadSnapshot, takeSnapshot, type SnapshotInfo } from './snapshots';
 import { button, el } from './ui';
 
 // Project persistence for the editor. A project is either a *folder* on disk (project.json, scenes/*.messier,
@@ -110,6 +111,8 @@ interface AutosaveRecord {
   dirty?: boolean;
   /** Folder project: the folder, to reopen on the next visit. */
   folder?: FileSystemDirectoryHandle | null;
+  /** Its scripts were held when it was stored: the user hasn't trusted it (ProjectManager.held). */
+  held?: boolean;
 }
 
 export class ProjectManager {
@@ -126,6 +129,7 @@ export class ProjectManager {
   private resources = new ProjectResources(this.project);
   private folder: FolderIO | null = null;
   private folderHandle: FileSystemDirectoryHandle | null = null;
+  private trustBox: HTMLElement | null = null;
   private watcher: FolderSync | null = null;
   /** Folder project: path → text last written (or read) for project.json, scenes and scripts. */
   private readonly written = new Map<string, string>();
@@ -186,7 +190,7 @@ export class ProjectManager {
 
   /** Makes `project` (built in code: the demo) the open project, kept in the browser, not dirty. */
   async openProject(project: Project): Promise<void> {
-    await this.load(project);
+    await this.load(project, true);
   }
 
   /**
@@ -204,8 +208,8 @@ export class ProjectManager {
     }
     if (rec?.folder) {
       const handle = rec.folder;
-      if (await folderPermission(handle, false)) return this.openFolder(handle, false);
-      return this.reopenPrompt(handle);
+      if (await folderPermission(handle, false)) return this.openFolder(handle, false, !rec.held);
+      return this.reopenPrompt(handle, !rec.held);
     }
     if (!rec?.json) return false;
     let project: Project;
@@ -228,7 +232,7 @@ export class ProjectManager {
       this.editor.notify(`Could not restore the autosaved project: ${(err as Error).message}`, 'error');
       return false;
     }
-    await this.load(project);
+    await this.load(project, !rec.held);
     this.autosavedJSON = rec.json;
     if (rec.dirty) {
       this.savedJSON = '';
@@ -238,12 +242,12 @@ export class ProjectManager {
   }
 
   /** Browsers only let a page ask for a stored folder's permission after a click: a small prompt gets that click. */
-  private reopenPrompt(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  private reopenPrompt(handle: FileSystemDirectoryHandle, trusted: boolean): Promise<boolean> {
     return new Promise((resolve) => {
       const close = (reopen: boolean) => {
         box.remove();
         if (!reopen) resolve(false);
-        else void this.openFolder(handle, false).then(resolve);
+        else void this.openFolder(handle, false, trusted).then(resolve);
       };
       const box = el('div', { class: 'reopen-prompt', role: 'dialog' }, [
         el('div', { class: 'reopen-card' }, [
@@ -737,7 +741,7 @@ export class ProjectManager {
     p.scenes = [{ id: newId(), name: 'Main', data: defaultSceneData() }];
     p.startScene = p.scenes[0].id;
     if (!canPickFolders()) {
-      await this.load(p);
+      await this.load(p, true);
       return;
     }
     const handle = await this.pick();
@@ -750,7 +754,7 @@ export class ProjectManager {
     if ((await io.list('')).some((e) => !e.name.startsWith('.')) && !confirm(`${handle.name} isn't empty. Create the project in it anyway?`)) return;
     p.name = handle.name;
     await writeProjectFolder(io, p);
-    await this.openFolder(handle, false);
+    await this.openFolder(handle, false, true);
   }
 
   /** Writes changes now. A browser project is saved to a folder (where the browser can) or downloaded as a .zip. */
@@ -787,7 +791,7 @@ export class ProjectManager {
       this.editor.notify(`Save failed: ${(err as Error).message}`, 'error');
       return false;
     }
-    if (!(await this.openFolder(handle, false))) return false;
+    if (!(await this.openFolder(handle, false, !this.held))) return false;
     const same = this.project.scenes.find((s) => s.name === sceneName);
     if (same) await this.switchScene(same.id);
     this.editor.notify(`Saved to ${handle.name}`, 'success');
@@ -851,7 +855,11 @@ export class ProjectManager {
   }
 
   /** Opens a project folder for reading and writing. An empty folder becomes a new project. */
-  async openFolder(handle: FileSystemDirectoryHandle, confirmFirst = true): Promise<boolean> {
+  /**
+   * Opens a project folder. Its scripts run when `trusted`, or when the user trusted this folder before; otherwise they
+   * are held and the user is asked.
+   */
+  async openFolder(handle: FileSystemDirectoryHandle, confirmFirst = true, trusted?: boolean): Promise<boolean> {
     if (confirmFirst && !this.confirmDiscard()) return false;
     if (!(await folderPermission(handle, true))) {
       this.editor.notify(`No permission to use ${handle.name}`, 'error');
@@ -872,8 +880,9 @@ export class ProjectManager {
       p.startScene = p.scenes[0].id;
       await writeProjectFolder(io, p);
       loaded = await loadProjectFolder(io);
+      trusted = true;
     }
-    await this.load(loaded.project, loaded.resources, { io, handle });
+    await this.load(loaded.project, trusted ?? (await isTrustedFolder(handle)), loaded.resources, { io, handle });
     // Script types for VS Code: added, or updated when the folder has another version's.
     void this.enqueue(async () => {
       for (const p of await writeTypeFiles(io, await this.typesText())) await this.watcher?.noteWrite(p);
@@ -889,7 +898,7 @@ export class ProjectManager {
     try {
       const io = await filesFolder(files);
       const { project, resources, warnings } = await loadProjectFolder(io);
-      await this.load(project, resources);
+      await this.load(project, false, resources);
       this.report(warnings, 'Opened without');
       this.editor.notify(`Opened ${name} in the browser. Changes stay here: use Download as .zip to keep them.`, 'success');
     } catch (err) {
@@ -912,7 +921,7 @@ export class ProjectManager {
         this.editor.notify(`Could not open ${file.name}: ${(err as Error).message}`, 'error');
         return;
       }
-      await this.load(project);
+      await this.load(project, false);
       this.editor.notify(`Opened ${file.name}, a single-file project. Save it (Ctrl+S) to turn it into a project folder.`, 'success');
       return;
     }
@@ -950,7 +959,7 @@ export class ProjectManager {
 
   // ---------------------------------------------------------------------------
 
-  private async load(project: Project, resources?: ProjectResources, folder?: { io: FolderIO; handle: FileSystemDirectoryHandle }): Promise<void> {
+  private async load(project: Project, trusted: boolean, resources?: ProjectResources, folder?: { io: FolderIO; handle: FileSystemDirectoryHandle }): Promise<void> {
     if (this.editor.engine.playing) this.editor.stopPlay();
     this.watcher?.stop();
     this.watcher = null;
@@ -975,7 +984,9 @@ export class ProjectManager {
     this.storedAssets.clear();
     this.written.clear();
     this.ready = true;
-    this.editor.loadScripts(project.scripts);
+    // Without scripts there's nothing to ask about.
+    const held = !trusted && project.scripts.length > 0;
+    this.editor.loadScripts(project.scripts, held);
     await this.showScene(project.startScene);
     this.savedJSON = this.json();
     this.setDirty(false);
@@ -985,8 +996,11 @@ export class ProjectManager {
       for (const s of project.scenes) this.written.set(s.id, sceneText(s.data));
       this.watcher = new FolderSync(folder.io, (changes) => this.enqueue(() => this.applyChanges(changes)).then(() => undefined));
       await this.watcher.start(folder.handle);
-      void this.remember({ folder: folder.handle });
+      void this.remember({ folder: folder.handle, ...(held ? { held } : {}) });
+      if (trusted) void trustFolder(folder.handle).catch(() => undefined);
     }
+    if (held) this.askTrust();
+    else this.closeTrust();
     this.onAssetsChange?.();
     this.onChange?.();
   }
@@ -1043,6 +1057,119 @@ export class ProjectManager {
    */
   private forgetKeptScenes(): void {
     this.kept.clear();
+  }
+
+  // ---- trust
+
+  /**
+   * Whether the project's scripts are off because the user hasn't said they trust it. Scripts run in the editor's own
+   * page, where they could read the assistant's API keys and other projects, so one from elsewhere waits for a yes.
+   */
+  get held(): boolean {
+    return this.editor.scene.scripts.held;
+  }
+
+  /** Asks whether to run a held project's scripts. */
+  askTrust(): void {
+    this.closeTrust();
+    const n = this.project.scripts.length;
+    this.trustBox = el('div', { class: 'reopen-prompt', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'trust-title' }, [
+      el('div', { class: 'reopen-card' }, [
+        el('h2', { id: 'trust-title', text: `Do you trust ${this.folderName ?? this.project.name}?` }),
+        el('p', { class: 'hint', text: `It has ${n} script${n === 1 ? '' : 's'}. Scripts run inside the editor: they can use the network and read what the editor keeps in this browser, including the assistant's API keys and your other projects. Only run scripts from people you trust.` }),
+        el('div', { class: 'reopen-actions' }, [
+          button('Look without scripts', () => this.closeTrust(), 'btn'),
+          button('Trust and run scripts', () => this.trust(), 'btn btn-primary trust-project'),
+        ]),
+      ]),
+    ]);
+    document.body.append(this.trustBox);
+    this.trustBox.querySelector<HTMLElement>('.btn')?.focus();
+  }
+
+  private closeTrust(): void {
+    this.trustBox?.remove();
+    this.trustBox = null;
+  }
+
+  private trust(): void {
+    this.closeTrust();
+    this.editor.releaseScripts();
+    if (this.folderHandle) {
+      void this.remember({ folder: this.folderHandle });
+      void trustFolder(this.folderHandle).catch(() => undefined);
+    } else {
+      this.autosavedJSON = ''; // the next check stores it again, without `held`
+    }
+  }
+
+  // ---- snapshots (snapshots.ts)
+
+  /** Which project snapshots and chats belong to: the folder's name, or a browser project's. */
+  get key(): string {
+    return this.folderName !== null ? `folder/${this.folderName}` : `browser/${this.project.name}`;
+  }
+
+  /** Whether a scene is being loaded or nothing is open yet. */
+  get loading(): boolean {
+    return this.busy || !this.ready;
+  }
+
+  /** The whole project in one file, unsaved changes included (during Play: as it was before). */
+  packed(): Uint8Array<ArrayBuffer> {
+    this.capture();
+    return this.project.encode();
+  }
+
+  /** Keeps a copy of the whole project as it is now, unsaved changes included (during Play: as it was before). */
+  async snapshot(label: string): Promise<SnapshotInfo> {
+    this.capture();
+    return takeSnapshot(this.project, this.key, label);
+  }
+
+  snapshots(): Promise<SnapshotInfo[]> {
+    return listSnapshots(this.key);
+  }
+
+  /**
+   * Puts the project back as a snapshot has it, after taking one of how it is now. In a folder, scenes and scripts made
+   * since are removed and everything the snapshot has is written; other files stay. Undo histories start over.
+   */
+  async restoreSnapshot(id: string): Promise<void> {
+    if (this.busy) throw new Error('A scene is still loading');
+    if (this.editor.engine.playing) this.editor.stopPlay();
+    const project = await loadSnapshot(id);
+    await this.snapshot('Before restoring a snapshot');
+    const io = this.folder;
+    const handle = this.folderHandle;
+    if (!io || !handle) {
+      // Imported files no scene uses aren't in snapshots: they stay in the project.
+      for (const a of this.project.assets) if (!project.getAsset(a.id)) project.assets.push(a);
+      await this.load(project, !this.held);
+      this.savedJSON = '';
+      this.markChanged();
+      return;
+    }
+    // Until the folder is opened again, the periodic check must not write the live scene over the restored files.
+    this.busy = true;
+    try {
+      this.watcher?.stop();
+      await this.enqueue(async () => {
+        const keep = new Set([...project.scenes.map((s) => s.id), ...project.scripts.map((s) => scriptPath(s.name)), 'project.json']);
+        for (const path of this.written.keys()) if (!keep.has(path)) await io.remove(path);
+        // An asset moved since would be there twice, under one id.
+        for (const a of this.project.assets) {
+          const then = project.getAsset(a.id);
+          if (!then?.path || !a.path || then.path === a.path) continue;
+          await io.remove(joinPath(ASSETS_DIR, a.path));
+          await io.remove(metaPath(joinPath(ASSETS_DIR, a.path)));
+        }
+        await writeProjectFolder(io, project);
+      });
+    } finally {
+      this.busy = false;
+    }
+    if (!(await this.openFolder(handle, false, !this.held))) throw new Error(`${handle.name} couldn't be opened again`);
   }
 
   /** Copies the live scene and scripts into the project now, instead of at the next periodic check. */
@@ -1365,7 +1492,7 @@ export class ProjectManager {
       const fresh = this.project.referencedAssets().filter((a) => !this.storedAssets.has(a.id));
       const tx = db.transaction(['kv', 'assets'], 'readwrite');
       for (const a of fresh) tx.objectStore('assets').put(a, a.id);
-      tx.objectStore('kv').put({ json, dirty: this.dirty } satisfies AutosaveRecord, AUTOSAVE_KEY);
+      tx.objectStore('kv').put({ json, dirty: this.dirty, ...(this.held ? { held: true } : {}) } satisfies AutosaveRecord, AUTOSAVE_KEY);
       await done(tx);
       for (const a of fresh) this.storedAssets.add(a.id);
       this.autosavedJSON = json;
@@ -1476,6 +1603,32 @@ function openDB(): Promise<IDBDatabase> {
     dbPromise = null;
     throw err;
   }));
+}
+
+/** Folders the user trusted, by handle: names aren't enough, since another folder can have the same one. */
+const TRUSTED_KEY = 'trusted-folders';
+const KEPT_TRUSTED = 100;
+
+async function trustedFolders(): Promise<FileSystemDirectoryHandle[]> {
+  const db = await openDB();
+  return (await request<FileSystemDirectoryHandle[] | undefined>(db.transaction('kv').objectStore('kv').get(TRUSTED_KEY))) ?? [];
+}
+
+async function isTrustedFolder(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    for (const h of await trustedFolders()) if (await h.isSameEntry(handle)) return true;
+  } catch {
+    // Unreadable: ask.
+  }
+  return false;
+}
+
+async function trustFolder(handle: FileSystemDirectoryHandle): Promise<void> {
+  if (await isTrustedFolder(handle)) return;
+  const all = [handle, ...(await trustedFolders())].slice(0, KEPT_TRUSTED);
+  const tx = (await openDB()).transaction('kv', 'readwrite');
+  tx.objectStore('kv').put(all, TRUSTED_KEY);
+  await done(tx);
 }
 
 function request<T>(req: IDBRequest): Promise<T> {

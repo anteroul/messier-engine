@@ -13,7 +13,9 @@ import { runTool, SCENE_TOOLS, type AgentHost, type AgentTool, type AssetInfo, t
 import type { Editor } from '../editor';
 import type { Command } from '../history';
 import { kindOf } from '../project';
-import type { ToolRunner } from './agent';
+import type { ToolRunner } from '../../agent/llm/conversation';
+import { playtestTools } from '../playtest/tools';
+import { generateImageTool, type ImageSource } from './imageTool';
 import { applyPose, POSE_INPUT } from '../../agent/animationTools';
 
 /** Longest side of a screenshot sent to the model (larger ones cost more and get scaled down anyway). */
@@ -22,6 +24,8 @@ const SHOT_SIZE = 1024;
 export class EditorAgent {
   /** Undo steps the assistant pushed, in order (for "undo this reply"). */
   readonly commands: Command[] = [];
+  /** Ends the tool that is running, when the user stops the assistant. */
+  private signal: AbortSignal | undefined;
 
   constructor(
     private readonly editor: Editor,
@@ -29,9 +33,11 @@ export class EditorAgent {
     private readonly who: () => string = () => 'Assistant',
   ) {}
 
-  /** The scene tools, plus screenshot for models that see images. */
-  tools(vision: boolean): AgentTool[] {
-    return vision ? [...SCENE_TOOLS, this.screenshotTool()] : [...SCENE_TOOLS];
+  /** The scene tools and the playtest ones, screenshot for models that see images, and generate_image with an account for it. */
+  tools(vision: boolean, images: ImageSource | null = null): AgentTool[] {
+    const tools = [...SCENE_TOOLS, ...playtestTools(this.editor, () => this.signal)];
+    if (images) tools.push(generateImageTool(this.editor, images, () => this.signal));
+    return vision ? [...tools, this.screenshotTool()] : tools;
   }
 
   runner(tools: AgentTool[], confirmDeletes: boolean): ToolRunner {
@@ -39,7 +45,10 @@ export class EditorAgent {
       tools,
       blocked: (tool) => (tool.mutates && this.editor.engine.playing ? 'The editor is playing, so changes would be lost at Stop. Ask the user to stop Play (Esc) first.' : null),
       question: (tool, input) => (confirmDeletes && tool.confirm ? tool.confirm(input, this.host()) : null),
-      run: (tool, input) => this.run(tool, input),
+      run: (tool, input, signal) => {
+        this.signal = signal;
+        return this.run(tool, input);
+      },
     };
   }
 
@@ -282,14 +291,14 @@ export class EditorAgent {
     return detached ? [`detached from ${detached} object${detached > 1 ? 's' : ''}`] : [];
   }
 
-  private screenshotTool(): AgentTool {
+  screenshotTool(): AgentTool {
     return {
       name: 'screenshot',
       description:
         "Takes a picture of the scene to check how it looks: through the editor's view (view: editor, what the user sees, with the grid) " +
         "or through the game's camera (view: camera, what a player sees). With pose, an animator is posed at a time of one of its clips, " +
         'to check an animation frame by frame. Use it when the look matters, not after every change.',
-      input: object({ view: string('editor (default) or camera', ['editor', 'camera']), pose: POSE_INPUT }),
+      input: object({ view: string("editor or camera (default: camera for messier mcp's agents, else editor)", ['editor', 'camera']), pose: POSE_INPUT }),
       mutates: false,
       scoped: true,
       run: async (input) => {
