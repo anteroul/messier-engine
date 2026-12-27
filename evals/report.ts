@@ -82,4 +82,4 @@ function count(items: string[]): [string, number][] {
   return [...n].sort((a, b) => b[1] - a[1]);
 }
 
-const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+const cell = (s: string) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ');
