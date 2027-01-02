@@ -80,6 +80,10 @@ picks up changes made outside it.
   \`write_script\`, \`run_scene\`…), validating every value, instead of editing scene JSON by hand.
 - Units are meters with +Y up; rotations are Euler degrees (XYZ). Lights and cameras face their local -Z axis. Material and light
   colors are linear RGB, 2D colors display-space RGBA.
+- Build what a scene starts with as objects in the scene (walls, doors, enemies, pickups, lights, HUD), not from a script's \`start()\`, so
+  it can be seen and edited in the editor. Scripts create only what appears during play, or levels meant to be generated.
+- Write one small script per kind of thing (Player, Enemy, Door, Pickup, and one for score and winning), attached to each object it drives,
+  not one script for the whole game. Use colliders, triggers, character controllers and NavMesh agents before writing your own.
 - Read controls through input actions, so keyboards and gamepads both work: \`input.vector('move')\`, \`input.axis('horizontal')\`
   (built in) or your own (\`input.pressed('jump')\`), defined in \`project.json\` under \`"input"\` (the MCP tool \`set_input_action\`).
 - Animate from scripts with \`this.tween(this.transform, { position: [0, 2, 0] }, 0.5)\`, wait with \`await this.after(1)\` or repeat with

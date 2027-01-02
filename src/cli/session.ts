@@ -22,7 +22,7 @@ import type { ChangeSet } from '../agent/changes';
 import { prefabText } from '../engine/prefab';
 import { GameObject, Scene } from '../engine/scene';
 import { ScriptAsset, ScriptLibrary } from '../engine/scripting';
-import { instantiatePrefab, isClipRef, isResourceRef, serializeScene } from '../engine/serialize';
+import { instantiatePrefab, isClipRef, isResourceRef, prefabFromObject, serializeScene } from '../engine/serialize';
 import { isObject } from '../engine/data';
 import {
   runTool, SCENE_TOOLS, type AgentHost, type AgentTool, type AssetInfo, type Json, type ScriptProblem, type ScriptWriteResult, type ToolOutput,
@@ -226,26 +226,34 @@ export class ProjectSession {
         changes.custom(() => apply(level), () => apply(before));
         apply(level);
       },
+      createPrefab: (name, obj, warnings, changes) =>
+        Promise.resolve(session.addAsset(name, '.prefab', prefabText(prefabFromObject(obj, res, warnings)), changes)),
       animation: (id, index) => res.animation({ asset: id, index }),
       createAnimation: (clip, changes) => Promise.resolve(session.createAnimation(clip, changes)),
       writeAnimation: (id, clip, changes) => session.writeAnimation(id, clip, changes),
     };
   }
 
-  /** A new .anim asset for `clip` at assets/<clip name>.anim (made unique). Its files are written when the call succeeds. */
+  /** A new .anim asset for `clip` at assets/<clip name>.anim (made unique). */
   private createAnimation(clip: AnimationClip, changes: ChangeSet): AssetInfo {
+    return this.addAsset(clip.name, ANIM_EXTENSION, encodeAnimationClip(clip), changes, (id) => {
+      clip.ref = { asset: id, index: 0 };
+      this.resources.register(id, { meshes: [], textures: [], animations: [clip] });
+    });
+  }
+
+  /** A new text asset at assets/<name><extension> (made unique). Its files are written when the call succeeds. */
+  private addAsset(name: string, extension: string, text: string, changes: ChangeSet, register?: (id: string) => void): AssetInfo {
     const taken = new Set(this.project.assets.map((a) => (a.path ?? '').toLowerCase()));
-    const base = safeFileName(clip.name) || 'Animation';
+    const base = safeFileName(name) || 'Asset';
     let stem = base;
-    for (let i = 2; taken.has(`${stem}${ANIM_EXTENSION}`.toLowerCase()); i++) stem = `${base} ${i}`;
-    const file = `${stem}${ANIM_EXTENSION}`;
-    const text = encodeAnimationClip(clip);
+    for (let i = 2; taken.has(`${stem}${extension}`.toLowerCase()); i++) stem = `${base} ${i}`;
+    const file = `${stem}${extension}`;
     const asset: Asset = { id: newAssetId(), name: stem, path: file, files: [{ name: file, bytes: new TextEncoder().encode(text) }] };
     const path = joinPath(ASSETS_DIR, file);
-    clip.ref = { asset: asset.id, index: 0 };
     const add = () => {
       this.project.assets.push(asset);
-      this.resources.register(asset.id, { meshes: [], textures: [], animations: [clip] });
+      register?.(asset.id);
       this.pendingFiles.set(path, text);
       this.pendingFiles.set(metaPath(path), metaText(asset.id));
     };
@@ -257,7 +265,7 @@ export class ProjectSession {
     };
     add();
     changes.custom(add, remove);
-    return { id: asset.id, name: asset.name, path: file, kind: 'animation' };
+    return { id: asset.id, name: asset.name, path: file, kind: assetKind(file) };
   }
 
   /** Replaces an .anim asset's clip: its file (when the call succeeds), and the clip in every loaded scene's animators. */

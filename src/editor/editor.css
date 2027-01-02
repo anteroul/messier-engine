@@ -2549,6 +2549,38 @@ select.input-add.listening {
   color: var(--muted);
   font-size: 11px;
 }
+.assistant-chat-open[aria-current='true'] {
+  background: var(--tint);
+  font-weight: 600;
+}
+/* A button and the arrow of its menu, drawn as one. */
+.btn-split {
+  display: flex;
+}
+.btn-split > .btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  white-space: nowrap;
+}
+.btn-split > .menu > summary {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 0;
+}
+.btn-split > .menu > summary[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+.assistant-chat-menu {
+  left: auto;
+  right: 0;
+  width: 280px;
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+}
+.assistant-chat-menu .hint {
+  margin: 4px 10px 8px;
+}
 .assistant-spending {
   display: flex;
   flex-direction: column;
@@ -2818,6 +2850,14 @@ textarea.assistant-input:focus {
 }
 #assistant-panel > .panel-title {
   gap: 8px;
+}
+/* The account's name gives way, so the buttons after it stay in the panel. */
+#assistant-panel > .panel-title > .panel-actions,
+.assistant-chip {
+  min-width: 0;
+}
+#assistant-panel > .panel-title > .panel-actions > :not(.assistant-chip) {
+  flex: none;
 }
 .assistant-signin,
 .assistant-account {

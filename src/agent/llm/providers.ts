@@ -3,6 +3,7 @@ import { AnthropicAdapter } from './anthropic';
 import { GeminiAdapter } from './gemini';
 import { newestFirst, type Adapter, type ModelInfo } from './llm';
 import { OpenAIAdapter } from './openai';
+import { OpenAIResponsesAdapter } from './responses';
 
 export type ProviderId = 'anthropic' | 'openai' | 'gemini' | 'xai' | 'openrouter' | 'compatible';
 
@@ -107,7 +108,7 @@ export function adapterFor(id: ProviderId, key: string, baseUrl?: string): Adapt
     case 'gemini':
       return new GeminiAdapter(key, base);
     case 'openai':
-      return new OpenAIAdapter(key, base, { service: 'OpenAI', streamUsage: true });
+      return new OpenAIResponsesAdapter(key, base, { service: 'OpenAI' });
     case 'xai':
       return new OpenAIAdapter(key, base, { service: 'xAI', streamUsage: true, xai: true });
     case 'openrouter':

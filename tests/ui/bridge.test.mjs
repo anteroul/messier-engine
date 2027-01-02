@@ -106,6 +106,18 @@ const undone = await page.evaluate(() => ({ label: window.editor.history.undo()?
 check('the first scene still has its undo steps', undone.label === 'Claude Code: set transform Torus' && Math.abs(undone.y - y) < 1e-4, JSON.stringify(undone));
 check('an unknown scene is refused', (await call('open_scene', { scene: 'Nope' })).text.includes("no scene \"Nope\""));
 
+// --- Many objects at once, and a prefab, each one undo step
+await call('create_objects', { objects: [{ name: 'Fence' }, { name: 'Post', parent: 'Fence', mesh: 'cube' }, { name: 'Post', parent: 'Fence', copy: 'Fence/Post', position: [2, 0, 0] }] });
+const prefab = await call('create_prefab', { object: 'Fence' });
+const fence = () => page.evaluate(() => {
+  const o = window.engine.scene.findByName('Fence');
+  return { posts: o?.children.length ?? 0, prefab: !!o?.prefab, asset: window.editor.project.project.assets.some((a) => a.name === 'Fence') };
+});
+const fenced = await fence();
+check('create_prefab makes an asset and an instance in the editor', !prefab.isError && fenced.posts === 2 && fenced.prefab && fenced.asset, `${prefab.text} ${JSON.stringify(fenced)}`);
+const labels = [await page.evaluate(() => window.editor.history.undo()?.label), (await fence()).prefab, await page.evaluate(() => window.editor.history.undo()?.label), (await fence()).posts];
+check('both undo in one step each', JSON.stringify(labels) === '["Claude Code: create prefab Fence",false,"Claude Code: create objects Fence, Post, Post",0]', JSON.stringify(labels));
+
 // --- Play with input
 await call('write_script', {
   name: 'Mover',

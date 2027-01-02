@@ -35,7 +35,8 @@ Add a line under **Unreleased** with every user-visible change.
   and checks the whole project (`check_project`), then fixes what they report.
 - Grok: the assistant signs in to xAI with an API key.
 - The assistant's chats are kept in the browser per project and can be picked up again, and long ones are summarized
-  when they near the model's context limit instead of failing.
+  when they near the model's context limit instead of failing. The arrow beside *New chat* lists them, to switch between
+  chats at any time.
 - Snapshots (☰ → *Snapshots…*): a copy of the whole project is kept in the browser before each assistant session, or
   when you ask, and can be restored, in a project folder too.
 - What the assistant costs: each reply shows its price where it's known, with limits per message and per month in its
@@ -46,6 +47,8 @@ Add a line under **Unreleased** with every user-visible change.
 - Agents drive the open editor through `messier mcp`: open scenes, select, frame, set the view, play, stop, send input
   and see how Play is going. An editor whose project isn't in the server's folder is paired with a code (☰ → *Connect to
   an Agent…*), and `messier mcp --editor` runs without a folder.
+- Agents build levels faster: `create_objects` makes up to 300 objects in one call (primitives, copies of an object, or
+  placed prefabs and models), and `create_prefab` saves an object as a prefab.
 - The editor asks whether you trust a project from elsewhere before running its scripts, since scripts run in the
   editor's page and could read what it keeps in the browser. Until then the project opens with its scripts off. It asks
   once per folder.
@@ -55,10 +58,14 @@ Add a line under **Unreleased** with every user-visible change.
 
 - New logo: the editor's toolbar and the browser tab show the Messier app icon, and the official logos (icon and
   wordmark, in black and white) are in `public/brand/`.
+- The assistant is told to build levels as objects in the scene, with a small script per kind of thing, instead of one
+  script that makes and runs the whole game. The `AGENTS.md` of new projects says the same to coding agents.
 - Build settings: hints sit under their settings, and the dialog scrolls in short windows.
 
 ### Fixed
 
+- OpenAI's newer reasoning models work in the assistant. They refused every message (HTTP 400), because tools need
+  OpenAI's Responses API with them; OpenAI is now called through it, without storing the conversation there.
 - Built games in old browsers without WebGPU say so, instead of staying blank or claiming the game is damaged; pages
   not served over HTTPS say that's why.
 - Built games on phones: the game fills the visible screen, so UI anchored to the bottom is no longer hidden behind
