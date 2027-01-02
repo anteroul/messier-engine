@@ -987,7 +987,8 @@ input for them and for `messier run` is `src/cli/scriptedInput.ts`. An editor is
 (`pair_editor`, `src/editor/bridgeDialog.ts`); the server then runs file tools on a copy of the editor's project.
 
 The assistant's model side is `src/agent/llm/` (no DOM, shared with the evals): provider adapters (raw `fetch` + SSE;
-keep the conversation append-only and send each provider's replies back unchanged, thinking signatures and all),
+keep the conversation append-only and send each provider's replies back unchanged, thinking signatures and all;
+OpenAI itself goes through `responses.ts`, the services that copied its older API through `openai.ts`),
 `conversation.ts` (the loop), `compact.ts` (summarizes when the context fills up), `prices.ts` (list prices: update them
 with the providers'), `images.ts` (image models). Its editor side is `src/editor/assistant/`: `editorHost.ts` (one undo
 step per tool call, no changes during Play), `panel.ts`, `chats.ts` (kept in IndexedDB, `src/editor/historyDB.ts`, with

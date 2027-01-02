@@ -2,6 +2,7 @@ import { check, eq } from './harness';
 import { LLMError, readSSE, setFetch, type ChatMessage, type ModelInfo, type StreamEvent, type Turn } from '@root/src/agent/llm/llm.ts';
 import { AnthropicAdapter, echoContent, modelInfo, toMessages as anthropicMessages } from '@root/src/agent/llm/anthropic.ts';
 import { OpenAIAdapter, toMessages as openaiMessages } from '@root/src/agent/llm/openai.ts';
+import { toInput } from '@root/src/agent/llm/responses.ts';
 import { GeminiAdapter, toContents } from '@root/src/agent/llm/gemini.ts';
 import { Conversation, type Listener, type ToolRunner } from '@root/src/agent/llm/conversation.ts';
 import { adapterFor, provider } from '@root/src/agent/llm/providers.ts';
@@ -239,6 +240,90 @@ const request = (model: ModelInfo, messages: ChatMessage[], extra: Record<string
     [['anthropic/claude-opus-5.5', true, true]],
   ]);
   check('OpenRouter: app attribution header', sent[0].headers['X-Title'] === 'Messier');
+}
+
+// ---- OpenAI itself: the Responses API, stateless, with its reasoning sent back
+{
+  const gpt: ModelInfo = { id: 'gpt-6.1-terra', name: 'gpt-6.1-terra', vision: true };
+  const items = [
+    { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'SECRET' },
+    { type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', phase: 'commentary', content: [{ type: 'output_text', text: 'On it.', annotations: [] }] },
+    { type: 'function_call', id: 'fc_1', call_id: 'call_a', name: 'set_light', arguments: '{"object":"Sun"}', status: 'completed' },
+    { type: 'function_call', id: 'fc_2', call_id: 'call_b', name: 'get_scene', arguments: 'oops', status: 'completed' },
+  ];
+  const usage = { input_tokens: 50, output_tokens: 7, input_tokens_details: { cached_tokens: 20, cache_write_tokens: 10 } };
+  const reply = (output: Record<string, unknown>[], last: Record<string, unknown> | null) =>
+    replies.push(() =>
+      stream(
+        chop(
+          sse([
+            ['response.created', { type: 'response.created', response: { model: 'gpt-6.1-terra-2026' } }],
+            ...output.flatMap((item, i): [string, unknown][] => [
+              ['response.output_item.added', { type: 'response.output_item.added', output_index: i, item: { ...item, arguments: '' } }],
+              ...(item.type === 'message' ? [['response.output_text.delta', { type: 'response.output_text.delta', delta: 'On ' }], ['response.output_text.delta', { type: 'response.output_text.delta', delta: 'it.' }]] as [string, unknown][] : []),
+              ['response.output_item.done', { type: 'response.output_item.done', output_index: i, item }],
+            ]),
+            ...(last ? [[String(last.type), last] as [string, unknown]] : []),
+          ]),
+          13,
+        ),
+      ),
+    );
+  const o = adapterFor('openai', 'sk-test');
+  sent.length = 0;
+  events.length = 0;
+  reply(items, { type: 'response.completed', response: { usage } });
+  const turn = await o.chat(request(gpt, [{ role: 'user', text: 'hi', images: [{ mediaType: 'image/png', data: 'QQ==' }] }]));
+  const body = sent[0].body!;
+  check('Responses: endpoint, key, nothing stored, flat tools that keep optional properties', sent[0].url === 'https://api.openai.com/v1/responses' && sent[0].headers.authorization === 'Bearer sk-test' &&
+    body.store === false && body.stream === true && body.instructions === 'SYSTEM' && (body.tools as Record<string, unknown>[])[0].name === 'set_light' && (body.tools as Record<string, unknown>[])[0].strict === false, JSON.stringify(body));
+  eq('Responses: the turn', [turn.text, turn.stop, turn.model, turn.usage], ['On it.', 'tool_use', 'gpt-6.1-terra-2026', { input: 50, output: 7, cacheRead: 20, cacheWrite: 10 }]);
+  eq('Responses: tool calls by call id; bad arguments marked', turn.toolCalls, [
+    { id: 'call_a', name: 'set_light', input: { object: 'Sun' } },
+    { id: 'call_b', name: 'get_scene', input: {}, invalid: 'oops' },
+  ]);
+  eq('Responses: streamed as it comes', events.map((e) => e.type), ['model', 'text', 'text', 'tool', 'tool']);
+
+  const history: ChatMessage[] = [
+    { role: 'user', text: 'hi', context: '[ctx]' },
+    { role: 'assistant', text: turn.text, toolCalls: turn.toolCalls, raw: { provider: 'openai', content: turn.raw } },
+    { role: 'tool', results: [{ callId: 'call_a', name: 'set_light', text: 'ok' }, { callId: 'call_b', name: 'screenshot', text: 'pic', image: { mediaType: 'image/jpeg', data: 'BB' } }] },
+  ];
+  const input = toInput(history, true);
+  eq('Responses: its own items go back unchanged, reasoning included', input.slice(1, 5), items);
+  eq('Responses: results by call id, the screenshot inside its result', [input[0], ...input.slice(5)], [
+    { role: 'user', content: '[ctx]\n\nhi' },
+    { type: 'function_call_output', call_id: 'call_a', output: 'ok' },
+    { type: 'function_call_output', call_id: 'call_b', output: [{ type: 'input_text', text: 'pic' }, { type: 'input_image', image_url: 'data:image/jpeg;base64,BB', detail: 'auto' }] },
+  ]);
+  check("Responses: a model that can't see gets a note instead", String(toInput(history, false).at(-1)!.output).includes("can't see images"));
+  const plain = [
+    { role: 'assistant', content: 'On it.' },
+    { type: 'function_call', call_id: 'call_a', name: 'set_light', arguments: '{"object":"Sun"}' },
+    { type: 'function_call', call_id: 'call_b', name: 'get_scene', arguments: 'oops' },
+  ];
+  eq("Responses: another provider's reply goes as text and calls", toInput([{ ...history[1], raw: { provider: 'gemini', content: [] } } as ChatMessage], true), plain);
+
+  // A chat kept from another organization's key: once more without the reasoning it can't read.
+  sent.length = 0;
+  replies.push(() => new Response('{"error":{"message":"The encrypted content could not be verified.","code":"invalid_encrypted_content"}}', { status: 400 }));
+  reply(items.slice(1, 2), { type: 'response.completed', response: { usage } });
+  const again = await o.chat(request(gpt, history));
+  eq('Responses: unreadable reasoning is left out and the request sent again', [sent.length, (sent[1].body!.input as unknown[]).slice(1, 4), again.stop], [2, plain, 'end']);
+
+  reply(items.slice(0, 1), { type: 'response.incomplete', response: { usage, incomplete_details: { reason: 'max_output_tokens' } } });
+  const cut = await o.chat(request(gpt, [{ role: 'user', text: 'hi' }]));
+  eq("Responses: a reply cut off isn't replayed item by item", [cut.stop, cut.raw], ['max_tokens', null]);
+
+  const fails = (last: Record<string, unknown> | null) => {
+    reply([], last);
+    return o.chat(request(gpt, [{ role: 'user', text: 'hi' }])).then(() => 'no error', (e: LLMError) => `${e.kind}: ${e.message}`);
+  };
+  eq('Responses: failures in the stream', [
+    await fails({ type: 'response.failed', response: { error: { code: 'rate_limit_exceeded', message: 'slow down' } } }),
+    await fails({ type: 'error', code: 'server_error', message: 'oh no' }),
+    await fails(null),
+  ], ['rate: OpenAI: slow down', 'overloaded: OpenAI: oh no', 'network: OpenAI: the reply broke off before it was complete']);
 }
 
 // ---- xAI: its own model list (what each sees and costs), then plain Chat Completions

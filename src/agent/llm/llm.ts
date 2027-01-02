@@ -1,5 +1,5 @@
 // What the assistant's providers have in common: a conversation in a provider-neutral form, one streamed request (a
-// "turn") at a time, and the errors that can come back. The adapters (anthropic.ts, openai.ts, gemini.ts) translate.
+// "turn") at a time, and the errors that can come back. The adapters (anthropic.ts, openai.ts, responses.ts, gemini.ts) translate.
 // Nothing here touches the DOM, so tests run it under Node with a fake fetch.
 import type { ObjectSchema } from '../schema';
 import type { Price } from './prices';

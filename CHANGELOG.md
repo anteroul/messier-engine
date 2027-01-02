@@ -59,6 +59,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ### Fixed
 
+- OpenAI's newer reasoning models work in the assistant. They refused every message (HTTP 400), because tools need
+  OpenAI's Responses API with them; OpenAI is now called through it, without storing the conversation there.
 - Built games in old browsers without WebGPU say so, instead of staying blank or claiming the game is damaged; pages
   not served over HTTPS say that's why.
 - Built games on phones: the game fills the visible screen, so UI anchored to the bottom is no longer hidden behind

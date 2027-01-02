@@ -1,5 +1,6 @@
-// OpenAI's Chat Completions API and the many services that speak it: OpenAI itself, OpenRouter (any model, one key or
-// a sign-in), and local servers such as Ollama, LM Studio or vLLM. Tool calls stream in pieces by index; tool results
+// OpenAI's Chat Completions API, as the many services that copied it speak it: xAI, OpenRouter (any model, one key or
+// a sign-in), and local servers such as Ollama, LM Studio or vLLM. OpenAI itself has moved on to the Responses API
+// (responses.ts, which shares the model list and headers here). Tool calls stream in pieces by index; tool results
 // go back as `tool` messages (text only, so a screenshot follows them as a user message).
 import {
   http, LLMError, parseArguments, parseEvent, readSSE, type Adapter, type ChatMessage, type ChatRequest, type ModelInfo, type StopReason, type ToolCall, type Turn,
@@ -26,11 +27,11 @@ export class OpenAIAdapter implements Adapter {
 
   constructor(
     private readonly key: string,
-    private readonly baseUrl: string,
-    private readonly options: OpenAIOptions,
+    protected readonly baseUrl: string,
+    protected readonly options: OpenAIOptions,
   ) {}
 
-  private headers(): Record<string, string> {
+  protected headers(): Record<string, string> {
     return { 'content-type': 'application/json', ...(this.key ? { authorization: `Bearer ${this.key}` } : {}), ...this.options.headers };
   }
 
