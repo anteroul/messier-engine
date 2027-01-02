@@ -19,7 +19,7 @@ import type { BusSettings } from '../engine/audioBus';
 import { setLayers2D } from '../engine/layers2D';
 import type { QualityLevel } from '../engine/quality';
 import type { ChangeSet } from '../agent/changes';
-import { prefabText } from '../engine/prefab';
+import { prefabText, type PrefabData } from '../engine/prefab';
 import { GameObject, Scene } from '../engine/scene';
 import { ScriptAsset, ScriptLibrary } from '../engine/scripting';
 import { instantiatePrefab, isClipRef, isResourceRef, prefabFromObject, serializeScene } from '../engine/serialize';
@@ -228,6 +228,8 @@ export class ProjectSession {
       },
       createPrefab: (name, obj, warnings, changes) =>
         Promise.resolve(session.addAsset(name, '.prefab', prefabText(prefabFromObject(obj, res, warnings)), changes)),
+      resources: res,
+      writePrefab: (id, data, changes) => Promise.resolve(session.writePrefab(id, data, scene, changes)),
       animation: (id, index) => res.animation({ asset: id, index }),
       createAnimation: (clip, changes) => Promise.resolve(session.createAnimation(clip, changes)),
       writeAnimation: (id, clip, changes) => session.writeAnimation(id, clip, changes),
@@ -266,6 +268,22 @@ export class ProjectSession {
     add();
     changes.custom(add, remove);
     return { id: asset.id, name: asset.name, path: file, kind: assetKind(file) };
+  }
+
+  /** Replaces a prefab: its file (when the call succeeds). Other loaded scenes hold instances of the old version, so they're read again. */
+  private writePrefab(id: string, data: PrefabData, scene: Scene, changes: ChangeSet): void {
+    const asset = this.project.getAsset(id);
+    const before = this.project.prefabData(id);
+    if (!asset?.path || !before) throw new Error(`There's no prefab asset ${id}`);
+    const path = joinPath(ASSETS_DIR, asset.path);
+    const apply = (d: PrefabData) => {
+      const text = prefabText(d);
+      asset.files[0] = { name: asset.files[0].name, bytes: new TextEncoder().encode(text) };
+      for (const [key, loaded] of this.scenes) if (loaded.scene !== scene) this.scenes.delete(key);
+      this.pendingFiles.set(path, text);
+    };
+    apply(data);
+    changes.custom(() => apply(data), () => apply(before));
   }
 
   /** Replaces an .anim asset's clip: its file (when the call succeeds), and the clip in every loaded scene's animators. */

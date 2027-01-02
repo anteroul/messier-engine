@@ -48,7 +48,8 @@ Add a line under **Unreleased** with every user-visible change.
   and see how Play is going. An editor whose project isn't in the server's folder is paired with a code (☰ → *Connect to
   an Agent…*), and `messier mcp --editor` runs without a folder.
 - Agents build levels faster: `create_objects` makes up to 300 objects in one call (primitives, copies of an object, or
-  placed prefabs and models), and `create_prefab` saves an object as a prefab.
+  placed prefabs and models), and `create_prefab` saves an object as a prefab. `apply_prefab` saves what was
+  changed on one instance into its prefab, so the others follow.
 - The editor asks whether you trust a project from elsewhere before running its scripts, since scripts run in the
   editor's page and could read what it keeps in the browser. Until then the project opens with its scripts off. It asks
   once per folder.
@@ -66,6 +67,7 @@ Add a line under **Unreleased** with every user-visible change.
 
 - OpenAI's newer reasoning models work in the assistant. They refused every message (HTTP 400), because tools need
   OpenAI's Responses API with them; OpenAI is now called through it, without storing the conversation there.
+- *Apply* on a prefab instance no longer doubles the objects that were added to that instance.
 - Built games in old browsers without WebGPU say so, instead of staying blank or claiming the game is damaged; pages
   not served over HTTPS say that's why.
 - Built games on phones: the game fills the visible screen, so UI anchored to the bottom is no longer hidden behind

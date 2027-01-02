@@ -193,6 +193,60 @@ async function session(io?: MemoryFolder) {
   check('undo turns the object back', !scene.findByName('Cube')!.prefab && JSON.stringify(serializeScene(scene)) === before);
 }
 
+// ---- a change to one instance goes to all of them
+{
+  const io = await project();
+  const { s, scene } = await session(io);
+  const t = (name: string) => s.tools(projectTools(s, { check: async () => ({}) as never })).find((x) => x.name === name)!;
+  const call = (name: string, input: Record<string, unknown>) => s.call(t(name), input);
+  await call('create_objects', { objects: [{ name: 'Guard', mesh: 'cube', position: [1, 0, 0] }, { name: 'Head', parent: 'Guard', mesh: 'sphere' }] });
+  await call('create_prefab', { object: 'Guard' });
+  await call('create_objects', { objects: [{ name: 'Guard B', asset: 'Guard', position: [5, 0, 0] }, { name: 'Chief', asset: 'Guard', position: [9, 0, 0], scale: [3, 3, 3] }] });
+  await call('set_material', { object: 'Chief', baseColor: [1, 0, 0, 1] });
+  await call('create_scene', { name: 'Two' });
+  const second = await call('create_objects', { scene: 'Two', objects: [{ name: 'Elsewhere', asset: 'Guard' }] });
+  check('an instance in another scene', !second.isError, second.text);
+
+  await call('set_transform', { object: 'Guard B', scale: [1.5, 1.5, 1.5] });
+  await call('set_material', { object: 'Guard B', baseColor: [0, 0, 1, 1] });
+  await call('create_objects', { objects: [{ name: 'Hat', parent: 'Guard B', mesh: 'cylinder' }] });
+  await call('add_behaviour', { object: 'Guard B', behaviour: 'Rotator', params: [{ name: 'speedY', value: 45 }] });
+  const before = JSON.stringify(serializeScene(scene));
+  const applied = await call('apply_prefab', { object: 'Guard B/Head' });
+  const get = (name: string, from = scene) => from.findByName(name)!;
+  const kids = (o: GameObject) => o.children.map((c) => c.name);
+  check('apply_prefab, from an object inside the instance', !applied.isError && JSON.parse(applied.text).instancesUpdated === 3, applied.text);
+  eq('every instance has the added object once', ['Guard', 'Guard B', 'Chief'].map((n) => kids(get(n))), [['Head', 'Hat'], ['Head', 'Hat'], ['Head', 'Hat']]);
+  eq('and the behaviour', ['Guard', 'Guard B', 'Chief'].map((n) => get(n).behaviours[0]?.getParam('speedY')), [45, 45, 45]);
+  eq('places stay, and the size goes to those that had the prefab\'s', ['Guard', 'Guard B', 'Chief'].map((n) => [get(n).transform.position[0], get(n).transform.scale[0]]), [[1, 1.5], [5, 1.5], [9, 3]]);
+  eq("an instance's own change stays", [get('Guard').material!.baseColor, get('Chief').material!.baseColor], [[0, 0, 1, 1], [1, 0, 0, 1]]);
+  const spawned = scene.instantiate('Guard')!;
+  eq('scripts spawn the new version, where and named as before', [spawned.name, spawned.transform.position[0], spawned.transform.scale[0], kids(spawned)], ['Guard', 1, 1.5, ['Head', 'Hat']]);
+  scene.root.remove(spawned);
+  eq('the applied instance has no changes left', Object.keys((serializeScene(scene).objects as { name: string }[]).find((o) => o.name === 'Guard B')!), ['prefab', 'name', 'position', 'rotation', 'scale']);
+
+  const again = await session(io);
+  eq('saved, in the other scene too', [kids(get('Chief', again.scene)), kids(get('Elsewhere', (await again.s.scene(again.s.entry('Two'))).scene))], [['Head', 'Hat'], ['Head', 'Hat']]);
+  const live = await call('get_objects', { scene: 'Two', objects: ['Elsewhere/Hat'] });
+  check('a loaded scene shows it at once', !live.isError, live.text);
+
+  await call('set_material', { object: 'Guard', roughness: 0.3 });
+  const file = () => new TextDecoder().decode(s.project.assets.find((a) => a.name === 'Guard')!.files[0].bytes);
+  const [was, sceneWas] = [file(), JSON.stringify(serializeScene(scene))];
+  const { changes } = await runTool(tool('apply_prefab'), { object: 'Guard' }, s.host(s.entry(), scene));
+  const changed = file() !== was;
+  changes.undo();
+  check('undo puts the prefab and the instances back', changed && file() === was && JSON.stringify(serializeScene(scene)) === sceneWas && before !== sceneWas);
+
+  await call('create_objects', { objects: [{ name: 'Room' }, { name: 'Sentry', parent: 'Room', asset: 'Guard' }] });
+  await call('create_prefab', { object: 'Room' });
+  const nested = await call('apply_prefab', { object: 'Room/Sentry' });
+  check('an instance inside another is refused, saying which to apply', !!nested.isError && nested.text.includes('apply Room'), nested.text);
+  await call('set_material', { object: 'Guard', metallic: 0.9 });
+  const through = await call('apply_prefab', { object: 'Guard' });
+  check('instances nested in other prefabs follow', !through.isError && get('Sentry').material!.metallic === 0.9, through.text);
+}
+
 // ---- mistakes change nothing and say what's wrong
 {
   const { scene, host } = await session();
@@ -206,6 +260,7 @@ async function session(io?: MemoryFolder) {
     ['add_behaviour', { object: 'Cube', behaviour: 'Rotator', params: [{ name: 'warp', value: 1 }] }, /no parameter "warp"/],
     ['set_shape2d', { object: 'Cube', points: [1, 2, 3] }, /even count/],
     ['create_object', { name: 'X', color: [1, 0, 0, 1] }, /color needs a mesh/],
+    ['apply_prefab', { object: 'Cube' }, /isn't an instance of a prefab/],
     ['place_asset', { asset: 'Robot' }, /no model or prefab or sound "Robot"/],
   ];
   for (const [name, input, pattern] of tries) {

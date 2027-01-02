@@ -205,6 +205,8 @@ interface SaveContext {
   ids: IdScope | null;
   /** Prefab expansions made during this save (diffing only reads them), so many instances share one. */
   expanded?: Map<string, Json | null>;
+  /** The instance whose changes are going into its prefab: objects added to it aren't its own any more (see captureInstances). */
+  applied?: GameObject;
 }
 
 function expansion(id: string, ctx: SaveContext): Json | null {
@@ -332,10 +334,12 @@ function instanceToData(o: GameObject, prefab: string, rootId: string, base: Jso
   const added = new Set<Json>();
   // In a prefab, objects added to a nested instance get ids of that instance's own prefab.
   const inner: SaveContext = ctx.ids ? { ...ctx, ids: { prefabRoot, rootId, used: allIds(base) } } : ctx;
-  const capture = (obj: GameObject, b: Json): Json => {
+  const capture = (obj: GameObject, b: Json, absorbed: boolean): Json => {
+    absorbed ||= obj === ctx.applied;
     const d: Json = { id: b.id, ...objectFields(obj, ctx.warnings) };
     const children: Json[] = [];
-    matchChildren(obj, b, prefabRoot, rootId, (c, n) => children.push(capture(c, n)), (c) => {
+    matchChildren(obj, b, prefabRoot, rootId, (c, n) => children.push(capture(c, n, absorbed)), (c) => {
+      if (absorbed) return;
       const x = objectToData(c, inner) as unknown as Json;
       added.add(x);
       children.push(x);
@@ -343,7 +347,32 @@ function instanceToData(o: GameObject, prefab: string, rootId: string, base: Jso
     if (children.length) d.children = children;
     return d;
   };
-  return { prefab, ...rootValues(o), ...diffInstance(capture(o, base), base, added) };
+  return { prefab, ...rootValues(o), ...diffInstance(capture(o, base, false), base, added) };
+}
+
+/** An instance in a scene with its saved data, taken before a prefab changes. */
+export interface CapturedInstance {
+  obj: GameObject;
+  data: NodeData;
+  /** The prefabs it uses, its own included. */
+  uses: Set<string>;
+}
+
+/**
+ * The saved data of every instance in the scene that isn't inside another one. Taken before a prefab changes, it
+ * rebuilds them (deserializeObject) with the new version and their own changes. `applied` is the instance whose
+ * changes the new version is made of (prefabFromObject's `applyTo`): what was added to it comes from the prefab then,
+ * so it's left out of its data, or it would be there twice.
+ */
+export function captureInstances(scene: Scene, prefabs: PrefabLibrary, applied?: GameObject): CapturedInstance[] {
+  const out: CapturedInstance[] = [];
+  scene.traverse((obj) => {
+    if (!obj.prefab) return;
+    const data = objectToData(obj, { warnings: [], prefabs, ids: null, applied });
+    out.push({ obj, data, uses: prefabDependencies(data, prefabs) });
+    return false;
+  });
+  return out;
 }
 
 /**

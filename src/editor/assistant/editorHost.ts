@@ -138,6 +138,14 @@ export class EditorAgent {
         const asset = await pm.createPrefabAsset(name, prefabFromObject(obj, pm.prefabs, warnings));
         return { id: asset.id, name: asset.name, path: asset.path ?? null, kind: 'prefab' };
       },
+      resources: pm.prefabs,
+      writePrefab: async (id, data, changes) => {
+        const asset = pm.project.getAsset(id);
+        const before = pm.prefabs.prefab(id);
+        if (!asset || !before) throw new Error(`There's no prefab asset ${id}`);
+        changes.custom(() => void pm.writePrefab(asset, data), () => void pm.writePrefab(asset, before));
+        await pm.writePrefab(asset, data);
+      },
       animation: (id, index) => pm.prefabs.animation({ asset: id, index }),
       createAnimation: async (clip) => {
         // Like the timeline's ＋ Clip, the new file isn't taken back by undo: what used it is, and an unused clip is harmless.
