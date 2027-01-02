@@ -11,6 +11,7 @@ import {
 } from './accounts';
 import { addSpending, overLimit, spentThisMonth } from './budget';
 import { chatTitle, deleteChat, listChats, newChatId, saveChat, type ChatRecord } from './chats';
+import { inputTarget } from '../../agent/describe';
 import { EditorAgent } from './editorHost';
 import { VoiceInput } from './voice';
 import { costOf, listedPrice, money } from '../../agent/llm/prices';
@@ -47,6 +48,8 @@ export class AssistantPanel {
   private readonly body: HTMLElement;
   private readonly chip: HTMLElement;
   private readonly newChat: HTMLButtonElement;
+  /** The arrow beside New chat: the project's earlier chats. */
+  private readonly chatMenu: HTMLDetailsElement;
   private readonly agent: EditorAgent;
   private settings: AssistantSettings = loadSettings();
   private accounts = loadAccounts();
@@ -79,10 +82,14 @@ export class AssistantPanel {
     this.chip = el('button', { class: 'assistant-chip', type: 'button', title: 'Account and model' });
     this.chip.addEventListener('click', () => this.go(this.screen === 'account' ? 'chat' : 'account'));
     this.newChat = el('button', { class: 'btn btn-small', type: 'button', title: 'Start a new conversation', text: 'New chat' });
-    this.newChat.addEventListener('click', () => this.reset());
+    this.newChat.addEventListener('click', () => {
+      this.go('chat');
+      this.reset();
+    });
+    this.chatMenu = this.buildChatMenu();
     const close = el('button', { class: 'btn btn-small', type: 'button', title: 'Close (Ctrl+I)', 'aria-label': 'Close the assistant', text: '×' });
     close.addEventListener('click', () => this.setVisible(false));
-    const title = el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Assistant' }), el('div', { class: 'group panel-actions' }, [this.chip, this.newChat, close])]);
+    const title = el('div', { class: 'panel-title panel-title-row' }, [el('span', { text: 'Assistant' }), el('div', { class: 'group panel-actions' }, [this.chip, el('div', { class: 'btn-split' }, [this.newChat, this.chatMenu]), close])]);
     this.body = el('div', { class: 'assistant-body' });
     this.root = el('aside', { id: 'assistant-panel', class: 'panel assistant-panel', 'aria-label': 'Assistant' }, [title, this.body]);
     this.root.hidden = true;
@@ -222,6 +229,10 @@ export class AssistantPanel {
     const m = this.model();
     this.chip.textContent = a ? `${provider(a.provider).label}${m ? ` · ${m.name}` : ''} ▾` : 'Sign in ▾';
     this.newChat.disabled = this.running !== null || this.conversation.empty;
+    const arrow = this.chatMenu.querySelector('summary')!;
+    arrow.setAttribute('aria-disabled', String(this.running !== null));
+    arrow.title = this.running ? 'Earlier chats (when the assistant is done)' : 'Earlier chats';
+    if (this.running) this.chatMenu.open = false;
   }
 
   private updateComposer(): void {
@@ -284,20 +295,67 @@ export class AssistantPanel {
       return; // No storage: no earlier chats.
     }
     if (!chats.length) return;
-    into.replaceChildren(
-      el('h4', { text: 'Earlier chats' }),
-      ...chats.slice(0, 10).map((c) => {
-        const open = el('button', { class: 'assistant-chat-open', type: 'button', title: c.title }, [
-          el('span', { text: c.title }),
-          el('time', { text: new Date(c.time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }),
-        ]);
-        open.addEventListener('click', () => this.openChat(c));
-        const drop = el('button', { class: 'btn btn-small', type: 'button', title: 'Delete this chat', 'aria-label': `Delete the chat "${c.title}"`, text: '×' });
-        const line = el('div', { class: 'assistant-chat-row' }, [open, drop]);
-        drop.addEventListener('click', () => void deleteChat(c.id).then(() => line.remove(), (err: Error) => this.problem(err)));
-        return line;
-      }),
+    into.replaceChildren(el('h4', { text: 'Earlier chats' }), ...chats.slice(0, 10).map((c) => this.chatRow(c, () => this.openChat(c))));
+  }
+
+  private chatRow(c: ChatRecord, pick: () => void): HTMLElement {
+    const current = c.id === this.chatId;
+    const open = el('button', { class: 'assistant-chat-open', type: 'button', title: c.title, 'aria-current': current && 'true' }, [
+      el('span', { text: c.title }),
+      el('time', { text: new Date(c.time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }),
+    ]);
+    open.addEventListener('click', pick);
+    const drop = el('button', { class: 'btn btn-small', type: 'button', title: 'Delete this chat', 'aria-label': `Delete the chat "${c.title}"`, text: '×' });
+    const line = el('div', { class: 'assistant-chat-row' }, [open, drop]);
+    drop.addEventListener('click', () => {
+      if (this.running) return;
+      deleteChat(c.id).then(
+        () => {
+          line.remove();
+          // The open chat would be saved again with its next message.
+          if (c.id === this.chatId) this.reset();
+        },
+        (err: Error) => this.problem(err),
+      );
+    });
+    return line;
+  }
+
+  private buildChatMenu(): HTMLDetailsElement {
+    const arrow = el('summary', { class: 'btn btn-small', title: 'Earlier chats', 'aria-label': 'Earlier chats', text: '▾' });
+    const items = el('div', { class: 'menu-items assistant-chat-menu' });
+    const menu = el('details', { class: 'menu' }, [arrow, items]);
+    arrow.addEventListener('click', (e) => {
+      if (this.running) e.preventDefault();
+    });
+    menu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !menu.open) return;
+      e.preventDefault();
+      e.stopPropagation();
+      menu.open = false;
+      arrow.focus();
+    });
+    menu.addEventListener('toggle', () => void this.fillChatMenu(menu, items));
+    return menu;
+  }
+
+  /** Lists every kept chat, read anew each time the menu opens. */
+  private async fillChatMenu(menu: HTMLDetailsElement, items: HTMLElement): Promise<void> {
+    items.replaceChildren();
+    if (!menu.open) return;
+    const chats = await listChats(this.editor.project.key).catch((): ChatRecord[] => []); // No storage: no earlier chats.
+    if (!menu.open) return;
+    items.replaceChildren(
+      el('div', { class: 'menu-title', text: 'Earlier chats' }),
+      ...chats.map((c) =>
+        this.chatRow(c, () => {
+          menu.open = false;
+          this.go('chat');
+          if (c.id !== this.chatId) this.openChat(c);
+        }),
+      ),
     );
+    if (!chats.length) items.append(el('p', { class: 'hint', text: 'No earlier chats in this project yet.' }));
   }
 
   /** Shows a saved chat and goes on with it. */
@@ -895,9 +953,11 @@ type Spent = Usage & { model: string; cost: number | null };
 /** A tool call in a few words: `set_material · Cube`. */
 function describeCall(call: ToolCall): string {
   const i = call.input;
-  const target = [i.object, i.name, i.asset, Array.isArray(i.objects) ? i.objects.join(', ') : undefined, i.view].find((v) => typeof v === 'string' && v);
-  return target ? `${call.name} · ${String(target)}` : call.name;
+  const target = inputTarget(i) ?? i.view;
+  return target ? `${call.name} · ${cut(String(target))}` : call.name;
 }
+
+const cut = (s: string) => (s.length > 80 ? `${s.slice(0, 79)}…` : s);
 
 function pretty(text: string): string {
   let out = text;

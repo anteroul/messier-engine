@@ -152,6 +152,41 @@ await ask('hello');
 const sent = mock.state.requests.filter((r) => r.path === '/v1/chat/completions').at(-1).body.messages;
 check('and it goes on with its whole history', sent.filter((m) => m.role === 'user').length === 6 && sent.some((m) => m.role === 'tool'), String(sent.length));
 
+// --- The arrow beside New chat: switching chats without starting one
+const arrow = `${P}.btn-split summary`;
+const inMenu = `${P}.assistant-chat-menu .assistant-chat-open`;
+const users = () => state(() => [...document.querySelectorAll('#assistant-panel .msg-user')].map((e) => e.textContent));
+await clickText('#assistant-panel', 'New chat');
+await ask('hello');
+await page.click(arrow);
+await page.waitForSelector(inMenu);
+const menu = await state(() => [...document.querySelectorAll('.assistant-chat-menu .assistant-chat-open')].map((b) => [b.querySelector('span').textContent, b.getAttribute('aria-current')]));
+check('the arrow lists the chats, the open one marked', JSON.stringify(menu) === '[["hello","true"],["try it out",null]]', JSON.stringify(menu));
+const onTop = await state(() => {
+  const r = [...document.querySelectorAll('.assistant-chat-menu .assistant-chat-open')].at(-1).getBoundingClientRect();
+  return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.assistant-chat-menu');
+});
+check('its list is over the chat', onTop);
+const edges = await state(() => ['#assistant-panel', '#assistant-panel [aria-label="Close the assistant"]'].map((s) => document.querySelector(s).getBoundingClientRect().right));
+check("the header's buttons fit in the panel", edges[1] <= edges[0], JSON.stringify(edges));
+await page.screenshot({ path: `${OUT}/ui-assistant-chat-menu.png` });
+await page.keyboard.press('Escape');
+check('Esc closes it', (await page.$(`${P}.btn-split details[open]`)) === null);
+await page.click(arrow);
+await page.waitForSelector(inMenu);
+await state(() => [...document.querySelectorAll('.assistant-chat-menu .assistant-chat-open')].at(-1).click());
+const switched = await users();
+check('picking one switches to it', switched.length === 6 && switched[0] === 'try it out' && (await page.$(`${P}.btn-split details[open]`)) === null, JSON.stringify(switched));
+await page.click(arrow);
+await page.waitForSelector(inMenu);
+await page.click(`${P}.assistant-chat-menu [aria-label='Delete the chat "hello"']`);
+await page.waitForFunction(() => document.querySelectorAll('.assistant-chat-menu .assistant-chat-open').length === 1);
+check('deleting another chat there keeps the open one', (await users()).length === 6);
+await page.click(`${P}.assistant-chat-menu .assistant-chat-row > .btn`);
+await page.waitForFunction(() => !document.querySelector('.assistant-chat-menu .assistant-chat-open'));
+check('deleting the open one starts a new chat', (await users()).length === 0 && !!(await page.$(`${P}.assistant-empty`)));
+await page.keyboard.press('Escape');
+
 // --- Pictures: made with another signed-in account, kept as assets, and paid for
 check('without an account for pictures there is no tool for them', !mock.state.requests.some((r) => r.body?.tools?.some((t) => t.function?.name === 'generate_image')));
 await state((base) => localStorage.setItem('messier.assistant.accounts', JSON.stringify([...JSON.parse(localStorage.getItem('messier.assistant.accounts') ?? '[]'), { provider: 'openai', key: 'sk-pictures', baseUrl: base }])), `${mock.url}/v1`);

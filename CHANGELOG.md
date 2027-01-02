@@ -35,7 +35,8 @@ Add a line under **Unreleased** with every user-visible change.
   and checks the whole project (`check_project`), then fixes what they report.
 - Grok: the assistant signs in to xAI with an API key.
 - The assistant's chats are kept in the browser per project and can be picked up again, and long ones are summarized
-  when they near the model's context limit instead of failing.
+  when they near the model's context limit instead of failing. The arrow beside *New chat* lists them, to switch between
+  chats at any time.
 - Snapshots (☰ → *Snapshots…*): a copy of the whole project is kept in the browser before each assistant session, or
   when you ask, and can be restored, in a project folder too.
 - What the assistant costs: each reply shows its price where it's known, with limits per message and per month in its
