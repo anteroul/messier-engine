@@ -16,6 +16,12 @@ import { COMPONENTS, FOG_SPEC, POST_SPEC, SCENE_FIELDS, SKY_SPEC } from './field
 /** Names an asset by id (for meshes and textures that come from imported files). */
 export type AssetNamer = (id: string) => string | null;
 
+/** What a tool call acts on, from its input, to show people: an object, a name or a list of either. */
+export function inputTarget(input: Record<string, unknown>): string | undefined {
+  const list = Array.isArray(input.objects) ? input.objects.map((o: unknown) => (typeof o === 'string' ? o : String((o as { name?: unknown } | null)?.name ?? ''))).join(', ') : undefined;
+  return [input.object, input.name, input.asset, list].find((v): v is string => typeof v === 'string' && v !== '');
+}
+
 /** The path of `obj` from the scene's top level, or `#id` when names can't spell it (a '/' in a name). */
 export function objectRef(obj: GameObject): string {
   const parts: string[] = [];

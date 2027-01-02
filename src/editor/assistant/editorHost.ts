@@ -3,11 +3,11 @@
 // (they'd go to the play copy and vanish at Stop). Adds a screenshot tool, rendered offscreen from the editor's view
 // or the game camera.
 import {
-  AudioSource, Camera, GameObject, audio, copyAction, input, instantiatePrefab, ScriptAsset, Script, setLayers2D, type AudioClip, type BusSettings,
+  AudioSource, Camera, GameObject, audio, copyAction, input, instantiatePrefab, prefabFromObject, ScriptAsset, Script, setLayers2D, type AudioClip, type BusSettings,
   type InputAction, type Mesh, type QualityLevel, type Texture,
 } from '../../engine';
 import type { ChangeSet } from '../../agent/changes';
-import { objectRef } from '../../agent/describe';
+import { inputTarget, objectRef } from '../../agent/describe';
 import { object, string } from '../../agent/schema';
 import { runTool, SCENE_TOOLS, type AgentHost, type AgentTool, type AssetInfo, type Json, type ScriptProblem, type ScriptWriteResult, type ToolOutput } from '../../agent/tools';
 import type { Editor } from '../editor';
@@ -132,6 +132,11 @@ export class EditorAgent {
         };
         changes.custom(() => apply(level), () => apply(before));
         apply(level);
+      },
+      createPrefab: async (name, obj, warnings) => {
+        // As with Create Prefab in the hierarchy, undo turns the object back and the asset stays.
+        const asset = await pm.createPrefabAsset(name, prefabFromObject(obj, pm.prefabs, warnings));
+        return { id: asset.id, name: asset.name, path: asset.path ?? null, kind: 'prefab' };
       },
       animation: (id, index) => pm.prefabs.animation({ asset: id, index }),
       createAnimation: async (clip) => {
@@ -384,7 +389,7 @@ export class EditorAgent {
 
 /** A short undo label: the tool and what it acted on. */
 function label(tool: AgentTool, input: Json): string {
-  const target = input.object ?? input.name ?? input.clip ?? (Array.isArray(input.objects) ? input.objects.join(', ') : '') ?? '';
+  const target = inputTarget(input) ?? input.clip;
   const words = tool.name.replace(/_/g, ' ');
   return target ? `${words} ${String(target)}`.slice(0, 80) : words;
 }

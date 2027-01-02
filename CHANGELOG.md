@@ -46,6 +46,8 @@ Add a line under **Unreleased** with every user-visible change.
 - Agents drive the open editor through `messier mcp`: open scenes, select, frame, set the view, play, stop, send input
   and see how Play is going. An editor whose project isn't in the server's folder is paired with a code (☰ → *Connect to
   an Agent…*), and `messier mcp --editor` runs without a folder.
+- Agents build levels faster: `create_objects` makes up to 300 objects in one call (primitives, copies of an object, or
+  placed prefabs and models), and `create_prefab` saves an object as a prefab.
 - The editor asks whether you trust a project from elsewhere before running its scripts, since scripts run in the
   editor's page and could read what it keeps in the browser. Until then the project opens with its scripts off. It asks
   once per folder.
@@ -55,6 +57,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 - New logo: the editor's toolbar and the browser tab show the Messier app icon, and the official logos (icon and
   wordmark, in black and white) are in `public/brand/`.
+- The assistant is told to build levels as objects in the scene, with a small script per kind of thing, instead of one
+  script that makes and runs the whole game. The `AGENTS.md` of new projects says the same to coding agents.
 - Build settings: hints sit under their settings, and the dialog scrolls in short windows.
 
 ### Fixed

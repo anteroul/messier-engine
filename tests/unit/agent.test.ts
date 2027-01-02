@@ -154,6 +154,45 @@ async function session(io?: MemoryFolder) {
   eq('redoing them gives the same scene again', JSON.stringify(serializeScene(scene)), after);
 }
 
+// ---- many objects in one call, and prefabs made of objects
+{
+  const io = await project();
+  const { s, scene } = await session(io);
+  const t = (name: string) => s.tools().find((x) => x.name === name)!;
+  const call = (name: string, input: Record<string, unknown>) => s.call(t(name), input);
+  await call('create_objects', { objects: [{ name: 'Level' }, { name: 'Wall', parent: 'Level', mesh: 'cube', color: [0.5, 0.1, 0.1, 1], scale: [2, 3, 2] }] });
+  await call('set_rigid_body', { object: 'Level/Wall', type: 'static' });
+  const walls = await call('create_objects', { objects: [1, 2, 3].map((i) => ({ name: 'Wall', parent: 'Level', copy: 'Level/Wall', position: [i * 2, 0, 0] })) });
+  eq('copies get names of their own', JSON.parse(walls.text).created, ['Level/Wall (1)', 'Level/Wall (2)', 'Level/Wall (3)']);
+  const last = scene.findByName('Wall (3)')!;
+  check('a copy has the components and the size of its original, and its own place', last.rigidBody?.type === 'static' && last.material!.baseColor[0] === 0.5 && last.transform.scale[1] === 3 && last.transform.position[0] === 6);
+
+  await call('create_objects', { objects: [{ name: 'Coin', mesh: 'cylinder', position: [1, 2, 3] }, { name: 'Glow', parent: 'Coin' }] });
+  await call('add_behaviour', { object: 'Coin', behaviour: 'Rotator', params: [{ name: 'speedY', value: 45 }] });
+  const index = scene.root.children.indexOf(scene.findByName('Coin')!);
+  const made = await call('create_prefab', { object: 'Coin', name: 'Gold Coin' });
+  const coin = scene.findByName('Coin')!;
+  check('the object becomes an instance in its place', !made.isError && !!coin.prefab && !!coin.find('Glow') && coin.transform.position[2] === 3 && scene.root.children.indexOf(coin) === index, made.text);
+  const placed = await call('create_objects', { objects: [{ name: 'Coin A', asset: 'Gold Coin', position: [5, 1, 0] }, { name: 'Coin B', asset: 'Gold Coin' }] });
+  check('instances of it can be placed', !placed.isError && scene.findByName('Coin A')!.behaviours[0].getParam('speedY') === 45 && scene.findByName('Coin B')!.transform.position[1] === 2, placed.text);
+  check('scripts can spawn it', !!scene.instantiate('Gold Coin'));
+  check('a second prefab of that name gets a number', JSON.parse((await call('create_prefab', { object: 'Level/Wall', name: 'Gold Coin' })).text).path === 'Gold Coin 2.prefab');
+
+  // The files alone bring it all back.
+  const again = await session(io);
+  check('the prefab and its instances are saved', again.s.loadWarnings.length === 0 && again.scene.findByName('Coin A')!.prefab === coin.prefab && again.scene.findByName('Wall (2)')!.rigidBody?.type === 'static', again.s.loadWarnings.join());
+
+  const before = JSON.stringify(serializeScene(scene));
+  const failed = await call('create_objects', { objects: [{ name: 'Fine' }, { name: 'Bad', copy: 'Nobody' }] });
+  check('one bad object and none are made, saying which', !!failed.isError && /^objects\[1\] \(Bad\): .*"Nobody"/.test(failed.text) && JSON.stringify(serializeScene(scene)) === before, failed.text);
+  const both = await call('create_objects', { objects: [{ name: 'Both', mesh: 'cube', copy: 'Coin' }] });
+  check('one source per object', !!both.isError && both.text.includes('one of mesh, copy and asset'), both.text);
+
+  const { changes } = await runTool(tool('create_prefab'), { object: 'Cube' }, s.host(s.entry(), scene));
+  changes.undo();
+  check('undo turns the object back', !scene.findByName('Cube')!.prefab && JSON.stringify(serializeScene(scene)) === before);
+}
+
 // ---- mistakes change nothing and say what's wrong
 {
   const { scene, host } = await session();

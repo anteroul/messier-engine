@@ -101,6 +101,10 @@ export interface AgentHost {
   quality(): QualityLevel;
   /** Sets the project's quality level, kept with the project. Recorded in `changes`. */
   setQuality(level: QualityLevel, changes: ChangeSet): void;
+  /**
+   * Adds a prefab asset made of `obj` and its descendants, its file named `name` (made unique). The object stays as it is.
+   */
+  createPrefab(name: string, obj: GameObject, warnings: string[], changes: ChangeSet): Promise<AssetInfo>;
   /** A loaded animation clip: an .anim asset's (index 0) or a model's n-th. */
   animation(assetId: string, index: number): AnimationClip | null;
   /** Adds an .anim asset holding `clip`, its file named after the clip (made unique); the clip gets the asset's ref. */
@@ -359,15 +363,84 @@ const createObject: AgentTool = {
   scoped: true,
   run(input, ctx) {
     const parent = parentOf(ctx, input.parent);
-    const obj = new GameObject(String(input.name));
-    const color = input.color as number[] | undefined;
-    if (input.mesh) {
-      obj.mesh = getPrimitive(input.mesh as PrimitiveKind);
-      obj.material = new Material(`${obj.name} material`, { baseColor: color ? [color[0], color[1], color[2], color[3]] : [0.8, 0.8, 0.8, 1], roughness: 0.5 });
-    } else if (color) fail('color needs a mesh: give mesh too, or add a material to a mesh object with set_material');
+    const obj = primitiveObject(input);
     applyTRS(obj, input);
     ctx.changes.insert(parent, obj);
     return { ...json({ created: brief(obj) }), select: [obj] };
+  },
+};
+
+/** A detached object, empty or with the primitive mesh and color `input` asks for. */
+function primitiveObject(input: Json): GameObject {
+  const obj = new GameObject(String(input.name));
+  const color = input.color as number[] | undefined;
+  if (input.mesh) {
+    obj.mesh = getPrimitive(input.mesh as PrimitiveKind);
+    obj.material = new Material(`${obj.name} material`, { baseColor: color ? [color[0], color[1], color[2], color[3]] : [0.8, 0.8, 0.8, 1], roughness: 0.5 });
+  } else if (color) fail('color needs a mesh: give mesh too, or add a material to a mesh object with set_material');
+  return obj;
+}
+
+const createObjects: AgentTool = {
+  name: 'create_objects',
+  description:
+    'Creates many objects in one call, such as the walls of a level or a row of enemies. Each is empty, a primitive mesh (as in create_object), a copy ' +
+    'of an object that exists (copy: its children, material, physics and behaviours come along) or a placed asset (asset: a prefab or a model). ' +
+    'To build a level, make and finish one wall, enemy or pickup first, then place the rest as copies, or as instances of a prefab ' +
+    '(create_prefab). They are made in order, so an object can be the parent of later ones. A name a sibling has gets a number: the result ' +
+    'lists the paths. If one fails, none are made.',
+  input: object(
+    {
+      objects: array(
+        object(
+          {
+            name: string('Object name'),
+            parent: string('Parent object (path or #id), which may be made earlier in this call; omit for the top level'),
+            mesh: string('A primitive mesh', PRIMITIVES),
+            color: tuple(4, 'Material base color, linear RGBA 0–1 (with mesh)', 0, 1),
+            copy: string('An object to copy (path or #id) instead of mesh'),
+            asset: string('A prefab or model to place (path under assets/, name or id) instead of mesh'),
+            position: VEC3('Local position (a copy or an asset keeps its own when omitted; the same for rotation and scale)'),
+            rotation: VEC3('Local rotation, Euler degrees XYZ'),
+            scale: VEC3('Local scale'),
+          },
+          ['name'],
+        ),
+        'The objects to create, in order',
+        1,
+        300,
+      ),
+    },
+    ['objects'],
+  ),
+  mutates: true,
+  scoped: true,
+  run(input, ctx) {
+    const made: GameObject[] = [];
+    const warnings = new Set<string>();
+    (input.objects as Json[]).forEach((item, i) => {
+      try {
+        if ([item.mesh, item.copy, item.asset].filter(Boolean).length > 1) fail('give one of mesh, copy and asset');
+        if (item.color && !item.mesh) fail('color goes with mesh: change the material of a copy or an asset with set_material');
+        const parent = parentOf(ctx, item.parent);
+        let obj: GameObject;
+        if (item.copy) obj = target(ctx, item.copy).clone();
+        else if (item.asset) {
+          const asset = findAsset(ctx.host, String(item.asset), ['model', 'prefab']);
+          const problems: string[] = [];
+          obj = ctx.host.instantiate(asset, problems) ?? fail(problems[0] ?? `${asset.path ?? asset.name} can't be placed`);
+          for (const p of problems) warnings.add(p);
+        } else obj = primitiveObject(item);
+        obj.name = uniqueName(String(item.name), parent.children);
+        applyTRS(obj, item);
+        ctx.changes.insert(parent, obj);
+        made.push(obj);
+      } catch (err) {
+        if (err instanceof ToolError) fail(`objects[${i}] (${String(item.name)}): ${err.message}`);
+        throw err;
+      }
+    });
+    return { ...json({ created: made.map(objectRef), ...(warnings.size ? { warnings: [...warnings] } : {}) }), select: topMost(made) };
   },
 };
 
@@ -409,6 +482,31 @@ const placeAsset: AgentTool = {
     if (size) out.size = size;
     if (warnings.length) out.warnings = warnings;
     return { ...json(out), select: [obj] };
+  },
+};
+
+const createPrefab: AgentTool = {
+  name: 'create_prefab',
+  description:
+    'Saves an object with its children, components and behaviours as a prefab: an asset to place many times (create_objects or place_asset with its ' +
+    "name) and to spawn from scripts (this.scene.instantiate('Name')). The object becomes an instance of it, with a new id. Finish the " +
+    'object first: later changes to an instance stay on that instance. Saving an instance makes a variant of its prefab. Undo turns the ' +
+    'object back, but the prefab stays in the project.',
+  input: object({ object: OBJECT, name: string("The prefab's name (default: the object's)") }, ['object']),
+  mutates: true,
+  scoped: true,
+  async run(input, ctx) {
+    const obj = target(ctx, input.object);
+    const parent = obj.parent!;
+    const warnings: string[] = [];
+    const asset = await ctx.host.createPrefab(String(input.name ?? '').trim() || obj.name, obj, warnings, ctx.changes);
+    const instance = ctx.host.instantiate(asset, warnings) ?? fail(warnings[0] ?? `${asset.name} can't be placed`);
+    instance.name = obj.name;
+    instance.transform.copyFrom(obj.transform.snapshot());
+    const index = parent.children.indexOf(obj);
+    ctx.changes.remove(obj);
+    ctx.changes.insert(parent, instance, index);
+    return { ...json({ prefab: asset.name, path: asset.path, instance: brief(instance), ...(warnings.length ? { warnings } : {}) }), select: [instance] };
   },
 };
 
@@ -848,6 +946,8 @@ export const SCENE_TOOLS: readonly AgentTool[] = [
   listAssets,
   readScript,
   createObject,
+  createObjects,
+  createPrefab,
   placeAsset,
   duplicateObjects,
   deleteObjects,
