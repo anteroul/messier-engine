@@ -10,6 +10,8 @@ Add a line under **Unreleased** with every user-visible change.
 
 ## [Unreleased]
 
+## [0.17.0] - 2027-01-02
+
 ### Added
 
 - Code search in the Scripts tab. `Ctrl+F` opens a find bar over the open script: every match is highlighted, the
@@ -695,7 +697,8 @@ First version.
 
 - The script editor's caret drifted from the highlighted text.
 
-[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/anteroul/messier-engine/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/anteroul/messier-engine/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/anteroul/messier-engine/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/anteroul/messier-engine/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/anteroul/messier-engine/compare/v0.14.0...v0.14.1
