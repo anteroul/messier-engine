@@ -56,6 +56,7 @@ import {
   scenePath,
   scriptPath,
   serializeScene,
+  type CapturedInstance,
   tagAssetResources,
   writeProjectFolder,
   writeTypeFiles,
@@ -78,7 +79,6 @@ import { download } from './build';
 import { createZip } from '../zip';
 import { canPickFolders, filesFolder, folderPermission, handleFolder, pickFolder } from './folderIO';
 import { FolderSync, type FolderChanges } from './folderSync';
-import type { CapturedInstance } from './editor';
 import type { History } from './history';
 import { listSnapshots, loadSnapshot, takeSnapshot, type SnapshotInfo } from './snapshots';
 import { button, el } from './ui';

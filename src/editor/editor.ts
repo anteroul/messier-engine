@@ -62,15 +62,15 @@ import {
   isFlatMesh,
   worldCollider,
   SCENE_EXTENSION,
+  captureInstances,
+  type CapturedInstance,
   deserializeObject,
   instantiatePrefab,
-  prefabDependencies,
   prefabFromObject,
   readPrefab,
   serializeObject,
   unpackInstance,
   type Asset,
-  type NodeData,
   raySphere,
   raycastScene,
   mat4,
@@ -1863,7 +1863,7 @@ export class Editor {
       return;
     }
     const before = readPrefab(asset.files[0].bytes);
-    const captured = this.captureInstances();
+    const captured = this.captureInstances(obj);
     await this.project.writePrefab(asset, data);
     const pairs = this.rebuildInstances(captured, new Set([asset.id]), true, warnings);
     this.history.push({
@@ -1919,17 +1919,9 @@ export class Editor {
     return Object.values(d.overrides ?? {}).reduce((n, o) => n + Object.keys(o).length, 0) + (d.removed?.length ?? 0) + (d.added?.length ?? 0);
   }
 
-  /** The saved data of every instance in the scene that isn't inside another one, before a prefab changes. */
-  captureInstances(): CapturedInstance[] {
-    const lib = this.project.prefabs;
-    const out: CapturedInstance[] = [];
-    this.scene.traverse((o) => {
-      if (!o.prefab) return;
-      const data = this.withRestPose(() => serializeObject(o, lib));
-      out.push({ obj: o, data, uses: prefabDependencies(data, lib) });
-      return false;
-    });
-    return out;
+  /** The saved data of every instance in the scene that isn't inside another one, before a prefab changes (`applied`: from that instance). */
+  captureInstances(applied?: GameObject): CapturedInstance[] {
+    return this.withRestPose(() => captureInstances(this.scene, this.project.prefabs, applied));
   }
 
   /**
@@ -3117,13 +3109,6 @@ function locateSyntaxError(code: string): { line: number; column: number } | nul
 
 function formatCount(n: number): string {
   return n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
-}
-
-/** An instance's saved data, taken before a prefab changes, and the prefabs it uses. */
-export interface CapturedInstance {
-  obj: GameObject;
-  data: NodeData;
-  uses: Set<string>;
 }
 
 /** An object's name and local transform, as an instance saves them. */

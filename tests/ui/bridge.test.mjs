@@ -118,6 +118,35 @@ check('create_prefab makes an asset and an instance in the editor', !prefab.isEr
 const labels = [await page.evaluate(() => window.editor.history.undo()?.label), (await fence()).prefab, await page.evaluate(() => window.editor.history.undo()?.label), (await fence()).posts];
 check('both undo in one step each', JSON.stringify(labels) === '["Claude Code: create prefab Fence",false,"Claude Code: create objects Fence, Post, Post",0]', JSON.stringify(labels));
 
+// --- A change to one instance of a prefab goes to the others, in one undo step
+await call('create_objects', { objects: [{ name: 'Guard', mesh: 'cube' }] });
+await call('create_prefab', { object: 'Guard' });
+await call('create_objects', { objects: [{ name: 'Guard B', asset: 'Guard', position: [3, 0, 0] }, { name: 'Hat', parent: 'Guard', mesh: 'cylinder' }] });
+await call('set_transform', { object: 'Guard', scale: [2, 2, 2] });
+const applied = await call('apply_prefab', { object: 'Guard' });
+const guards = () => page.evaluate(() => {
+  const find = (n) => window.engine.scene.findByName(n);
+  const spawned = window.engine.scene.instantiate('Guard');
+  const out = [find('Guard'), find('Guard B'), spawned].map((o) => [o.children.length, o.transform.scale[0]]);
+  spawned.parent.remove(spawned);
+  return JSON.stringify(out);
+});
+const after = await guards();
+const undoLabel = await page.evaluate(() => window.editor.history.undo()?.label);
+const back = await guards();
+await page.evaluate(() => void window.editor.history.redo());
+const redone = await guards();
+check('apply_prefab updates every instance and what scripts spawn', !applied.isError && after === '[[1,2],[1,2],[1,2]]', `${applied.text} ${after}`);
+check('it undoes and redoes in one step', undoLabel === 'Claude Code: apply prefab Guard' && back === '[[1,2],[0,1],[0,1]]' && redone === after, `${undoLabel} ${back} ${redone}`);
+// The inspector's Apply: what was added to the instance is in it once.
+await page.evaluate(async () => {
+  const ed = window.editor;
+  const b = window.engine.scene.findByName('Guard B');
+  b.add(window.engine.scene.findByName('Torus').clone());
+  await ed.applyPrefab(b);
+});
+check("the editor's Apply doesn't double added objects", (await guards()) === '[[2,2],[2,2],[2,2]]', await guards());
+
 // --- Play with input
 await call('write_script', {
   name: 'Mover',

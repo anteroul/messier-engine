@@ -5,7 +5,7 @@ import { Light } from '@root/src/engine/light.ts';
 import { createCube, createSphere } from '@root/src/engine/primitives.ts';
 import { Project, ProjectResources, type Asset } from '@root/src/engine/project.ts';
 import {
-  applySceneData, deserializeObject, prefabFromObject, serializeObject, serializeScene, unpackInstance, upgradeSceneData,
+  applySceneData, captureInstances, deserializeObject, prefabFromObject, serializeObject, serializeScene, unpackInstance, upgradeSceneData,
 } from '@root/src/engine/serialize.ts';
 import { expandPrefab, prefabText, readPrefab, type PrefabData, type PrefabInstanceData } from '@root/src/engine/prefab.ts';
 import { SCENE_VERSION } from '@root/src/engine/sceneFormat.ts';
@@ -105,6 +105,25 @@ setPrefab('enemy', 'Enemy', enemyData);
   back.add(dup);
   const withDup = serializeObject(back, res) as PrefabInstanceData;
   eq('a duplicate is added', withDup.added!.map((x) => [x.index, x.object.name, 'id' in x.object]), [[0, 'Hat', false], [2, 'Gun', false], [0, 'Enemy', false]]);
+}
+
+// ---- what was added to an instance is in it once after applying, nested instances included
+{
+  const own = newScene();
+  const a = own.instantiate('Enemy')!;
+  const room = new GameObject('Room');
+  room.add(a);
+  own.add(room);
+  setPrefab('applied', 'Applied', prefabFromObject(enemy(), res));
+  const x = own.instantiate('Applied', a)!; // an instance added to an instance
+  x.add(new GameObject('Hat'));
+  a.add(new GameObject('Flag'));
+  const captured = captureInstances(own, res, x);
+  setPrefab('applied', 'Applied', prefabFromObject(x, res, [], 'applied'));
+  const back = deserializeObject(captured[0].data, own, res);
+  eq('applied once, other additions kept', names(back), ['Enemy', ['Gun'], ['Lamp'], ['Enemy', ['Gun'], ['Lamp'], ['Hat']], ['Flag']]);
+  project.assets.splice(project.assets.findIndex((p) => p.id === 'applied'), 1);
+  check('only instances that use it count', captured.length === 1 && captured[0].obj === a && captured[0].uses.has('applied') && captured[0].uses.has('enemy'));
 }
 
 // ---- editing the prefab reaches instances, except where they override it

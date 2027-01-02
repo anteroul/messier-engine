@@ -7,6 +7,7 @@ import { quat, vec3, type Quat, type Vec3 } from '../engine/math';
 import type { Mesh } from '../engine/mesh';
 import { MeshRenderer } from '../engine/meshRenderer';
 import { getPrimitive, type PrimitiveKind } from '../engine/primitives';
+import type { PrefabData, PrefabLibrary } from '../engine/prefab';
 import type { AssetKind } from '../engine/projectFolder';
 import { worldBounds } from '../engine/raycast';
 import type { InputAction } from '../engine/inputActions';
@@ -14,6 +15,7 @@ import type { BusSettings } from '../engine/audioBus';
 import type { QualityLevel } from '../engine/quality';
 import { GameObject, type Scene } from '../engine/scene';
 import { Script } from '../engine/scripting';
+import { captureInstances, deserializeObject, prefabFromObject, type SceneResources } from '../engine/serialize';
 import { SFX_PRESETS, type SfxPresetName } from '../engine/sfx';
 import { Shape2D } from '../engine/shapes2d';
 import { ChangeSet } from './changes';
@@ -105,6 +107,10 @@ export interface AgentHost {
    * Adds a prefab asset made of `obj` and its descendants, its file named `name` (made unique). The object stays as it is.
    */
   createPrefab(name: string, obj: GameObject, warnings: string[], changes: ChangeSet): Promise<AssetInfo>;
+  /** The project's loaded assets, which saved objects are rebuilt with. */
+  readonly resources: SceneResources & PrefabLibrary;
+  /** Replaces a prefab's contents, in its file. The instances in the scene are the caller's. Recorded in `changes`. */
+  writePrefab(assetId: string, data: PrefabData, changes: ChangeSet): Promise<void>;
   /** A loaded animation clip: an .anim asset's (index 0) or a model's n-th. */
   animation(assetId: string, index: number): AnimationClip | null;
   /** Adds an .anim asset holding `clip`, its file named after the clip (made unique); the clip gets the asset's ref. */
@@ -490,7 +496,7 @@ const createPrefab: AgentTool = {
   description:
     'Saves an object with its children, components and behaviours as a prefab: an asset to place many times (create_objects or place_asset with its ' +
     "name) and to spawn from scripts (this.scene.instantiate('Name')). The object becomes an instance of it, with a new id. Finish the " +
-    'object first: later changes to an instance stay on that instance. Saving an instance makes a variant of its prefab. Undo turns the ' +
+    'object first: later changes to an instance stay on that instance until apply_prefab. Saving an instance makes a variant of its prefab. Undo turns the ' +
     'object back, but the prefab stays in the project.',
   input: object({ object: OBJECT, name: string("The prefab's name (default: the object's)") }, ['object']),
   mutates: true,
@@ -507,6 +513,54 @@ const createPrefab: AgentTool = {
     ctx.changes.remove(obj);
     ctx.changes.insert(parent, instance, index);
     return { ...json({ prefab: asset.name, path: asset.path, instance: brief(instance), ...(warnings.length ? { warnings } : {}) }), select: [instance] };
+  },
+};
+
+const applyPrefab: AgentTool = {
+  name: 'apply_prefab',
+  description:
+    'Saves the changes made to one instance into its prefab, so every other instance gets them (except where one has changes of its own), in ' +
+    'every scene, and so do the ones scripts spawn. To change all enemies of a prefab: change one (set_…, add_behaviour, new children), then ' +
+    "apply it. The instance's own name, position and rotation stay its own; its scale goes to the prefab and to this scene's instances that had " +
+    "the prefab's scale. The instances are rebuilt, so their ids change.",
+  input: object({ object: string('An instance of the prefab (or an object in it), by path or #id') }, ['object']),
+  mutates: true,
+  scoped: true,
+  async run(input, ctx) {
+    const { scene, resources } = ctx.host;
+    const named = target(ctx, input.object);
+    let obj: GameObject | null = named;
+    while (obj && !obj.prefab) obj = obj.parent;
+    if (!obj?.prefab) return fail(`${objectRef(named)} isn't an instance of a prefab: make one of it with create_prefab`);
+    for (let p = obj.parent; p; p = p.parent) {
+      if (p.prefab) fail(`${objectRef(obj)} is inside ${objectRef(p)}, an instance of another prefab: apply ${objectRef(p)}, which keeps the change in its prefab`);
+    }
+    const id = obj.prefab;
+    const name = ctx.host.assetName(id) ?? id;
+    const before = resources.prefab(id) ?? fail(`The prefab of ${objectRef(obj)} is missing`);
+    const warnings: string[] = [];
+    const data = prefabFromObject(obj, resources, warnings, id);
+    // Where the instance stands and what it's called say nothing about the others, or about where new ones appear.
+    data.root.name = before.root.name;
+    data.root.position = [...before.root.position];
+    data.root.rotation = [...before.root.rotation];
+    const captured = captureInstances(scene, resources, obj).filter((c) => c.uses.has(id));
+    await ctx.host.writePrefab(id, data, ctx.changes);
+    let applied = obj;
+    for (const c of captured) {
+      // An instance always saves its scale: one that had the prefab's follows it.
+      if (c.obj.prefab === id && c.data.scale.every((v, i) => v === before.root.scale[i])) c.data.scale = [...data.root.scale];
+      const fresh = deserializeObject(c.data, scene, resources, warnings);
+      const parent = c.obj.parent!;
+      const index = parent.children.indexOf(c.obj);
+      ctx.changes.remove(c.obj);
+      ctx.changes.insert(parent, fresh, index);
+      if (c.obj === obj) applied = fresh;
+    }
+    return {
+      ...json({ prefab: name, instance: brief(applied), instancesUpdated: captured.length, ...(warnings.length ? { warnings: [...new Set(warnings)] } : {}) }),
+      select: [applied],
+    };
   },
 };
 
@@ -948,6 +1002,7 @@ export const SCENE_TOOLS: readonly AgentTool[] = [
   createObject,
   createObjects,
   createPrefab,
+  applyPrefab,
   placeAsset,
   duplicateObjects,
   deleteObjects,
